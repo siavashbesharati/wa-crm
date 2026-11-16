@@ -6,10 +6,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> Installing Nginx site (miogen.iranexpedia.ir) if missing..."
-if [ ! -f /etc/nginx/sites-available/miogen ]; then
-  cp deploy/nginx-miogen.example.conf /etc/nginx/sites-available/miogen
-  ln -sf /etc/nginx/sites-available/miogen /etc/nginx/sites-enabled/miogen
+echo "==> Installing Nginx site (bidar-app.ir) if missing..."
+if [ ! -f /etc/nginx/sites-available/bidar-app.ir.ssl.conf ]; then
+  cp deploy/nginx-bidar.letsencrypt.conf /etc/nginx/sites-available/bidar-app.ir.ssl.conf
+  ln -sf /etc/nginx/sites-available/bidar-app.ir.ssl.conf /etc/nginx/sites-enabled/bidar-app.ir.ssl.conf
   nginx -t
   systemctl reload nginx
   echo "    Nginx site installed."
@@ -21,5 +21,5 @@ echo "==> Starting Docker stack..."
 docker compose up -d --build
 
 echo "==> Done. Check:"
-echo "    curl -s https://miogen.iranexpedia.ir/api/health"
-echo "    curl -s https://miogen.iranexpedia.ir/api/auth/demo/status"
+echo "    curl -s https://bidar-app.ir/api/health"
+echo "    On this shared VPS, copy deploy/docker-compose.override.example.yml → docker-compose.override.yml (web port 3010)."

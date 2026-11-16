@@ -1,9 +1,11 @@
 # Bidar — production-ready single compose file
 #
 # VPS (first time, once):
-#   sudo cp deploy/nginx-bidar.example.conf /etc/nginx/sites-available/bidar
-#   sudo ln -sf /etc/nginx/sites-available/bidar /etc/nginx/sites-enabled/bidar
+#   sudo cp deploy/nginx-bidar.letsencrypt.conf /etc/nginx/sites-available/bidar-app.ir.ssl.conf
+#   sudo ln -sf /etc/nginx/sites-available/bidar-app.ir.ssl.conf /etc/nginx/sites-enabled/
+#   sudo cp deploy/docker-compose.override.example.yml docker-compose.override.yml  # port 3010 on shared VPS
 #   sudo nginx -t && sudo systemctl reload nginx
+#   LLM / ops context: deploy/VPS-LLM-CONTEXT.md  |  PC overview: D:\projects\mine\VPS\README.md
 #
 # Then every deploy:
 #   docker compose up -d --build
