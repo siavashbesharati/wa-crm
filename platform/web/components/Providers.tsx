@@ -46,18 +46,23 @@ function KeyboardInset() {
         return undefined;
       }
 
+      const viewport = vv;
+
       function sync() {
-        const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        const inset = Math.max(
+          0,
+          window.innerHeight - viewport.height - viewport.offsetTop
+        );
         root.style.setProperty("--keyboard-inset", `${Math.round(inset)}px`);
       }
 
       sync();
-      vv.addEventListener("resize", sync);
-      vv.addEventListener("scroll", sync);
+      viewport.addEventListener("resize", sync);
+      viewport.addEventListener("scroll", sync);
       window.addEventListener("orientationchange", sync);
       return () => {
-        vv.removeEventListener("resize", sync);
-        vv.removeEventListener("scroll", sync);
+        viewport.removeEventListener("resize", sync);
+        viewport.removeEventListener("scroll", sync);
         window.removeEventListener("orientationchange", sync);
         root.style.setProperty("--keyboard-inset", "0px");
       };
