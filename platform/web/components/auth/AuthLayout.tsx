@@ -1,7 +1,6 @@
 "use client";
 
 import { forwardRef, useImperativeHandle } from "react";
-import Link from "next/link";
 
 /**
  * Flat, static auth layout — no mascot, no ambient effects, no animations.
@@ -36,11 +35,6 @@ export const AuthLayout = forwardRef<
           {children}
         </div>
         {footer ? <div className="auth-footer">{footer}</div> : null}
-        <p className="auth-legal">
-          <Link href={variant === "business" ? "/super/login" : "/login"}>
-            {variant === "business" ? "" : "ورود کسب‌وکار"}
-          </Link>
-        </p>
       </main>
     </div>
   );
@@ -53,7 +47,7 @@ export function AuthStepHeader({
   total = 2
 }: {
   title: string;
-  sub: string;
+  sub?: string;
   step: number;
   total?: number;
 }) {
@@ -70,7 +64,7 @@ export function AuthStepHeader({
         </div>
       </div>
       <h2>{title}</h2>
-      <p>{sub}</p>
+      {sub ? <p>{sub}</p> : null}
     </div>
   );
 }

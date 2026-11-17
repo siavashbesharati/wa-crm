@@ -160,7 +160,6 @@ export default function SuperLoginPage() {
             <AuthStepHeader
               step={1}
               title="شماره سوپر ادمین"
-              sub="همان شماره‌ای که در SUPER_ADMIN_PHONE تنظیم شده است."
             />
             <label className="auth-field">
               <span>موبایل</span>
