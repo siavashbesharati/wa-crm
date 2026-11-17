@@ -1,139 +1,13 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useImperativeHandle } from "react";
 import Link from "next/link";
 
-const MASCOT_STILL = "/characters/pashmak-login.png";
-const MASCOT_VIDEO = "/characters/miogen-typing.mp4";
-
-function prefersReducedMotion() {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-type MascotHandle = { playNow: () => void };
-
-const AuthMascot = forwardRef<MascotHandle>(function AuthMascot(_, ref) {
-  const [preloaded, setPreloaded] = useState(false);
-  const [live, setLive] = useState(false);
-  const [on, setOn] = useState(false);
-  const liveRef = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    if (prefersReducedMotion()) return;
-    let idleId = 0;
-    let startTimeout = 0;
-    let fallbackTimeout = 0;
-    let cancelled = false;
-
-    const arm = () => {
-      if (!cancelled) setPreloaded(true);
-    };
-
-    const afterIdle = () => {
-      if (cancelled) return;
-      const ric = window.requestIdleCallback;
-      if (typeof ric === "function") {
-        idleId = ric(arm, { timeout: 1800 });
-      } else {
-        fallbackTimeout = window.setTimeout(arm, 200);
-      }
-    };
-
-    if (document.readyState === "complete") {
-      startTimeout = window.setTimeout(afterIdle, 40);
-    } else {
-      window.addEventListener("load", afterIdle, { once: true });
-    }
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener("load", afterIdle);
-      if (idleId && typeof window.cancelIdleCallback === "function") {
-        window.cancelIdleCallback(idleId);
-      }
-      if (startTimeout) window.clearTimeout(startTimeout);
-      if (fallbackTimeout) window.clearTimeout(fallbackTimeout);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!live) return;
-    const el = liveRef.current;
-    if (!el) return;
-    el.muted = true;
-    el.defaultMuted = true;
-    el.loop = true;
-    el.playsInline = true;
-    try {
-      el.currentTime = 0;
-    } catch {
-      /* ignore */
-    }
-    const attempt = el.play();
-    if (attempt && typeof attempt.catch === "function") {
-      attempt.catch(() => undefined);
-    }
-  }, [live]);
-
-  useImperativeHandle(ref, () => ({
-    playNow: () => {
-      if (prefersReducedMotion()) return;
-      setPreloaded(true);
-      setLive(true);
-    }
-  }));
-
-  return (
-    <div className={`auth-mascot${on ? " is-video" : ""}`} aria-hidden>
-      <div className="auth-mascot-frame">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={MASCOT_STILL}
-          alt=""
-          className="auth-mascot-img"
-          width={320}
-          height={320}
-        />
-        {preloaded && !live ? (
-          <video
-            className="auth-mascot-preload"
-            src={MASCOT_VIDEO}
-            muted
-            preload="auto"
-            playsInline
-            tabIndex={-1}
-            onLoadedData={(e) => {
-              e.currentTarget.pause();
-              try {
-                e.currentTarget.currentTime = 0;
-              } catch {
-                /* ignore */
-              }
-            }}
-          />
-        ) : null}
-        {live ? (
-          <video
-            ref={liveRef}
-            className={`auth-mascot-video${on ? " is-on" : ""}`}
-            src={MASCOT_VIDEO}
-            muted
-            loop
-            autoPlay
-            playsInline
-            preload="auto"
-            disablePictureInPicture
-            onPlaying={() => setOn(true)}
-          />
-        ) : null}
-      </div>
-    </div>
-  );
-});
-
+/**
+ * Flat, static auth layout — no mascot, no ambient effects, no animations.
+ * Keeps the previous handle API (playMascot is a no-op) so login pages
+ * don't need to know the mascot is gone.
+ */
 export type AuthLayoutHandle = { playMascot: () => void };
 
 export const AuthLayout = forwardRef<
@@ -146,60 +20,28 @@ export const AuthLayout = forwardRef<
     footer?: React.ReactNode;
   }
 >(function AuthLayout({ variant = "business", brand, tagline, children, footer }, ref) {
-  const mascotRef = useRef<MascotHandle>(null);
   useImperativeHandle(ref, () => ({
-    playMascot: () => mascotRef.current?.playNow()
+    playMascot: () => undefined
   }));
-
-  const points =
-    variant === "business"
-      ? ["ورود و ثبت‌نام فقط با موبایل", "چند کانال واتساپ و دیوار", "تیم و کانال‌های سرور"]
-      : ["مدیریت همه کسب‌وکارها", "پلن، AI سراسری و سیستم", "ورود پشتیبانی به پنل مشتری"];
 
   return (
     <div className={`auth-screen auth-${variant}`}>
-      <div className="auth-ambient" aria-hidden>
-        <span className="auth-glow auth-glow-a" />
-        <span className="auth-glow auth-glow-b" />
-        <span className="auth-glow auth-glow-c" />
-        <span className="auth-mesh" />
-        <span className="auth-scan" />
-      </div>
-
-      <div className="auth-shell">
-        <aside className="auth-brand-pane">
-          <div className="auth-brand-inner">
-            <div className="auth-brand-mark">
-              <span className="auth-mark-dot" aria-hidden />
-              <p className="auth-eyebrow">bidar</p>
-            </div>
-            <p className="auth-portal-chip">
-              {variant === "business" ? "Business Console" : "Platform Console"}
-            </p>
+      <main className="auth-panel">
+        <div className="auth-panel-card">
+          <div className="auth-brand-head">
+            <p className="auth-eyebrow">bidar</p>
             <h1 className="auth-brand-title">{brand}</h1>
             <p className="auth-brand-copy">{tagline}</p>
-            <AuthMascot ref={mascotRef} />
-            <ul className="auth-points">
-              {points.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
           </div>
-        </aside>
-
-        <main className="auth-panel">
-          <div className="auth-panel-card auth-enter">
-            <div className="auth-card-shine" aria-hidden />
-            {children}
-          </div>
-          {footer ? <div className="auth-footer">{footer}</div> : null}
-          <p className="auth-legal">
-            <Link href={variant === "business" ? "/super/login" : "/login"}>
-              {variant === "business" ? "" : "ورود کسب‌وکار"}
-            </Link>
-          </p>
-        </main>
-      </div>
+          {children}
+        </div>
+        {footer ? <div className="auth-footer">{footer}</div> : null}
+        <p className="auth-legal">
+          <Link href={variant === "business" ? "/super/login" : "/login"}>
+            {variant === "business" ? "" : "ورود کسب‌وکار"}
+          </Link>
+        </p>
+      </main>
     </div>
   );
 });
@@ -243,16 +85,8 @@ export function AuthEntering({
 }) {
   return (
     <div className="auth-entering" role="status" aria-live="polite" aria-busy="true">
-      <div className="auth-entering-orbit" aria-hidden>
-        <span className="auth-entering-ring" />
-        <span className="auth-entering-ring auth-entering-ring-b" />
-        <span className="auth-entering-core" />
-      </div>
       <h2>{title}</h2>
       <p>{sub}</p>
-      <div className="auth-entering-bar" aria-hidden>
-        <i />
-      </div>
     </div>
   );
 }
