@@ -15,7 +15,7 @@ export const AuthLayout = forwardRef<
   {
     variant?: "business" | "platform";
     brand: string;
-    tagline: string;
+    tagline?: string;
     children: React.ReactNode;
     footer?: React.ReactNode;
   }
@@ -31,7 +31,7 @@ export const AuthLayout = forwardRef<
           <div className="auth-brand-head">
             <p className="auth-eyebrow">bidar</p>
             <h1 className="auth-brand-title">{brand}</h1>
-            <p className="auth-brand-copy">{tagline}</p>
+            {tagline ? <p className="auth-brand-copy">{tagline}</p> : null}
           </div>
           {children}
         </div>
