@@ -1277,6 +1277,27 @@ input.ltr-text {
 .modal-panel.pair-modal {
   width: min(440px, 100%);
 }
+/* Pairing modals must stay compact on desktop (never full-width sheet). */
+@media (min-width: 769px) {
+  .modal-backdrop.sheet-backdrop:has(.pair-modal) {
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-panel.pair-modal.sheet-panel,
+  .modal-panel.pair-modal.sheet-full {
+    width: min(440px, calc(100vw - 40px));
+    max-width: 440px;
+    min-height: 0;
+    max-height: min(90dvh, 720px);
+    border-radius: var(--radius-lg);
+    margin: 0;
+    animation: modal-in var(--dur) var(--ease);
+  }
+  .modal-panel.pair-modal .sheet-handle {
+    display: none;
+  }
+}
 .modal-panel.kb-doc-modal {
   width: min(720px, 100%);
   max-height: min(92vh, 860px);
