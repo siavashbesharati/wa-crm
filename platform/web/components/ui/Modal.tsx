@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent
+} from "react";
+import { createPortal } from "react-dom";
 import { Button } from "./Button";
 import { IconClose } from "./Icons";
 
@@ -53,6 +60,8 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const narrow = useIsNarrow();
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => setPortalReady(true), []);
   const dragY = useRef(0);
   const dragV = useRef(0);
   const dragging = useRef(false);
@@ -63,6 +72,8 @@ export function Modal({
     presentation === "sheet" ||
     presentation === "full" ||
     (presentation === "auto" && narrow);
+  const forceDialog = presentation === "dialog";
+  const sheetChrome = asSheet && !forceDialog;
 
   useEffect(() => {
     if (!open) return;
@@ -115,7 +126,7 @@ export function Modal({
   }, [open]);
 
   function onPointerDown(e: ReactPointerEvent) {
-    if (!asSheet) return;
+    if (!sheetChrome) return;
     const target = e.target as HTMLElement;
     if (!target.closest(".sheet-grab")) return;
     dragging.current = true;
@@ -155,18 +166,19 @@ export function Modal({
     dragV.current = 0;
   }
 
-  if (!open) return null;
+  if (!open || !portalReady) return null;
 
-  const modeClass =
-    presentation === "full"
+  const modeClass = forceDialog
+    ? "dialog-panel"
+    : presentation === "full"
       ? "sheet-full"
       : asSheet
         ? "sheet-panel"
         : "dialog-panel";
 
-  return (
+  return createPortal(
     <div
-      className={`modal-backdrop${asSheet ? " sheet-backdrop" : ""}`}
+      className={`modal-backdrop${sheetChrome ? " sheet-backdrop" : ""}`}
       onClick={() => onCloseRef.current()}
       role="presentation"
     >
@@ -182,8 +194,8 @@ export function Modal({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        {asSheet ? <div className="sheet-handle sheet-grab" aria-hidden /> : null}
-        <div className={`modal-header${asSheet ? " sheet-grab" : ""}`}>
+        {sheetChrome ? <div className="sheet-handle sheet-grab" aria-hidden /> : null}
+        <div className={`modal-header${sheetChrome ? " sheet-grab" : ""}`}>
           {title ? <h2 id="modal-title">{title}</h2> : <div className="modal-header-spacer" />}
           <div className="modal-header-actions">
             {headerActions}
@@ -201,6 +213,7 @@ export function Modal({
         <div className="modal-body">{children}</div>
         {footer ? <div className="modal-footer">{footer}</div> : null}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

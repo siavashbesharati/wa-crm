@@ -1276,27 +1276,32 @@ input.ltr-text {
 }
 .modal-panel.pair-modal {
   width: min(440px, 100%);
+  height: auto;
+  min-height: 0 !important;
+  max-height: min(calc(100dvh - 48px), 720px);
+  flex: 0 1 auto;
+  align-self: center;
+  margin: auto;
 }
-/* Pairing modals must stay compact on desktop (never full-width sheet). */
-@media (min-width: 769px) {
-  .modal-backdrop.sheet-backdrop:has(.pair-modal) {
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-  }
-  .modal-panel.pair-modal.sheet-panel,
-  .modal-panel.pair-modal.sheet-full {
-    width: min(440px, calc(100vw - 40px));
-    max-width: 440px;
-    min-height: 0;
-    max-height: min(90dvh, 720px);
-    border-radius: var(--radius-lg);
-    margin: 0;
-    animation: modal-in var(--dur) var(--ease);
-  }
-  .modal-panel.pair-modal .sheet-handle {
-    display: none;
-  }
+.modal-panel.pair-modal .modal-body {
+  flex: 0 1 auto;
+}
+.modal-backdrop:has(.pair-modal) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, env(safe-area-inset-top, 0px)) 20px
+    max(24px, env(safe-area-inset-bottom, 0px));
+}
+.modal-panel.pair-modal.sheet-panel,
+.modal-panel.pair-modal.sheet-full,
+.modal-panel.pair-modal.dialog-panel {
+  width: min(440px, calc(100vw - 40px));
+  border-radius: var(--radius-lg);
+  animation: modal-in var(--dur) var(--ease);
+}
+.modal-panel.pair-modal .sheet-handle {
+  display: none;
 }
 .modal-panel.kb-doc-modal {
   width: min(720px, 100%);
@@ -6457,6 +6462,17 @@ input, select, textarea {
 .modal-panel.sheet-full {
   max-height: 96dvh;
   min-height: 70dvh;
+}
+.modal-panel.pair-modal.sheet-panel,
+.modal-panel.pair-modal.sheet-full {
+  min-height: 0 !important;
+  max-height: min(calc(100dvh - 48px), 720px);
+}
+.modal-backdrop:has(.pair-modal).sheet-backdrop {
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, env(safe-area-inset-top, 0px)) 20px
+    max(24px, env(safe-area-inset-bottom, 0px));
 }
 .modal-footer {
   background: var(--bg);
