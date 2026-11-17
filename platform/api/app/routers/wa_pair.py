@@ -281,8 +281,10 @@ def list_groups(
         raise HTTPException(status_code=409, detail="واتساپ متصل نیست")
     import httpx
 
+    from app.services.wa_connector_client import wa_connector_base_url
+
     try:
-        r = httpx.get(f"http://127.0.0.1:8090/groups/{account_id}", timeout=45.0)
+        r = httpx.get(f"{wa_connector_base_url()}/groups/{account_id}", timeout=45.0)
         if r.status_code >= 400:
             raise HTTPException(status_code=502, detail=r.text[:300] or "connector error")
         return r.json()
@@ -311,9 +313,11 @@ def group_participants(
     import httpx
     from urllib.parse import quote
 
+    from app.services.wa_connector_client import wa_connector_base_url
+
     try:
         r = httpx.get(
-            f"http://127.0.0.1:8090/groups/{account_id}/participants?jid={quote(group_jid, safe='')}",
+            f"{wa_connector_base_url()}/groups/{account_id}/participants?jid={quote(group_jid, safe='')}",
             timeout=60.0,
         )
         if r.status_code >= 400:

@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     jwt_refresh_days: int = 90
     # Shared secret for platform/wa-connector → /internal/wa/*
     wa_connector_key: str = _load_or_create_wa_connector_key()
+    # Sidecar HTTP (presence, groups). Docker: http://wa-connector:8090
+    wa_connector_base_url: str = "http://127.0.0.1:8090"
     # Shared secret for platform/divar-connector → /internal/divar/*
     divar_connector_key: str = _load_or_create_divar_connector_key()
     # Shared secret for platform/bale-connector → /internal/bale/*

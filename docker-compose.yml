@@ -29,6 +29,7 @@ x-app-env: &app_env
   SMS_IR_DEV_FALLBACK: "false"
   DEMO_ENABLED: "true"
   TZ: Asia/Tehran
+  WA_CONNECTOR_BASE_URL: http://wa-connector:8090
 
 services:
 
@@ -117,6 +118,7 @@ services:
     environment:
       WA_API_BASE_URL: http://api:8000/api
       WA_CONNECTOR_PORT: "8090"
+      WA_CONNECTOR_BIND_HOST: "0.0.0.0"
       WA_CONNECTOR_KEY_FILE: /run/secrets/wa_connector_key
       LOG_LEVEL: info
     volumes:

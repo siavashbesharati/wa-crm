@@ -1220,9 +1220,11 @@ def _wa_link_and_jid(
 def _connector_presence(account_id: str, *, action: str, jid: str = "") -> dict:
     import httpx
 
+    from app.services.wa_connector_client import wa_connector_base_url
+
     try:
         r = httpx.post(
-            f"http://127.0.0.1:8090/presence/{account_id}",
+            f"{wa_connector_base_url()}/presence/{account_id}",
             json={"action": action, "jid": jid},
             timeout=5.0,
         )
