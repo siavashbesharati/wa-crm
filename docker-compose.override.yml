@@ -1,0 +1,10 @@
+# Copy to docker-compose.override.yml on the VPS (do not commit secrets).
+# This repo’s default compose maps web to 127.0.0.1:3001:3000 — on the shared
+# VPS, 127.0.0.1:3000 is already taken by iranexpedia.ir (Next.js in site/).
+#
+#   cp deploy/docker-compose.override.example.yml docker-compose.override.yml
+
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:3010:3000"

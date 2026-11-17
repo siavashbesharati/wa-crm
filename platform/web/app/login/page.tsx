@@ -223,7 +223,6 @@ export default function BusinessLoginPage() {
       ref={layoutRef}
       variant="business"
       brand="بیدار"
-      tagline="ورود سریع با شماره موبایل — اگر تازه باشید، بعد از OTP وارد ویزارد راه‌اندازی می‌شوید."
     >
       <div key={entering ? "entering" : step} className={`auth-flow ${shake ? "is-shake" : ""}`}>
         {entering ? (
