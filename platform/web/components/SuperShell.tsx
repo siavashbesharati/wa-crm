@@ -206,7 +206,11 @@ export default function SuperShell({
           </div>
           {actions ? <div className="topbar-actions">{actions}</div> : null}
         </header>
-        <main className="main">{children}</main>
+        <main className="main">
+          <div key={pathname} className="page-content">
+            {children}
+          </div>
+        </main>
       </div>
 
       <nav className="bottom-nav" aria-label="منوی پلتفرم">

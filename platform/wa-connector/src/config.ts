@@ -24,6 +24,8 @@ export const config = {
     process.env.WA_CONNECTOR_KEY ||
     readLocalSecret("wa_connector_key", "dev-wa-connector-key-change-me"),
   healthPort: Number(process.env.WA_CONNECTOR_PORT || 8090),
+  /** 127.0.0.1 locally; 0.0.0.0 in Docker so api container can reach presence/groups HTTP */
+  bindHost: (process.env.WA_CONNECTOR_BIND_HOST || "127.0.0.1").trim() || "127.0.0.1",
   pollMs: Number(process.env.WA_POLL_MS || 2000),
   sessionRefreshMs: Number(process.env.WA_SESSION_REFRESH_MS || 15000),
   /** Optional: force a single account for Phase 0 spike */

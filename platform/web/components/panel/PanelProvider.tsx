@@ -178,7 +178,9 @@ export function PanelProvider({ children }: { children: ReactNode }) {
         fullBleed={!!meta.fullBleed}
         hideTopBar={!!meta.hideTopBar}
       >
-        {showNavShimmer ? <PageLoading /> : children}
+        <div key={pathname} className="page-content">
+          {showNavShimmer ? <PageLoading /> : children}
+        </div>
       </ShellChrome>
       <ChannelHealthWatch />
     </PanelContext.Provider>

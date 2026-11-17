@@ -230,8 +230,11 @@ function startHealthServer() {
     res.writeHead(404);
     res.end("not found");
   });
-  server.listen(config.healthPort, "127.0.0.1", () => {
-    log.info({ port: config.healthPort }, "wa-connector health listening");
+  server.listen(config.healthPort, config.bindHost, () => {
+    log.info(
+      { port: config.healthPort, host: config.bindHost },
+      "wa-connector health listening"
+    );
   });
 }
 
