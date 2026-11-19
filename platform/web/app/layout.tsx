@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import "@majidh1/jalalidatepicker/dist/jalalidatepicker.min.css";
 import "./globals.css";
 import "@fortawesome/fontawesome-free/css/all.min.css";
 import Providers from "@/components/Providers";

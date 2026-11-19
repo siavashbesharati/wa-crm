@@ -877,11 +877,11 @@ button, input, select, textarea {
 
 .persian-date-field {
   display: grid;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--muted);
-  text-align: center;
+  text-align: start;
 }
 .persian-date-row {
   display: flex;
@@ -892,9 +892,9 @@ button, input, select, textarea {
   cursor: pointer;
   letter-spacing: 0.04em;
   text-align: center;
-  min-height: 34px;
+  min-height: 38px;
   padding: 6px 10px 6px 28px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%2364748b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%23667085' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: left 12px center;
   background-size: 12px;
@@ -920,10 +920,213 @@ button, input, select, textarea {
 @media (max-width: 700px) {
   .sprint-create-row { grid-template-columns: 1fr; }
 }
-jdp-container {
+/* ——— Jalali date picker (flat theme) ——— */
+html body jdp-container {
+  --jdp-day-size: 36px;
+  --jdp-color-0: var(--surface-solid);
+  --jdp-color-1: var(--surface-2);
+  --jdp-color-2: var(--fill);
+  --jdp-color-3: var(--border-strong);
+  --jdp-color-4: var(--muted);
+  --jdp-color-5: var(--text);
   --jdp-primary: var(--accent);
-  font-family: Vazirmatn, Tahoma, sans-serif;
+  --jdp-red: var(--danger);
   z-index: 4000;
+  padding: 8px 0 0;
+  background: var(--surface-solid);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.12);
+  font-family: var(--font);
+}
+
+html body jdp-container .jdp-icon-plus,
+html body jdp-container .jdp-icon-minus {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border-color: var(--border);
+  background: var(--surface-solid);
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  margin: 0 3px;
+}
+html body jdp-container .jdp-icon-plus svg,
+html body jdp-container .jdp-icon-minus svg {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+}
+html body jdp-container .jdp-icon-plus:hover,
+html body jdp-container .jdp-icon-minus:hover {
+  background: var(--fill);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+html body jdp-container .jdp-years,
+html body jdp-container .jdp-months {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  fill: var(--text);
+}
+html body jdp-container .jdp-year,
+html body jdp-container .jdp-month,
+html body jdp-container .jdp-year select,
+html body jdp-container .jdp-month select {
+  height: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  line-height: 24px;
+}
+html body jdp-container .jdp-year:hover,
+html body jdp-container .jdp-month:hover,
+html body jdp-container .jdp-time:hover {
+  filter: none;
+}
+
+html body jdp-container .jdp-days-header {
+  background: transparent;
+  border-block: 1px solid var(--separator);
+  margin-top: 6px;
+  padding: 0 6px;
+}
+html body jdp-container .jdp-day-name {
+  height: 26px;
+  line-height: 26px;
+  margin: 0;
+  border: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--label-tertiary);
+}
+
+html body jdp-container .jdp-days {
+  padding: 4px 6px 6px;
+}
+html body jdp-container .jdp-day {
+  height: 30px;
+  line-height: 28px;
+  margin: 1px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+html body jdp-container .jdp-day.today {
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-weight: 600;
+}
+html body jdp-container .jdp-day.selected {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--primary-fg) !important;
+  font-weight: 600;
+}
+html body jdp-container .jdp-day.in-range {
+  background: var(--accent-soft);
+  border-color: transparent;
+  border-radius: 0;
+}
+html body jdp-container .jdp-day.range-start { border-radius: 6px 0 0 6px; }
+html body jdp-container .jdp-day.range-end { border-radius: 0 6px 6px 0; }
+html body jdp-container .jdp-day.last-week,
+html body jdp-container .jdp-day.holiday-day,
+html body jdp-container .jdp-day.holly-day,
+html body jdp-container .jdp-day-name.last-week,
+html body jdp-container .jdp-day-name.holiday-day,
+html body jdp-container .jdp-day-name.holly-day {
+  color: var(--danger);
+}
+html body jdp-container .jdp-day.not-in-month { opacity: 0.38; }
+html body jdp-container .jdp-day.disabled-day { opacity: 0.3; }
+html body jdp-container .jdp-day:not(.disabled-day):hover {
+  background: var(--fill);
+  transform: none;
+}
+
+html body jdp-container .jdp-footer {
+  padding: 8px 10px 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--separator);
+}
+html body jdp-container .jdp-btn-today,
+html body jdp-container .jdp-btn-close {
+  background: var(--primary);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--primary-fg);
+}
+html body jdp-container .jdp-btn-today:hover,
+html body jdp-container .jdp-btn-close:hover {
+  background: var(--primary-hover);
+}
+html body jdp-container .jdp-btn-empty {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+html body jdp-container .jdp-btn-empty:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+html body jdp-container .jdp-btn-today.disabled-btn,
+html body jdp-container .jdp-btn-empty.disabled-btn,
+html body jdp-container .jdp-btn-close.disabled-btn {
+  opacity: 0.4;
+}
+
+@media only screen and (max-width: 481px) {
+  html body jdp-overlay {
+    background: var(--scrim);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html body jdp-container {
+    --jdp-day-size: 42px;
+    width: 100%;
+    max-width: 100%;
+    left: 50% !important;
+    bottom: 0 !important;
+    top: unset !important;
+    transform: translateX(-50%) !important;
+    border: 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 28px rgba(16, 24, 40, 0.18);
+    padding-bottom: calc(10px + var(--safe-bottom));
+  }
+  html body jdp-container .jdp-day {
+    height: 36px;
+    line-height: 34px;
+    font-size: 13px;
+  }
+  html body jdp-container .jdp-footer {
+    padding: 10px 12px calc(12px + var(--safe-bottom));
+  }
+  html body jdp-container .jdp-btn-today,
+  html body jdp-container .jdp-btn-empty,
+  html body jdp-container .jdp-btn-close {
+    min-height: 36px;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 .task-lead-filter-bar {
@@ -2457,9 +2660,9 @@ a.btn.wizard-btn:hover {
 .task-board-filters > label,
 .task-board-filters .persian-date-field {
   display: grid;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--muted);
   min-width: 0;
   text-align: center;

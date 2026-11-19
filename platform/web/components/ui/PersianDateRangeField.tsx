@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import { isoToJalaliSlash, jalaliSlashToIso } from "@/lib/jalali";
 import { ensureJalaliDatepicker } from "@/lib/jalali-datepicker";
-import "@majidh1/jalalidatepicker/dist/jalalidatepicker.min.css";
 
 type Props = {
   startValue: string;
