@@ -25,20 +25,43 @@ import {
 
 const DEMO_BANNER_KEY = "demo_banner_dismissed";
 
-const NAV = [
-  { href: "/home", label: "میز کار", Icon: IconHome },
-  { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox },
-  { href: "/leads", label: "مخاطبین", Icon: IconPeople },
-  { href: "/tasks", label: "وظایف", Icon: IconTasks },
-  { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
-  { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
-  { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
-  { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
-  { href: "/team", label: "تیم", Icon: IconTeam },
-  { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
-  { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
-  { href: "/ai-coach", label: "مربی هوش مصنوعی", Icon: IconSpark },
-  { href: "/support", label: "پشتیبانی", Icon: IconSupport }
+const NAV_GROUPS: {
+  label: string;
+  items: { href: string; label: string; Icon: typeof IconHome }[];
+}[] = [
+  {
+    label: "CRM",
+    items: [
+      { href: "/home", label: "میز کار", Icon: IconHome },
+      { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox },
+      { href: "/leads", label: "مخاطبین", Icon: IconPeople },
+      { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
+      { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
+      { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns }
+    ]
+  },
+  {
+    label: "مدیریت پروژه",
+    items: [
+      { href: "/tasks", label: "وظایف", Icon: IconTasks },
+      { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks }
+    ]
+  },
+  {
+    label: "هوش مصنوعی",
+    items: [
+      { href: "/ai-coach", label: "مربی هوش مصنوعی", Icon: IconSpark },
+      { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
+      { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings }
+    ]
+  },
+  {
+    label: "سازمان",
+    items: [
+      { href: "/team", label: "تیم", Icon: IconTeam },
+      { href: "/support", label: "پشتیبانی", Icon: IconSupport }
+    ]
+  }
 ];
 
 function isNavActive(pathname: string, href: string) {
@@ -237,22 +260,26 @@ export default function ShellChrome({
           </div>
         </div>
 
-        <div className="nav-label">منو</div>
         <nav className="nav">
-          {NAV.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              prefetch
-              className={isNavActive(pathname, item.href) ? "active" : ""}
-              title={item.label}
-              onClick={() => navTo(item.href)}
-            >
-              <span className="nav-ico" aria-hidden>
-                <item.Icon size={18} />
-              </span>
-              <span className="label">{item.label}</span>
-            </Link>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="nav-group">
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  prefetch
+                  className={isNavActive(pathname, item.href) ? "active" : ""}
+                  title={item.label}
+                  onClick={() => navTo(item.href)}
+                >
+                  <span className="nav-ico" aria-hidden>
+                    <item.Icon size={18} />
+                  </span>
+                  <span className="label">{item.label}</span>
+                </Link>
+              ))}
+            </div>
           ))}
         </nav>
 
