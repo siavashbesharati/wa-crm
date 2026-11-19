@@ -62,6 +62,7 @@ export function PersianDateField({ value, onChange, label = "سررسید" }: Pr
         <input
           ref={inputRef}
           data-jdp
+          data-jdp-mode="single"
           data-jdp-only-date
           className="persian-date-input"
           dir="ltr"

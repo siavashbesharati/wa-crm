@@ -6,11 +6,15 @@ import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
-import { PersianDateField } from "@/components/ui/PersianDateField";
+import { PersianDateRangeField } from "@/components/ui/PersianDateRangeField";
 import { useToast } from "@/components/ui/Toast";
 import { api } from "@/lib/api";
 import { formatJalali } from "@/lib/jalali";
 import type { CrmSprint } from "@/components/crm/shared";
+
+function dateOnly(value: string) {
+  return value ? value.slice(0, 10) : null;
+}
 
 export default function SprintsPage() {
   const [sprints, setSprints] = useState<CrmSprint[]>([]);
@@ -27,7 +31,14 @@ export default function SprintsPage() {
     setLoading(true);
     setLoadError("");
     try {
-      setSprints(await api<CrmSprint[]>("/sprints"));
+      const nextSprints = await api<CrmSprint[]>("/sprints");
+      setSprints(nextSprints);
+      const previousSprintEnds = nextSprints
+        .map((sprint) => sprint.ends_on || "")
+        .filter(Boolean)
+        .sort();
+      const previousSprintEnd = previousSprintEnds[previousSprintEnds.length - 1] || "";
+      setStartsOn(previousSprintEnd);
     } catch (error) {
       const message = error instanceof Error ? error.message : "خطا";
       setLoadError(message);
@@ -51,18 +62,18 @@ export default function SprintsPage() {
 
     setSaving(true);
     try {
-      await api<CrmSprint>("/sprints", {
+      const createdSprint = await api<CrmSprint>("/sprints", {
         method: "POST",
         body: JSON.stringify({
           title: cleanTitle,
           goal: goal.trim(),
-          starts_on: startsOn || null,
-          ends_on: endsOn || null
+          starts_on: dateOnly(startsOn),
+          ends_on: dateOnly(endsOn)
         })
       });
       setTitle("");
       setGoal("");
-      setStartsOn("");
+      setStartsOn(createdSprint.ends_on || "");
       setEndsOn("");
       toast.push("اسپرینت ایجاد شد", "ok");
       await load();
@@ -97,8 +108,15 @@ export default function SprintsPage() {
                 placeholder="در این بازه می‌خواهیم به چه نتیجه‌ای برسیم؟"
               />
             </label>
-            <PersianDateField value={startsOn} onChange={setStartsOn} label="تاریخ شروع" />
-            <PersianDateField value={endsOn} onChange={setEndsOn} label="تاریخ پایان" />
+            <PersianDateRangeField
+              startValue={startsOn}
+              endValue={endsOn}
+              onChange={(start, end) => {
+                setStartsOn(start);
+                setEndsOn(end);
+              }}
+              label="بازه اسپرینت"
+            />
             <div className="full">
               <Button type="submit" loading={saving}>ایجاد اسپرینت</Button>
             </div>

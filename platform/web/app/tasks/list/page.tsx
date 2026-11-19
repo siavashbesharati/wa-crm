@@ -22,6 +22,7 @@ import {
   setupTaskHref,
   leadHref,
   type CrmTask,
+  type CrmSprint,
   type Lead,
   type Member
 } from "@/components/crm/shared";
@@ -34,6 +35,7 @@ export default function TasksListPage() {
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [sprints, setSprints] = useState<CrmSprint[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -45,14 +47,16 @@ export default function TasksListPage() {
   async function load() {
     setLoading(true);
     try {
-      const [t, m, l] = await Promise.all([
+      const [t, m, l, sprintList] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
-        api<Lead[]>("/leads")
+        api<Lead[]>("/leads"),
+        api<CrmSprint[]>("/sprints")
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
+      setSprints(sprintList);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -400,6 +404,7 @@ export default function TasksListPage() {
         onCreated={load}
         members={members}
         leads={leads}
+        sprints={sprints}
         defaultLeadId={leadFilter}
       />
     </Shell>

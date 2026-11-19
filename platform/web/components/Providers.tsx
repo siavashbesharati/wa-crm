@@ -22,7 +22,6 @@ function ThemeColorSync() {
         document.head.appendChild(meta);
       }
       meta.setAttribute("content", color);
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
     }
 
     apply();

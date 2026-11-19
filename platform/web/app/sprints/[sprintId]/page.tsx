@@ -162,6 +162,7 @@ export default function SprintDetailPage() {
         onCreated={load}
         members={members}
         leads={leads}
+        sprints={[sprint]}
         defaultSprintId={sprint.id}
         defaultSprintTitle={sprint.title}
       />

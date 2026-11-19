@@ -32,6 +32,7 @@ import {
   isSetupChannelTask,
   leadHref,
   type CrmTask,
+  type CrmSprint,
   type Lead,
   type Member
 } from "@/components/crm/shared";
@@ -66,6 +67,7 @@ export default function TasksBoardPage() {
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [sprints, setSprints] = useState<CrmSprint[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -115,14 +117,16 @@ export default function TasksBoardPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [t, m, l] = await Promise.all([
+      const [t, m, l, sprintList] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
-        api<Lead[]>("/leads")
+        api<Lead[]>("/leads"),
+        api<CrmSprint[]>("/sprints")
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
+      setSprints(sprintList);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -132,14 +136,16 @@ export default function TasksBoardPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [t, m, l] = await Promise.all([
+      const [t, m, l, sprintList] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
-        api<Lead[]>("/leads")
+        api<Lead[]>("/leads"),
+        api<CrmSprint[]>("/sprints")
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
+      setSprints(sprintList);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     }
@@ -484,6 +490,7 @@ export default function TasksBoardPage() {
         onCreated={refresh}
         members={members}
         leads={leads}
+        sprints={sprints}
         defaultLeadId={createLeadId}
       />
     </Shell>

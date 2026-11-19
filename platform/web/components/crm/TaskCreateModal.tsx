@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
-import { memberLabel, type Lead, type Member } from "./shared";
+import { memberLabel, type CrmSprint, type Lead, type Member } from "./shared";
 
 type Props = {
   open: boolean;
@@ -14,6 +14,7 @@ type Props = {
   onCreated: () => void | Promise<void>;
   members: Member[];
   leads: Lead[];
+  sprints?: CrmSprint[];
   defaultLeadId?: string;
   defaultSprintId?: string;
   defaultSprintTitle?: string;
@@ -25,6 +26,7 @@ export function TaskCreateModal({
   onCreated,
   members,
   leads,
+  sprints = [],
   defaultLeadId = "",
   defaultSprintId = "",
   defaultSprintTitle = ""
@@ -33,6 +35,7 @@ export function TaskCreateModal({
   const [message, setMessage] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [leadId, setLeadId] = useState(defaultLeadId);
+  const [sprintId, setSprintId] = useState(defaultSprintId);
   const [dueAt, setDueAt] = useState("");
   const { busy, run } = useMutation();
 
@@ -43,7 +46,8 @@ export function TaskCreateModal({
     setAssigneeId("");
     setDueAt("");
     setLeadId(defaultLeadId || "");
-  }, [open, defaultLeadId]);
+    setSprintId(defaultSprintId || "");
+  }, [open, defaultLeadId, defaultSprintId]);
 
   async function create() {
     if (!title.trim()) return;
@@ -56,7 +60,7 @@ export function TaskCreateModal({
             message,
             assignee_id: assigneeId || null,
             lead_id: leadId || null,
-            sprint_id: defaultSprintId || null,
+            sprint_id: sprintId || null,
             due_at: dueAt || null
           })
         }),
@@ -121,12 +125,20 @@ export function TaskCreateModal({
             ))}
           </select>
         </label>
-        {defaultSprintId ? (
-          <label>
-            اسپرینت
-            <input value={defaultSprintTitle || "اسپرینت"} readOnly />
-          </label>
-        ) : null}
+        <label>
+          اسپرینت (اختیاری)
+          <select value={sprintId} onChange={(event) => setSprintId(event.target.value)}>
+            <option value="">بدون اسپرینت</option>
+            {sprints.map((sprint) => (
+              <option key={sprint.id} value={sprint.id}>
+                {sprint.title}
+              </option>
+            ))}
+            {defaultSprintId && !sprints.some((sprint) => sprint.id === defaultSprintId) ? (
+              <option value={defaultSprintId}>{defaultSprintTitle || "اسپرینت"}</option>
+            ) : null}
+          </select>
+        </label>
         <PersianDateField value={dueAt} onChange={setDueAt} />
         <label className="full">
           توضیح
