@@ -26,7 +26,7 @@ function channelFa(ch: string) {
   return CHANNEL_LABELS[ch] || ch || "کانال";
 }
 
-/** Polls channel health and shows a reconnect modal when any account is down. */
+/** Polls channel health and shows a reconnect toast when any account is down. */
 export function ChannelHealthWatch() {
   const pathname = usePathname();
   const [alert, setAlert] = useState<AlertState>(null);
@@ -36,7 +36,7 @@ export function ChannelHealthWatch() {
 
   const check = useCallback(async () => {
     if (!getSession()) return;
-    // Don't cover the channels reconnect UI itself
+    // Don't show toast on the channels page itself
     if (pathname === "/channels" || pathname.startsWith("/channels/")) {
       setAlert(null);
       return;
@@ -61,7 +61,7 @@ export function ChannelHealthWatch() {
         return;
       }
 
-      // Newly dropped connections always re-open the modal
+      // Newly dropped connections always re-show the toast
       let newlyDown = false;
       for (const a of down) {
         if (knownOn.current.has(a.id)) {
@@ -103,37 +103,28 @@ export function ChannelHealthWatch() {
   });
   const title =
     alert.accounts.length === 1
-      ? "اتصال کانال قطع شد"
+      ? `اتصال ${names[0]} قطع شد`
       : `${alert.accounts.length} کانال قطع هستند`;
-  const body =
-    alert.accounts.length === 1
-      ? `اتصال ${names[0]} برقرار نیست. برای ادامه ارسال/دریافت پیام، دوباره وصل کنید.`
-      : `این کانال‌ها قطع هستند: ${names.join("، ")}. برای ادامه کار، از صفحه کانال‌ها دوباره وصل کنید.`;
 
   return (
-    <div className="channel-health-overlay" role="alertdialog" aria-modal="true" aria-labelledby="channel-health-title">
-      <div className="channel-health-modal">
-        <div className="channel-health-icon" aria-hidden>
-          !
-        </div>
-        <h2 id="channel-health-title">{title}</h2>
-        <p>{body}</p>
-        <div className="channel-health-actions">
-          <Link className="btn" href="/channels" onClick={() => setAlert(null)}>
-            رفتن به کانال‌ها
-          </Link>
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => {
-              const key = accountKey(alert.accounts);
-              dismissedRef.current = key;
-              setAlert({ accounts: alert.accounts, dismissedKey: key });
-            }}
-          >
-            بعداً
-          </button>
-        </div>
+    <div className="channel-health-toast" role="alert" aria-live="polite">
+      <div className="channel-health-toast-content">
+        <span className="channel-health-toast-text">{title}</span>
+        <Link className="btn sm" href="/channels" onClick={() => setAlert(null)}>
+          وصل کردن
+        </Link>
+        <button
+          type="button"
+          className="btn ghost sm"
+          aria-label="بستن"
+          onClick={() => {
+            const key = accountKey(alert.accounts);
+            dismissedRef.current = key;
+            setAlert({ accounts: alert.accounts, dismissedKey: key });
+          }}
+        >
+          ×
+        </button>
       </div>
     </div>
   );
