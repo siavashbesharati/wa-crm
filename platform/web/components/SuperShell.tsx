@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { getCachedPlatformMe, loadPlatformMe } from "@/lib/me-cache";
 import { PageLoading } from "@/components/ui/Spinner";
+import { LiveClock } from "@/components/ui/LiveClock";
 import {
   IconBilling,
   IconHome,
@@ -204,7 +205,10 @@ export default function SuperShell({
             <h1 className="page-title">{title}</h1>
             {sub ? <p className="page-sub">{sub}</p> : null}
           </div>
-          {actions ? <div className="topbar-actions">{actions}</div> : null}
+          <LiveClock />
+          <div className="topbar-end">
+            {actions ? <div className="topbar-actions">{actions}</div> : null}
+          </div>
         </header>
         <main className="main">
           <div key={pathname} className="page-content">

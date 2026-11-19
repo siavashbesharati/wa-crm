@@ -7,6 +7,7 @@ import { getCachedOrgMe, loadOrgMe } from "@/lib/me-cache";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageLoading } from "@/components/ui/Spinner";
 import { BottomNav } from "@/components/ui/BottomNav";
+import { LiveClock } from "@/components/ui/LiveClock";
 import {
   IconBilling,
   IconCampaigns,
@@ -338,18 +339,21 @@ export default function ShellChrome({
               <h1 className="page-title">{title}</h1>
               {sub ? <p className="page-sub">{sub}</p> : null}
             </div>
-            {onSearch && (
-              <input
-                className="top-search"
-                type="search"
-                enterKeyHint="search"
-                placeholder="جستجو…"
-                value={search || ""}
-                onChange={(e) => onSearch(e.target.value)}
-                aria-label="جستجو"
-              />
-            )}
-            {actions ? <div className="topbar-actions">{actions}</div> : null}
+            <LiveClock />
+            <div className="topbar-end">
+              {onSearch && (
+                <input
+                  className="top-search"
+                  type="search"
+                  enterKeyHint="search"
+                  placeholder="جستجو…"
+                  value={search || ""}
+                  onChange={(e) => onSearch(e.target.value)}
+                  aria-label="جستجو"
+                />
+              )}
+              {actions ? <div className="topbar-actions">{actions}</div> : null}
+            </div>
           </header>
         ) : null}
         <main

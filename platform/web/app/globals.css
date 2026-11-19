@@ -8184,3 +8184,77 @@ a.btn.wizard-btn.secondary:hover {
 .campaign-progress-fill.done { background: var(--success); }
 /* Campaigns toolbar */
 .campaigns-filter-chip.active { box-shadow: none; }
+
+/* ——— Topbar center: live Jalali date + clock ——— */
+.topbar-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+.topbar-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 21.5rem;
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  justify-self: center;
+}
+.topbar-clock-date,
+.topbar-clock-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.topbar-clock-today,
+.topbar-clock-time-label { color: var(--label-tertiary); }
+.topbar-clock-weekday,
+.topbar-clock-digits { color: var(--text); font-weight: 600; }
+.topbar-clock-dot { color: var(--label-tertiary); }
+
+@media (min-width: 961px) {
+  .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: center;
+  }
+  .topbar-titles { grid-column: 1; min-width: 0; }
+  .topbar-titles .page-title,
+  .topbar-titles .page-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar-clock { grid-column: 2; }
+  .topbar-end { grid-column: 3; }
+  .topbar-end .top-search {
+    flex: 0 1 280px;
+    width: auto;
+    min-width: 96px;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1279px) {
+  .topbar-clock { min-width: 11.5rem; }
+  .topbar-clock-today,
+  .topbar-clock-weekday,
+  .topbar-clock-time-label { display: none; }
+}
+
+@media (max-width: 960px) {
+  .topbar-clock { display: none; }
+  .topbar-end {
+    flex: 0 1 auto;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .topbar-end .top-search { min-width: 0; }
+}
