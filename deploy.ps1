@@ -6,13 +6,9 @@ Set-StrictMode -Version Latest
 
 Write-Host "🚀 Deploying bidar-app.ir..." -ForegroundColor Green
 
-# Pull latest changes
-Write-Host "📦 Pulling latest changes..." -ForegroundColor Cyan
-git pull origin master
-
-# Build and deploy Docker containers
-Write-Host "🏗️ Building and deploying containers..." -ForegroundColor Cyan
-ssh root@87.107.110.202 "cd /var/www/wa-crm && docker compose up -d --build"
+# SSH to server, pull changes, and rebuild containers
+Write-Host "📦 Pulling latest changes and deploying..." -ForegroundColor Cyan
+ssh root@87.107.110.202 "cd /var/www/wa-crm && git pull && docker compose up -d --build"
 
 # Wait for services to be ready
 Write-Host "⏳ Waiting for services to start..." -ForegroundColor Cyan
