@@ -1030,47 +1030,29 @@ function PairWait({ label }: { label: string }) {
 }
 
 function IconPlug() {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 22v-5" />
-      <path d="M8 8V2" />
-      <path d="M16 8V2" />
-      <path d="M18 8v4a6 6 0 0 1-12 0V8Z" />
-    </svg>
-  );
+  return <i className="fa-solid fa-plug" style={{ fontSize: 15 }} aria-hidden />;
 }
 
 function IconUnplug() {
   return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 22v-3" />
-      <path d="M8 8V2" />
-      <path d="M16 8V2" />
-      <path d="M18 8v2.5" />
-      <path d="M6 8v2.5a6 6 0 0 0 8.5 5.5" />
-      <path d="m18 18-2-2" />
-    </svg>
+    <i
+      className="fa-solid fa-plug-circle-xmark"
+      style={{ fontSize: 15 }}
+      aria-hidden
+    />
   );
 }
 
 function IconBell({ off = false }: { off?: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-      {off ? <path d="m3 3 18 18" /> : null}
-    </svg>
+    <i
+      className={`fa-solid ${off ? "fa-bell-slash" : "fa-bell"}`}
+      style={{ fontSize: 15 }}
+      aria-hidden
+    />
   );
 }
 
 function IconTrash() {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="M19 6l-1 14H6L5 6" />
-      <path d="M10 11v6" />
-      <path d="M14 11v6" />
-    </svg>
-  );
+  return <i className="fa-solid fa-trash-can" style={{ fontSize: 15 }} aria-hidden />;
 }
