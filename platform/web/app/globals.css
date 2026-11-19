@@ -827,6 +827,11 @@ button, input, select, textarea {
   border-color: rgba(215, 0, 21, 0.16);
   box-shadow: none;
 }
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.btn.danger:focus-visible { outline-color: var(--danger); }
 .btn.ghost {
   background: transparent;
   border-color: transparent;
