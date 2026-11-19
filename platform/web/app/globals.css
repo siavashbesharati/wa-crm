@@ -2306,6 +2306,29 @@ a.btn.wizard-btn:hover {
   flex-shrink: 0;
 }
 
+.channel-health-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.channel-health-toast-actions .btn.ghost {
+  padding-inline: 10px;
+}
+
+@media (max-width: 520px) {
+  .channel-health-toast-content {
+    flex-wrap: wrap;
+  }
+  .channel-health-toast-text {
+    flex: 1 1 100%;
+  }
+  .channel-health-toast-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 @keyframes toast-slide-up {
   from {
     opacity: 0;
@@ -3978,7 +4001,7 @@ a.btn.wizard-btn:hover {
   text-overflow: ellipsis;
 }
 .channel-session-actions {
-  width: 72px;
+  width: 92px;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -4011,6 +4034,12 @@ a.btn.wizard-btn:hover {
 .channel-icon-btn.danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
+}
+.channel-icon-btn.muted {
+  opacity: 0.55;
+}
+.channel-icon-btn.muted:hover:not(:disabled) {
+  opacity: 1;
 }
 .channel-icon-btn:disabled {
   opacity: 0.4;
@@ -5139,6 +5168,9 @@ tr.clickable-row:hover {
     height: var(--touch);
     min-width: var(--touch);
     min-height: var(--touch);
+  }
+  .channel-session-actions {
+    width: calc(var(--touch) * 3 + 8px);
   }
   .chat-app {
     height: 100%;

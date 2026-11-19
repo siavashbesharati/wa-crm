@@ -9,6 +9,11 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading, Spinner } from "@/components/ui/Spinner";
 import { api, getSession, logoutOrg } from "@/lib/api";
+import {
+  getMutedChannelIds,
+  setChannelToastMuted,
+  subscribeChannelToastPrefs
+} from "@/lib/channelToastPrefs";
 import { useToast } from "@/components/ui/Toast";
 import {
   accountIdentity,
@@ -64,9 +69,26 @@ export default function ChannelsPage() {
   const [waPhone, setWaPhone] = useState("");
   const [removeTarget, setRemoveTarget] = useState<ChannelAccount | null>(null);
   const [demoNotice, setDemoNotice] = useState(false);
+  const [mutedIds, setMutedIds] = useState<Set<string>>(() => new Set());
   const router = useRouter();
   const isDemo = !!getSession()?.is_demo;
   const toast = useToast();
+
+  useEffect(() => {
+    setMutedIds(getMutedChannelIds());
+    return subscribeChannelToastPrefs((ids) => setMutedIds(ids));
+  }, []);
+
+  function toggleToastAlert(a: ChannelAccount) {
+    const mute = !mutedIds.has(a.id);
+    setChannelToastMuted(a.id, mute);
+    toast.push(
+      mute
+        ? "اعلان قطعی این حساب دیگر نمایش داده نمی‌شود"
+        : "اعلان قطعی این حساب دوباره نمایش داده می‌شود",
+      "ok"
+    );
+  }
 
   const waAccounts = useMemo(
     () => accounts.filter((a) => a.channel === "whatsapp"),
@@ -468,6 +490,8 @@ export default function ChannelsPage() {
               onConnect={(a) => void reconnectWhatsApp(a.id)}
               onDisconnect={(a) => void logoutPair(a.id)}
               onRemove={setRemoveTarget}
+              mutedIds={mutedIds}
+              onToggleToast={toggleToastAlert}
             />
             <ChannelCard
               channel="divar"
@@ -480,6 +504,8 @@ export default function ChannelsPage() {
               onConnect={(a) => openDivarOtp(a)}
               onDisconnect={(a) => void logoutDivar(a.id)}
               onRemove={setRemoveTarget}
+              mutedIds={mutedIds}
+              onToggleToast={toggleToastAlert}
             />
             <ChannelCard
               channel="bale"
@@ -492,6 +518,8 @@ export default function ChannelsPage() {
               onConnect={(a) => openBaleOtp(a)}
               onDisconnect={(a) => void logoutBale(a.id)}
               onRemove={setRemoveTarget}
+              mutedIds={mutedIds}
+              onToggleToast={toggleToastAlert}
             />
           </div>
         </div>
@@ -804,7 +832,7 @@ const STATUS_HELP = [
   "🔵 آبی: در انتظار تأیید (QR یا کد).",
   "⚪ خاکستری: قطع یا خاموش — از آیکون دوشاخه دوباره وصل کنید.",
   "🔴 قرمز: خطا؛ اتصال را از نو بزنید یا حساب را حذف کنید.",
-  "آیکون دوشاخه: اتصال / قطع · سطل زباله: حذف نشست."
+  "آیکون دوشاخه: اتصال / قطع · زنگ: اعلان قطعی روشن/خاموش · سطل زباله: حذف نشست."
 ];
 
 const CHANNEL_CARD_COPY: Record<
@@ -845,7 +873,9 @@ function ChannelCard({
   extraAction,
   onConnect,
   onDisconnect,
-  onRemove
+  onRemove,
+  mutedIds,
+  onToggleToast
 }: {
   channel: "whatsapp" | "divar" | "bale";
   title: string;
@@ -858,6 +888,8 @@ function ChannelCard({
   onConnect: (a: ChannelAccount) => void;
   onDisconnect: (a: ChannelAccount) => void;
   onRemove: (a: ChannelAccount) => void;
+  mutedIds: Set<string>;
+  onToggleToast: (a: ChannelAccount) => void;
 }) {
   const empty = accounts.length === 0;
   const copy = CHANNEL_CARD_COPY[channel];
@@ -948,6 +980,25 @@ function ChannelCard({
                       )}
                       <button
                         type="button"
+                        className={`channel-icon-btn${mutedIds.has(a.id) ? " muted" : ""}`}
+                        disabled={busy}
+                        aria-pressed={!mutedIds.has(a.id)}
+                        aria-label={
+                          mutedIds.has(a.id)
+                            ? "نمایش اعلان قطعی"
+                            : "عدم نمایش اعلان قطعی"
+                        }
+                        title={
+                          mutedIds.has(a.id)
+                            ? "اعلان قطعی خاموش است — برای روشن کردن کلیک کنید"
+                            : "اعلان قطعی روشن است — برای خاموش کردن کلیک کنید"
+                        }
+                        onClick={() => onToggleToast(a)}
+                      >
+                        <IconBell off={mutedIds.has(a.id)} />
+                      </button>
+                      <button
+                        type="button"
                         className="channel-icon-btn danger"
                         disabled={busy}
                         aria-label="حذف"
@@ -998,6 +1049,16 @@ function IconUnplug() {
       <path d="M18 8v2.5" />
       <path d="M6 8v2.5a6 6 0 0 0 8.5 5.5" />
       <path d="m18 18-2-2" />
+    </svg>
+  );
+}
+
+function IconBell({ off = false }: { off?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      {off ? <path d="m3 3 18 18" /> : null}
     </svg>
   );
 }

@@ -5,6 +5,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { api, getSession } from "@/lib/api";
 import {
+  getMutedChannelIds,
+  muteChannelToasts,
+  subscribeChannelToastPrefs
+} from "@/lib/channelToastPrefs";
+import {
   isAccountNeedsReconnect,
   type ChannelAccount
 } from "@/components/channels/shared";
@@ -43,7 +48,10 @@ export function ChannelHealthWatch() {
     }
     try {
       const rows = await api<ChannelAccount[]>("/channels/accounts");
-      const down = rows.filter(isAccountNeedsReconnect);
+      const muted = getMutedChannelIds();
+      const down = rows.filter(
+        (a) => !muted.has(a.id) && isAccountNeedsReconnect(a)
+      );
       const downKey = accountKey(down);
 
       const nextOn = new Set(
@@ -92,6 +100,9 @@ export function ChannelHealthWatch() {
     return () => window.clearInterval(t);
   }, [check]);
 
+  // React immediately when the user mutes/unmutes from the channels page.
+  useEffect(() => subscribeChannelToastPrefs(() => void check()), [check]);
+
   if (!alert || alert.accounts.length === 0) return null;
   if (alert.dismissedKey && alert.dismissedKey === accountKey(alert.accounts)) {
     return null;
@@ -110,21 +121,34 @@ export function ChannelHealthWatch() {
     <div className="channel-health-toast" role="alert" aria-live="polite">
       <div className="channel-health-toast-content">
         <span className="channel-health-toast-text">{title}</span>
-        <Link className="btn sm" href="/channels" onClick={() => setAlert(null)}>
-          وصل کردن
-        </Link>
-        <button
-          type="button"
-          className="btn ghost sm"
-          aria-label="بستن"
-          onClick={() => {
-            const key = accountKey(alert.accounts);
-            dismissedRef.current = key;
-            setAlert({ accounts: alert.accounts, dismissedKey: key });
-          }}
-        >
-          ×
-        </button>
+        <div className="channel-health-toast-actions">
+          <Link className="btn sm" href="/channels" onClick={() => setAlert(null)}>
+            وصل کردن
+          </Link>
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => {
+              muteChannelToasts(alert.accounts.map((a) => a.id));
+              dismissedRef.current = "";
+              setAlert(null);
+            }}
+          >
+            دیگر نشان نده
+          </button>
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-label="بستن"
+            onClick={() => {
+              const key = accountKey(alert.accounts);
+              dismissedRef.current = key;
+              setAlert({ accounts: alert.accounts, dismissedKey: key });
+            }}
+          >
+            ×
+          </button>
+        </div>
       </div>
     </div>
   );
