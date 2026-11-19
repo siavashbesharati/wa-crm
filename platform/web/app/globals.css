@@ -822,6 +822,15 @@ button, input, select, textarea {
   min-height: var(--touch);
   min-width: var(--touch);
 }
+/* Pushes the destructive action to the far edge of the footer (left in RTL). */
+.btn.task-delete-btn {
+  margin-inline-start: auto;
+  color: var(--danger);
+}
+.btn.task-delete-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
 .btn.modal-close-btn {
   width: var(--touch);
   height: var(--touch);

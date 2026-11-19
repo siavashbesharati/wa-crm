@@ -203,6 +203,20 @@ def patch_task(
     return task_to_out(task)
 
 
+@router.delete("/{task_id}")
+def delete_task(
+    task_id: str,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    task = db.query(Task).filter(Task.id == task_id, Task.org_id == auth.org.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="وظیفه یافت نشد")
+    db.delete(task)
+    db.commit()
+    return {"ok": True, "id": task_id}
+
+
 @router.post("/{task_id}/done", response_model=TaskOut)
 def complete_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     return task_to_out(_set_status(db, auth, task_id, TaskStatus.done))
