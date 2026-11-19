@@ -47,18 +47,43 @@ const STATUS_FA: Record<string, string> = {
   running: "در حال ارسال",
   paused: "متوقف",
   done: "تمام‌شده",
+  completed: "تمام‌شده",
   queued: "در صف"
 };
 
-const STATUS_TONE: Record<string, "default" | "accent" | "success" | "danger"> = {
+type StatusGroup = "running" | "draft" | "paused" | "done" | "other";
+
+function statusGroup(status: string): StatusGroup {
+  if (status === "running" || status === "queued") return "running";
+  if (status === "draft") return "draft";
+  if (status === "paused") return "paused";
+  if (status === "done" || status === "completed") return "done";
+  return "other";
+}
+
+const STATUS_TONE: Record<StatusGroup, "default" | "accent" | "success" | "danger"> = {
   draft: "default",
   running: "accent",
   paused: "danger",
   done: "success",
-  queued: "accent"
+  other: "default"
 };
 
+type FilterId = "all" | Exclude<StatusGroup, "other">;
+
+const FILTERS: { id: FilterId; label: string }[] = [
+  { id: "all", label: "همه" },
+  { id: "running", label: "در حال ارسال" },
+  { id: "draft", label: "پیش‌نویس" },
+  { id: "paused", label: "متوقف" },
+  { id: "done", label: "تمام‌شده" }
+];
+
 const TAG_KEYS = Object.keys(TAG_LABELS_FA).filter((k) => k !== "handoff");
+
+function faNum(n: number) {
+  return n.toLocaleString("fa-IR");
+}
 
 export default function CampaignsPage() {
   const [rows, setRows] = useState<Campaign[]>([]);
@@ -77,6 +102,8 @@ export default function CampaignsPage() {
   const [previewCount, setPreviewCount] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [menuCampaign, setMenuCampaign] = useState<Campaign | null>(null);
+  const [statusFilter, setStatusFilter] = useState<FilterId>("all");
+  const [query, setQuery] = useState("");
   const { busy, run } = useMutation();
   const toast = useToast();
 
@@ -127,12 +154,69 @@ export default function CampaignsPage() {
     return map;
   }, [accounts]);
 
+  const counts = useMemo(() => {
+    const base: Record<FilterId, number> = {
+      all: rows.length,
+      running: 0,
+      draft: 0,
+      paused: 0,
+      done: 0
+    };
+    for (const r of rows) {
+      const g = statusGroup(r.status);
+      if (g !== "other") base[g] += 1;
+    }
+    return base;
+  }, [rows]);
+
+  const overview = useMemo(() => {
+    let audience = 0;
+    let sent = 0;
+    for (const r of rows) {
+      audience += r.audience_count ?? 0;
+      sent += r.sends_sent ?? 0;
+    }
+    return { audience, sent };
+  }, [rows]);
+
+  const anyActive = useMemo(
+    () => rows.some((x) => x.status === "running" || x.status === "queued"),
+    [rows]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((c) => {
+      if (statusFilter !== "all" && statusGroup(c.status) !== statusFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        c.name,
+        c.message_template,
+        accountLabel[c.channel_account_id || ""] || "",
+        ...(c.segment.tags || []),
+        ...(c.segment.stages || [])
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [rows, statusFilter, query, accountLabel]);
+
   function toggleTag(key: string) {
     setTags((cur) => (cur.includes(key) ? cur.filter((t) => t !== key) : [...cur, key]));
   }
 
   function toggleStage(stage: string) {
     setStages((cur) => (cur.includes(stage) ? cur.filter((s) => s !== stage) : [...cur, stage]));
+  }
+
+  function resetForm() {
+    setName("");
+    setMessage("");
+    setTags([]);
+    setStages([]);
+    setMinScore(0);
+    setPreviewCount(null);
   }
 
   async function create() {
@@ -163,12 +247,7 @@ export default function CampaignsPage() {
       { success: "کمپین ساخته شد" }
     );
     if (ok) {
-      setName("");
-      setMessage("");
-      setTags([]);
-      setStages([]);
-      setMinScore(0);
-      setPreviewCount(null);
+      resetForm();
       setCreateOpen(false);
       await load();
     }
@@ -230,7 +309,7 @@ export default function CampaignsPage() {
 
   async function previewDraft() {
     if (!name.trim() || !message.trim() || !accountId) {
-      toast.push("ابتدا فرم را کامل کنید و کمپین بسازید، سپس پیش‌نمایش از لیست", "err");
+      toast.push("نام، اکانت کانال و متن پیام را کامل کنید", "err");
       return;
     }
     try {
@@ -247,107 +326,145 @@ export default function CampaignsPage() {
         method: "POST"
       });
       setPreviewCount(prev.count);
+      resetForm();
+      setCreateOpen(false);
       await load();
-      toast.push(`${prev.count} مخاطب با این فیلتر`, "ok");
+      toast.push(`پیش‌نویس ساخته شد · ${prev.count} مخاطب مطابق فیلتر`, "ok");
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     }
   }
 
   const createForm = (
-    <div className="form-grid" style={{ gap: 12 }}>
-      <label className="full">
-        نام کمپین
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="مثلاً پیگیری قصد خرید بالا"
-        />
-      </label>
-      <label className="full">
-        اکانت کانال
-        <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-          <option value="">انتخاب کنید</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {accountLabel[a.id]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="full">
-        متن پیام
-        <textarea
-          rows={4}
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          placeholder="سلام {{name}}، …"
-        />
-        <span className="hint">
-          جای‌نگهدار: {"{{name}}"} با نام مخاطب و {"{{phone}}"} با شماره جایگزین می‌شود
-        </span>
-      </label>
-      <div className="full">
-        <strong>برچسب‌ها</strong>
-        <div className="hint" style={{ marginTop: 4 }}>
-          خالی = همه مخاطبین · انتخاب‌شده = حداقل یکی از این برچسب‌ها
+    <div className="campaign-form">
+      <section className="campaign-form-section">
+        <div className="campaign-form-head">
+          <span className="campaign-form-step" aria-hidden>
+            ۱
+          </span>
+          <div className="campaign-form-head-copy">
+            <h4>اطلاعات کمپین</h4>
+            <p>نام کمپین و کانالی که پیام‌ها از آن ارسال می‌شوند.</p>
+          </div>
         </div>
-        <div className="ai-stage-chips" style={{ marginTop: 8 }}>
-          {TAG_KEYS.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`ai-stage-chip${tags.includes(key) ? " active" : ""}`}
-              onClick={() => toggleTag(key)}
-            >
-              {tagLabel(key)}
-            </button>
-          ))}
+        <div className="form-grid" style={{ gap: 12 }}>
+          <label className="full">
+            نام کمپین
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="مثلاً پیگیری قصد خرید بالا"
+            />
+          </label>
+          <label className="full">
+            اکانت کانال
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              <option value="">انتخاب کنید</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {accountLabel[a.id]}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      </div>
-      <div className="full">
-        <strong>مراحل</strong>
-        <div className="hint" style={{ marginTop: 4 }}>
-          خالی = همه مراحل
+      </section>
+
+      <section className="campaign-form-section">
+        <div className="campaign-form-head">
+          <span className="campaign-form-step" aria-hidden>
+            ۲
+          </span>
+          <div className="campaign-form-head-copy">
+            <h4>مخاطبین هدف</h4>
+            <p>هیچ فیلتری انتخاب نکنید تا همهٔ مخاطبین در کمپین قرار بگیرند.</p>
+          </div>
         </div>
-        <div className="ai-stage-chips" style={{ marginTop: 8 }}>
-          {STAGES.map((stage) => (
-            <button
-              key={stage}
-              type="button"
-              className={`ai-stage-chip${stages.includes(stage) ? " active" : ""}`}
-              onClick={() => toggleStage(stage)}
-            >
-              {stage}
-            </button>
-          ))}
+        <div className="campaign-form-field">
+          <strong>برچسب‌ها</strong>
+          <span className="hint">انتخاب چند برچسب = حداقل یکی از آن‌ها</span>
+          <div className="ai-stage-chips">
+            {TAG_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`ai-stage-chip${tags.includes(key) ? " active" : ""}`}
+                onClick={() => toggleTag(key)}
+              >
+                {tagLabel(key)}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      <div className="full campaigns-actions-row">
-        <label className="campaigns-actions-field">
-          حداقل امتیاز AI
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={minScore}
-            onChange={(e) => setMinScore(Number(e.target.value) || 0)}
+        <div className="campaign-form-field">
+          <strong>مراحل</strong>
+          <span className="hint">خالی = همهٔ مراحل</span>
+          <div className="ai-stage-chips">
+            {STAGES.map((stage) => (
+              <button
+                key={stage}
+                type="button"
+                className={`ai-stage-chip${stages.includes(stage) ? " active" : ""}`}
+                onClick={() => toggleStage(stage)}
+              >
+                {stage}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="campaigns-actions-row">
+          <label className="campaigns-actions-field">
+            حداقل امتیاز AI
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={minScore}
+              onChange={(e) => setMinScore(Number(e.target.value) || 0)}
+            />
+          </label>
+          <Switch
+            className="campaigns-actions-switch"
+            label="شامل گروه‌ها"
+            checked={includeGroups}
+            onChange={setIncludeGroups}
           />
-        </label>
-        <Switch
-          className="campaigns-actions-switch"
-          label="شامل گروه‌ها"
-          checked={includeGroups}
-          onChange={setIncludeGroups}
-        />
-      </div>
+        </div>
+      </section>
+
+      <section className="campaign-form-section">
+        <div className="campaign-form-head">
+          <span className="campaign-form-step" aria-hidden>
+            ۳
+          </span>
+          <div className="campaign-form-head-copy">
+            <h4>متن پیام</h4>
+            <p>
+              جای‌نگهدارها: {"{{name}}"} نام مخاطب و {"{{phone}}"} شمارهٔ او را جایگزین
+              می‌کند.
+            </p>
+          </div>
+        </div>
+        <div className="form-grid">
+          <label className="full">
+            <textarea
+              rows={5}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="سلام {{name}}، …"
+            />
+          </label>
+        </div>
+      </section>
     </div>
   );
 
   return (
     <Shell
       title="کمپین‌ها"
-      sub="ارسال یک‌باره پیام به سگمنت برچسب / مرحله / امتیاز"
+      sub="ساخت، ارسال و پیگیری پیام گروهی به مخاطبین هدف"
+      search={query}
+      onSearch={setQuery}
       actions={
         <Button size="sm" onClick={() => setCreateOpen(true)} aria-label="کمپین جدید">
           <IconPlus size={18} />
@@ -358,131 +475,216 @@ export default function CampaignsPage() {
       {loading ? (
         <PageLoading />
       ) : (
-        <>
-          <Card title="کمپین جدید" className="campaign-create-desktop">
-            {createForm}
-            <div className="campaigns-actions-btns" style={{ marginTop: 12 }}>
-              <Button loading={busy} onClick={() => void create()}>
-                ذخیره پیش‌نویس
-              </Button>
-              <Button variant="secondary" loading={busy} onClick={() => void previewDraft()}>
-                ذخیره و شمارش مخاطب
-                {previewCount != null ? ` (${previewCount})` : ""}
-              </Button>
+        <div className="campaigns-page">
+          <div className="campaigns-overview">
+            <div className="campaign-kpi">
+              <span>کمپین‌ها</span>
+              <strong>{faNum(rows.length)}</strong>
             </div>
-          </Card>
+            <div className="campaign-kpi accent">
+              <span>در حال ارسال</span>
+              <strong>{faNum(counts.running)}</strong>
+            </div>
+            <div className="campaign-kpi">
+              <span>مخاطب هدف</span>
+              <strong>{faNum(overview.audience)}</strong>
+            </div>
+            <div className="campaign-kpi success">
+              <span>ارسال موفق</span>
+              <strong>{faNum(overview.sent)}</strong>
+            </div>
+          </div>
 
-          <Card title="کمپین‌های موجود">
-            {rows.length === 0 ? (
+          <div className="campaigns-toolbar">
+            <div className="campaigns-filter" role="tablist" aria-label="فیلتر وضعیت">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === f.id}
+                  className={`campaigns-filter-chip${statusFilter === f.id ? " active" : ""}`}
+                  onClick={() => setStatusFilter(f.id)}
+                >
+                  {f.label}
+                  <span className="count">{faNum(counts[f.id])}</span>
+                </button>
+              ))}
+            </div>
+            <span className="campaigns-result-count">
+              {faNum(filtered.length)} از {faNum(rows.length)} کمپین
+            </span>
+          </div>
+
+          {rows.length === 0 ? (
+            <Card>
               <EmptyState
-                title="کمپینی نیست"
-                text="اولین کمپین nurture را بسازید."
+                title="هنوز کمپینی نساخته‌اید"
+                text="با یک کمپین پیگیری شروع کنید؛ مخاطبین را با برچسب، مرحله و امتیاز AI محدود کنید."
                 action={
-                  <Button onClick={() => setCreateOpen(true)}>کمپین جدید</Button>
+                  <Button onClick={() => setCreateOpen(true)}>
+                    <IconPlus size={18} />
+                    کمپین جدید
+                  </Button>
                 }
               />
-            ) : (
-              <div className="campaign-list">
-                {rows.map((c) => {
-                  const audience = c.audience_count ?? 0;
-                  const total = Math.max(c.sends_total, 0);
-                  const done = c.sends_sent + c.sends_failed + c.sends_skipped;
-                  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                  const showProgress =
-                    total > 0 || c.status === "running" || c.status === "queued";
-                  const anyActive = rows.some(
-                    (x) => x.status === "running" || x.status === "queued"
-                  );
-                  const canStart =
-                    (c.status === "draft" || c.status === "paused" || c.status === "done") &&
-                    audience > 0 &&
-                    !anyActive;
-                  return (
-                    <article key={c.id} className="campaign-card">
-                      <div className="campaign-card-body">
-                        <div className="campaign-card-head">
-                          <h3 className="campaign-card-title">{c.name}</h3>
-                          <div className="campaign-card-head-trail">
-                            <Badge tone={STATUS_TONE[c.status] || "default"}>
-                              {STATUS_FA[c.status] || c.status}
-                            </Badge>
-                            <Button
-                              className="campaign-more-btn"
-                              variant="secondary"
-                              size="sm"
-                              aria-label="عملیات کمپین"
-                              onClick={() => setMenuCampaign(c)}
-                            >
-                              ⋯
-                            </Button>
-                          </div>
-                        </div>
-                        <div className="campaign-card-meta">
-                          <span>{accountLabel[c.channel_account_id || ""] || "بدون اکانت"}</span>
-                          <span className="campaign-card-dot">·</span>
-                          <span>
-                            مخاطب هدف: <strong>{audience}</strong>
-                          </span>
-                          {total > 0 ? (
-                            <>
-                              <span className="campaign-card-dot">·</span>
-                              <span>
-                                ارسال {total} (موفق {c.sends_sent} / ناموفق {c.sends_failed} /
-                                صف {c.sends_queued}
-                                {c.sends_skipped ? ` / رد ${c.sends_skipped}` : ""})
-                              </span>
-                            </>
-                          ) : null}
-                        </div>
-                        {showProgress ? (
-                          <div
-                            className="campaign-progress"
-                            role="progressbar"
-                            aria-valuenow={pct}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-label={`پیشرفت ارسال ${pct} درصد`}
-                          >
-                            <div className="campaign-progress-track">
-                              <div
-                                className={`campaign-progress-fill${
-                                  c.sends_failed > 0 ? " has-fail" : ""
-                                }${c.status === "done" ? " done" : ""}`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            <div className="campaign-progress-legend">
-                              <span>
-                                {done} از {total || "—"}
-                              </span>
-                              <span>{pct}٪</span>
-                            </div>
-                          </div>
-                        ) : null}
-                        <div className="campaign-card-tags">
-                          {(c.segment.tags || []).map((t) => (
-                            <span key={t} className="campaign-chip">
-                              {tagLabel(t)}
-                            </span>
-                          ))}
-                          {(c.segment.stages || []).map((s) => (
-                            <span key={s} className="campaign-chip stage">
-                              {s}
-                            </span>
-                          ))}
-                          {(c.segment.min_score || 0) > 0 ? (
-                            <span className="campaign-chip">امتیاز ≥ {c.segment.min_score}</span>
-                          ) : null}
-                          {c.segment.include_groups ? (
-                            <span className="campaign-chip">شامل گروه</span>
-                          ) : null}
-                        </div>
-                        <p className="campaign-card-msg" dir="auto">
-                          {c.message_template}
-                        </p>
+            </Card>
+          ) : filtered.length === 0 ? (
+            <Card>
+              <EmptyState
+                title="کمپینی با این فیلتر پیدا نشد"
+                text="فیلتر یا عبارت جستجو را تغییر دهید."
+                action={
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setStatusFilter("all");
+                      setQuery("");
+                    }}
+                  >
+                    پاک کردن فیلترها
+                  </Button>
+                }
+              />
+            </Card>
+          ) : (
+            <div className="campaign-list">
+              {filtered.map((c) => {
+                const group = statusGroup(c.status);
+                const audience = c.audience_count ?? 0;
+                const total = Math.max(c.sends_total, 0);
+                const done = c.sends_sent + c.sends_failed + c.sends_skipped;
+                const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                const showProgress = total > 0 || group === "running";
+                const canStart =
+                  (group === "draft" || group === "paused" || group === "done") &&
+                  audience > 0 &&
+                  !anyActive;
+                const hasSegment =
+                  (c.segment.tags || []).length > 0 ||
+                  (c.segment.stages || []).length > 0 ||
+                  (c.segment.min_score || 0) > 0 ||
+                  !!c.segment.include_groups;
+                return (
+                  <article
+                    key={c.id}
+                    className={`campaign-card${group === "running" ? " is-active" : ""}`}
+                  >
+                    <div className="campaign-card-head">
+                      <div className="campaign-card-head-main">
+                        <h3 className="campaign-card-title">{c.name}</h3>
+                        <span className="campaign-card-account">
+                          <i className="fa-solid fa-satellite-dish" aria-hidden />
+                          {accountLabel[c.channel_account_id || ""] || "بدون اکانت"}
+                        </span>
                       </div>
-                      <div className="campaign-card-actions campaign-card-actions-desktop">
-                        {c.status === "draft" || c.status === "paused" || c.status === "done" ? (
+                      <div className="campaign-card-head-trail">
+                        <Badge tone={STATUS_TONE[group]}>
+                          {STATUS_FA[c.status] || STATUS_FA[group] || c.status}
+                        </Badge>
+                        <Button
+                          className="campaign-more-btn"
+                          variant="secondary"
+                          size="sm"
+                          aria-label="عملیات کمپین"
+                          onClick={() => setMenuCampaign(c)}
+                        >
+                          ⋯
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="campaign-metrics">
+                      <div className="campaign-metric">
+                        <span>مخاطب هدف</span>
+                        <strong>{faNum(audience)}</strong>
+                      </div>
+                      {total > 0 ? (
+                        <>
+                          <div className="campaign-metric">
+                            <span>موفق</span>
+                            <strong>{faNum(c.sends_sent)}</strong>
+                          </div>
+                          <div className="campaign-metric">
+                            <span>در صف</span>
+                            <strong>{faNum(c.sends_queued)}</strong>
+                          </div>
+                          <div className="campaign-metric">
+                            <span>ناموفق</span>
+                            <strong className={c.sends_failed > 0 ? "is-bad" : undefined}>
+                              {faNum(c.sends_failed)}
+                            </strong>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="campaign-metric wide">
+                          <span>وضعیت ارسال</span>
+                          <strong className="is-muted">
+                            {group === "running" ? "در حال آماده‌سازی" : "هنوز شروع نشده"}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {showProgress ? (
+                      <div
+                        className="campaign-progress"
+                        role="progressbar"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`پیشرفت ارسال ${pct} درصد`}
+                      >
+                        <div className="campaign-progress-track">
+                          <div
+                            className={`campaign-progress-fill${
+                              c.sends_failed > 0 ? " has-fail" : ""
+                            }${group === "done" ? " done" : ""}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="campaign-progress-legend">
+                          <span>
+                            {faNum(done)} از {total > 0 ? faNum(total) : "—"}
+                            {c.sends_skipped > 0 ? ` · رد‌شده ${faNum(c.sends_skipped)}` : ""}
+                          </span>
+                          <span>{faNum(pct)}٪</span>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="campaign-segment">
+                      <span className="campaign-segment-label">سگمنت</span>
+                      <div className="campaign-card-tags">
+                        {(c.segment.tags || []).map((t) => (
+                          <span key={t} className="campaign-chip">
+                            {tagLabel(t)}
+                          </span>
+                        ))}
+                        {(c.segment.stages || []).map((s) => (
+                          <span key={s} className="campaign-chip stage">
+                            {s}
+                          </span>
+                        ))}
+                        {(c.segment.min_score || 0) > 0 ? (
+                          <span className="campaign-chip">امتیاز ≥ {c.segment.min_score}</span>
+                        ) : null}
+                        {c.segment.include_groups ? (
+                          <span className="campaign-chip">شامل گروه</span>
+                        ) : null}
+                        {!hasSegment ? (
+                          <span className="campaign-chip muted">همهٔ مخاطبین</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <p className="campaign-card-msg" dir="auto" title={c.message_template}>
+                      {c.message_template}
+                    </p>
+
+                    <div className="campaign-card-actions campaign-card-actions-desktop">
+                      <div className="campaign-actions-main">
+                        {group === "draft" || group === "paused" || group === "done" ? (
                           <Button
                             className="campaign-action-btn"
                             size="sm"
@@ -492,15 +694,16 @@ export default function CampaignsPage() {
                               anyActive
                                 ? "تا پایان کمپین در حال اجرا صبر کنید"
                                 : audience === 0
-                                  ? "مخاطبی نیست"
+                                  ? "مخاطبی نیست؛ ابتدا شمارش مخاطب را اجرا کنید"
                                   : undefined
                             }
                             onClick={() => void start(c.id)}
                           >
+                            <i className="fa-solid fa-play" aria-hidden />
                             شروع ارسال
                           </Button>
                         ) : null}
-                        {c.status === "running" ? (
+                        {group === "running" && c.status === "running" ? (
                           <Button
                             className="campaign-action-btn"
                             size="sm"
@@ -508,6 +711,7 @@ export default function CampaignsPage() {
                             loading={busy}
                             onClick={() => void pause(c.id)}
                           >
+                            <i className="fa-solid fa-pause" aria-hidden />
                             توقف
                           </Button>
                         ) : null}
@@ -518,48 +722,52 @@ export default function CampaignsPage() {
                           loading={busy}
                           onClick={() => void previewExisting(c.id)}
                         >
+                          <i className="fa-solid fa-users" aria-hidden />
                           شمارش مخاطب
                         </Button>
                         <Button
                           className="campaign-action-btn"
                           size="sm"
+                          variant="secondary"
                           loading={reportLoading}
-                          onClick={() => openReport(c.id)}
+                          onClick={() => void openReport(c.id)}
                         >
+                          <i className="fa-solid fa-chart-simple" aria-hidden />
                           گزارش
                         </Button>
-                        <Button
-                          className="campaign-action-btn"
-                          size="sm"
-                          variant="danger"
-                          loading={busy}
-                          onClick={() => void remove(c.id)}
-                        >
-                          حذف
-                        </Button>
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
-        </>
+                      <Button
+                        className="campaign-delete-btn"
+                        size="sm"
+                        variant="ghost"
+                        loading={busy}
+                        onClick={() => void remove(c.id)}
+                      >
+                        <i className="fa-solid fa-trash-can" aria-hidden />
+                        حذف
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       <Modal
         open={createOpen}
         title="کمپین جدید"
         onClose={() => setCreateOpen(false)}
-        presentation="full"
+        presentation="auto"
         footer={
           <>
             <Button loading={busy} onClick={() => void create()}>
               ذخیره پیش‌نویس
             </Button>
             <Button variant="secondary" loading={busy} onClick={() => void previewDraft()}>
-              شمارش مخاطب
-              {previewCount != null ? ` (${previewCount})` : ""}
+              ذخیره و شمارش مخاطب
+              {previewCount != null ? ` (${faNum(previewCount)})` : ""}
             </Button>
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>
               انصراف
@@ -577,9 +785,9 @@ export default function CampaignsPage() {
         items={
           menuCampaign
             ? [
-                ...(menuCampaign.status === "draft" ||
-                menuCampaign.status === "paused" ||
-                menuCampaign.status === "done"
+                ...(statusGroup(menuCampaign.status) === "draft" ||
+                statusGroup(menuCampaign.status) === "paused" ||
+                statusGroup(menuCampaign.status) === "done"
                   ? [
                       {
                         id: "start",
@@ -610,7 +818,7 @@ export default function CampaignsPage() {
                 {
                   id: "report",
                   label: "گزارش",
-                  onSelect: () => openReport(menuCampaign.id)
+                  onSelect: () => void openReport(menuCampaign.id)
                 },
                 {
                   id: "delete",
