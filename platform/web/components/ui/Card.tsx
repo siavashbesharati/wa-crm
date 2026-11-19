@@ -92,7 +92,6 @@ export function HelpTip({
       </button>
       {open && (
         <div className="help-tip-pop" id={tipId} role="dialog" aria-label="توضیح">
-          <div className="help-tip-pop-glow" aria-hidden />
           {content.title ? <strong className="help-tip-pop-title">{content.title}</strong> : null}
           <p className="help-tip-pop-body">{content.body}</p>
           {content.tips && content.tips.length > 0 ? (
