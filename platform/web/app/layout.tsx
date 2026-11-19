@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "@fortawesome/fontawesome-free/css/all.min.css";
 import Providers from "@/components/Providers";
 
 export const metadata: Metadata = {

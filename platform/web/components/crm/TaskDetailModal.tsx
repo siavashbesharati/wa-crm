@@ -48,6 +48,7 @@ export function TaskDetailModal({
   const [leadId, setLeadId] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [status, setStatus] = useState("open");
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { busy, run } = useMutation();
 
   useEffect(() => {
@@ -59,6 +60,10 @@ export function TaskDetailModal({
     setDueAt(toDateInput(task.due_at));
     setStatus(task.status || "open");
   }, [open, task]);
+
+  useEffect(() => {
+    if (!open) setDeleteOpen(false);
+  }, [open]);
 
   if (!task) return null;
 
@@ -107,9 +112,22 @@ export function TaskDetailModal({
     }
   }
 
+  async function removeTask() {
+    const ok = await run(
+      () => api(`/tasks/${task!.id}`, { method: "DELETE" }),
+      { success: "وظیفه حذف شد" }
+    );
+    if (ok) {
+      setDeleteOpen(false);
+      await onChanged();
+      onClose();
+    }
+  }
+
   return (
+    <>
     <Modal
-      open={open}
+      open={open && !deleteOpen}
       title={task.title || "جزئیات وظیفه"}
       onClose={onClose}
       presentation="auto"
@@ -118,7 +136,7 @@ export function TaskDetailModal({
       footer={
         <>
           <Button loading={busy} onClick={save}>
-            ذخیره
+            <i className="fa-solid fa-floppy-disk" aria-hidden /> ذخیره
           </Button>
           {canAct ? (
             <Button variant="secondary" loading={busy} onClick={markDone}>
@@ -130,8 +148,13 @@ export function TaskDetailModal({
               لغو وظیفه
             </Button>
           ) : null}
-          <Button variant="secondary" onClick={onClose}>
-            بستن
+          <Button
+            variant="ghost"
+            size="sm"
+            className="task-delete-btn"
+            onClick={() => setDeleteOpen(true)}
+          >
+            <i className="fa-solid fa-trash-can" aria-hidden /> حذف وظیفه
           </Button>
         </>
       }
@@ -226,5 +249,35 @@ export function TaskDetailModal({
         </label>
       </div>
     </Modal>
+
+    <Modal
+      open={deleteOpen}
+      title="حذف وظیفه"
+      onClose={() => setDeleteOpen(false)}
+      presentation="auto"
+      panelClassName="lead-modal-panel"
+      footer={
+        <>
+          <Button variant="danger" loading={busy} onClick={removeTask}>
+            <i className="fa-solid fa-trash-can" aria-hidden /> حذف قطعی
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => setDeleteOpen(false)}
+          >
+            انصراف
+          </Button>
+        </>
+      }
+    >
+      <div className="delete-confirm-body">
+        <p className="delete-confirm-text">
+          «<strong>{task.title}</strong>» برای همیشه حذف می‌شود. این کار برگشت‌پذیر
+          نیست.
+        </p>
+      </div>
+    </Modal>
+    </>
   );
 }
