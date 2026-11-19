@@ -20,7 +20,7 @@ import {
   IconTeam
 } from "@/components/ui/Icons";
 
-/** Order matches RTL visual: میز کار | وظایف | مربی | اینباکس (+ بیشتر) */
+/** Order matches RTL visual: میز کار | وظایف | مربی | صندوق ورودی (+ بیشتر) */
 export const PRIMARY_TABS = [
   { href: "/home", label: "میز کار", Icon: IconHome, featured: false },
   { href: "/tasks/list", label: "وظایف", Icon: IconTasks, featured: false },
@@ -31,7 +31,7 @@ export const PRIMARY_TABS = [
     Icon: IconSpark,
     featured: true
   },
-  { href: "/inbox", label: "اینباکس", Icon: IconInbox, featured: false }
+  { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox, featured: false }
 ] as const;
 
 export const MORE_LINKS = [

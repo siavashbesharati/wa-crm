@@ -536,7 +536,7 @@ export default function InboxPage() {
 
   return (
     <Shell
-      title="اینباکس"
+      title="صندوق ورودی"
       sub="گفتگوهای واتساپ، دیوار و بله در یک جا"
       hideTabBar={!!active}
       fullBleed

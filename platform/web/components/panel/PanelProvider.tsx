@@ -113,7 +113,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
         const labels: Record<string, string> = {
           "/home": "میز کار",
           "/leads": "مخاطبین",
-          "/inbox": "اینباکس",
+          "/inbox": "صندوق ورودی",
           "/tasks": "وظایف",
           "/sprints": "اسپرینت‌ها",
           "/campaigns": "کمپین‌ها",

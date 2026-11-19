@@ -27,7 +27,7 @@ const DEMO_BANNER_KEY = "demo_banner_dismissed";
 
 const NAV = [
   { href: "/home", label: "میز کار", Icon: IconHome },
-  { href: "/inbox", label: "اینباکس", Icon: IconInbox },
+  { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox },
   { href: "/leads", label: "مخاطبین", Icon: IconPeople },
   { href: "/tasks", label: "وظایف", Icon: IconTasks },
   { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },

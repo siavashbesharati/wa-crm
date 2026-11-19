@@ -373,7 +373,7 @@ export default function HomePage() {
             </div>
             <div className="dash-hero-actions">
               <Link className="btn" href="/inbox">
-                اینباکس
+                صندوق ورودی
               </Link>
             </div>
           </div>
