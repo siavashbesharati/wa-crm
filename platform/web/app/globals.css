@@ -46,12 +46,6 @@
   --dur: 160ms;
   --dur-fast: 90ms;
   --dur-sheet: 280ms;
-  --shimmer-dur: 0.95s;
-
-  /* Skeleton / loading */
-  --skeleton-base: rgba(120, 120, 128, 0.14);
-  --skeleton-shine: rgba(255, 255, 255, 0.55);
-
   /* Radius scale */
   --radius-xs: 8px;
   --radius-sm: 12px;
@@ -147,8 +141,6 @@
     --shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
     --shadow-lift: 0 14px 40px rgba(0, 0, 0, 0.5);
     --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.45);
-    --skeleton-base: rgba(120, 120, 128, 0.22);
-    --skeleton-shine: rgba(255, 255, 255, 0.12);
   }
 }
 
@@ -1864,70 +1856,6 @@ a.btn.wizard-btn:hover {
   padding: 24px;
   align-content: start;
 }
-.page-shimmer {
-  display: grid;
-  gap: 14px;
-  width: 100%;
-  padding: 2px 0 8px;
-}
-.page-shimmer-compact {
-  gap: 10px;
-  padding: 12px;
-}
-.shimmer-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-.shimmer-block {
-  border-radius: var(--radius) !important;
-}
-.shimmer-list-row {
-  display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-solid);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.65) inset;
-}
-.skeleton {
-  position: relative;
-  overflow: hidden;
-  background: var(--skeleton-base);
-  border-radius: 12px;
-  transform: translateZ(0);
-}
-.skeleton::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 30%,
-    var(--skeleton-shine) 50%,
-    transparent 70%
-  );
-  transform: translate3d(-120%, 0, 0);
-  animation: skeleton-sweep var(--shimmer-dur) ease-in-out infinite;
-}
-@keyframes skeleton-sweep {
-  100% { transform: translate3d(120%, 0, 0); }
-}
-.page-shimmer > * {
-  animation: shimmer-block-in 220ms var(--ease) both;
-}
-.page-shimmer > *:nth-child(1) { animation-delay: 0ms; }
-.page-shimmer > *:nth-child(2) { animation-delay: 45ms; }
-.page-shimmer > *:nth-child(3) { animation-delay: 90ms; }
-.page-shimmer > *:nth-child(4) { animation-delay: 135ms; }
-.page-shimmer > *:nth-child(5) { animation-delay: 180ms; }
-.page-shimmer > *:nth-child(6) { animation-delay: 225ms; }
-@keyframes shimmer-block-in {
-  from { opacity: 0.5; transform: translateY(5px); }
-  to { opacity: 1; transform: none; }
-}
-
 /* Campaign Report Modal Styles */
 .camp-report {
   font-family: Vazirmatn, Tahoma, sans-serif;
@@ -2267,17 +2195,6 @@ a.btn.wizard-btn:hover {
   border-radius: 0 4px 4px 0;
   font-size: 13px;
   color: #991b1b;
-}
-
-@media (max-width: 960px) {
-  .shimmer-stats {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-@media (max-width: 560px) {
-  .shimmer-stats {
-    grid-template-columns: 1fr;
-  }
 }
 
 .empty-state {
@@ -6210,12 +6127,6 @@ input, select, textarea {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-  .skeleton {
-    background: var(--fill);
-  }
-  .skeleton::after {
-    display: none;
   }
 }
 

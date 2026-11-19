@@ -163,7 +163,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const showNavShimmer = !!pendingHref && pendingHref !== pathname;
+  const showNavLoading = !!pendingHref && pendingHref !== pathname;
 
   return (
     <PanelContext.Provider value={value}>
@@ -179,7 +179,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
         hideTopBar={!!meta.hideTopBar}
       >
         <div key={pathname} className="page-content">
-          {showNavShimmer ? <PageLoading /> : children}
+          {showNavLoading ? <PageLoading /> : children}
         </div>
       </ShellChrome>
       <ChannelHealthWatch />
