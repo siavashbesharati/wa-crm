@@ -892,10 +892,6 @@ button, input, select, textarea {
   min-width: 0;
   text-align: right;
 }
-.persian-date-range-prefix {
-  flex-shrink: 0;
-  color: var(--label-secondary);
-}
 .sprint-create-row {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
@@ -904,6 +900,11 @@ button, input, select, textarea {
 }
 .sprint-create-row .persian-date-field { text-align: start; }
 .sprint-create-row > .btn { min-height: 42px; }
+.sprint-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.sprint-actions .btn { width: 100%; }
 @media (max-width: 700px) {
   .sprint-create-row { grid-template-columns: 1fr; }
 }

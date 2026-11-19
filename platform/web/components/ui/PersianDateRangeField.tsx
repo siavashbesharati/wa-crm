@@ -79,7 +79,6 @@ export function PersianDateRangeField({
     <label className="persian-date-field">
       {label}
       <div className="persian-date-row persian-date-range-row">
-        {startDisplay ? <span className="persian-date-range-prefix">از</span> : null}
         <input
           ref={inputRef}
           data-jdp
@@ -87,7 +86,7 @@ export function PersianDateRangeField({
           data-jdp-only-date
           className="persian-date-input"
           dir="rtl"
-          placeholder="از تاریخ شروع تا تاریخ پایان"
+          placeholder="تاریخ شروع تا تاریخ پایان"
           defaultValue={display}
           autoComplete="off"
           readOnly
