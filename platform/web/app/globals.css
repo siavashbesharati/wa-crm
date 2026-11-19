@@ -1807,6 +1807,11 @@ a.btn.wizard-btn:hover {
 
 .error { color: var(--danger); font-weight: 700; font-size: 13px; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.row-actions .btn {
+  flex-shrink: 0;
+  min-width: 80px;
+  border-radius: 8px;
+}
 
 /* Spinner */
 .spinner {
@@ -6608,6 +6613,15 @@ input, select, textarea {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+.leads-card-top .btn {
+  flex-shrink: 0;
+  min-width: 80px;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
 }
 .leads-card-name {
   margin: 0;
