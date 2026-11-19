@@ -15,6 +15,8 @@ type Props = {
   members: Member[];
   leads: Lead[];
   defaultLeadId?: string;
+  defaultSprintId?: string;
+  defaultSprintTitle?: string;
 };
 
 export function TaskCreateModal({
@@ -23,7 +25,9 @@ export function TaskCreateModal({
   onCreated,
   members,
   leads,
-  defaultLeadId = ""
+  defaultLeadId = "",
+  defaultSprintId = "",
+  defaultSprintTitle = ""
 }: Props) {
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
@@ -52,6 +56,7 @@ export function TaskCreateModal({
             message,
             assignee_id: assigneeId || null,
             lead_id: leadId || null,
+            sprint_id: defaultSprintId || null,
             due_at: dueAt || null
           })
         }),
@@ -116,6 +121,12 @@ export function TaskCreateModal({
             ))}
           </select>
         </label>
+        {defaultSprintId ? (
+          <label>
+            اسپرینت
+            <input value={defaultSprintTitle || "اسپرینت"} readOnly />
+          </label>
+        ) : null}
         <PersianDateField value={dueAt} onChange={setDueAt} />
         <label className="full">
           توضیح

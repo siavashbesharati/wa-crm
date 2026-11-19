@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -303,6 +303,7 @@ class TaskIn(BaseModel):
     title: str = ""
     message: str = ""
     lead_id: str | None = None
+    sprint_id: str | None = None
     assignee_id: str | None = None
     due_at: datetime | None = None
     status: str | None = None
@@ -315,6 +316,7 @@ class TaskPatchIn(BaseModel):
     title: str | None = None
     message: str | None = None
     lead_id: str | None = None
+    sprint_id: str | None = None
     assignee_id: str | None = None
     due_at: datetime | None = None
     status: str | None = None
@@ -336,6 +338,7 @@ class TaskOut(BaseModel):
     title: str
     message: str
     lead_id: str | None
+    sprint_id: str | None = None
     assignee_id: str | None
     created_by_id: str | None
     due_at: datetime | None
@@ -354,6 +357,22 @@ class TaskBoardOrderItem(BaseModel):
 
 class TaskBoardReorderIn(BaseModel):
     updates: list[TaskBoardOrderItem]
+
+
+class SprintIn(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    goal: str = ""
+    starts_on: date | None = None
+    ends_on: date | None = None
+
+
+class SprintOut(BaseModel):
+    id: str
+    title: str
+    goal: str
+    starts_on: date | None
+    ends_on: date | None
+    created_at: datetime
 
 
 class MessageIngestIn(BaseModel):
@@ -487,26 +506,6 @@ class CampaignOut(BaseModel):
     sends_failed: int = 0
     sends_skipped: int = 0
     audience_count: int = 0
-
-
-class OkrIn(BaseModel):
-    title: str
-    description: str = ""
-    target_value: float = 0
-    current_value: float = 0
-    period: str = "quarter"
-    owner_id: str | None = None
-
-
-class OkrOut(BaseModel):
-    id: str
-    title: str
-    description: str
-    target_value: float
-    current_value: float
-    period: str
-    owner_id: str | None
-    progress: float
 
 
 class PirProfileIn(BaseModel):

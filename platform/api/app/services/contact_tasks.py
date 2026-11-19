@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import Lead, Task, TaskStatus, User
+from app.models import Lead, Sprint, Task, TaskStatus, User
 from app.schemas import TaskOut
 
 TASK_STATUSES = {s.value for s in TaskStatus}
@@ -43,6 +43,7 @@ def create_task_for_contact(
     *,
     org_id: str,
     lead_id: str,
+    sprint_id: str | None = None,
     title: str = "",
     message: str = "",
     assignee_id: str | None = None,
@@ -61,6 +62,10 @@ def create_task_for_contact(
     if not (org_id or "").strip():
         raise HTTPException(status_code=400, detail="org_id لازم است")
     lead = get_org_lead(db, org_id, lead_id)
+    if sprint_id and not db.query(Sprint).filter(
+        Sprint.id == sprint_id, Sprint.org_id == org_id
+    ).first():
+        raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
     src = (source or "manual").strip().lower() or "manual"
     if src not in TASK_SOURCES:
         raise HTTPException(status_code=400, detail="منبع وظیفه نامعتبر است")
@@ -83,6 +88,7 @@ def create_task_for_contact(
     task = Task(
         org_id=org_id,
         lead_id=lead.id,
+        sprint_id=sprint_id,
         title=heading,
         message=body,
         assignee_id=assignee_id,
@@ -118,6 +124,7 @@ def task_to_out(t: Task) -> TaskOut:
         title=t.title,
         message=t.message,
         lead_id=t.lead_id,
+        sprint_id=t.sprint_id,
         assignee_id=t.assignee_id,
         created_by_id=t.created_by_id,
         due_at=t.due_at,

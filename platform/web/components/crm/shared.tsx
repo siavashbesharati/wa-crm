@@ -133,11 +133,21 @@ export type CrmTask = {
   message: string;
   status: string;
   lead_id: string | null;
+  sprint_id?: string | null;
   assignee_id: string | null;
   due_at: string | null;
   board_order?: number;
   source?: string;
   source_message_id?: string;
+};
+
+export type CrmSprint = {
+  id: string;
+  title: string;
+  goal: string;
+  starts_on: string | null;
+  ends_on: string | null;
+  created_at: string;
 };
 
 export const SETUP_TASK_HREF: Record<string, string> = {

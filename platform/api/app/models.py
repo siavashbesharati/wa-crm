@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Date,
     Enum,
     Float,
     ForeignKey,
@@ -371,12 +372,25 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
+class Sprint(Base):
+    __tablename__ = "sprints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    goal: Mapped[str] = mapped_column(Text, default="")
+    starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     lead_id: Mapped[str | None] = mapped_column(ForeignKey("leads.id"), nullable=True)
+    sprint_id: Mapped[str | None] = mapped_column(ForeignKey("sprints.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(200), default="")
     message: Mapped[str] = mapped_column(Text, default="")
     assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -517,42 +531,6 @@ class CoachMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
-class KpiDefinition(Base):
-    __tablename__ = "kpi_definitions"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    key: Mapped[str] = mapped_column(String(80))
-    label: Mapped[str] = mapped_column(String(160))
-    target_value: Mapped[float] = mapped_column(Float, default=0)
-    unit: Mapped[str] = mapped_column(String(40), default="")
-
-
-class KpiSnapshot(Base):
-    __tablename__ = "kpi_snapshots"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    key: Mapped[str] = mapped_column(String(80), index=True)
-    value: Mapped[float] = mapped_column(Float, default=0)
-    period: Mapped[str] = mapped_column(String(40), default="weekly")
-    captured_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-
-
-class OkrObjective(Base):
-    __tablename__ = "okr_objectives"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    title: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="")
-    target_value: Mapped[float] = mapped_column(Float, default=0)
-    current_value: Mapped[float] = mapped_column(Float, default=0)
-    period: Mapped[str] = mapped_column(String(40), default="quarter")
-    owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-
-
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 
@@ -602,7 +580,7 @@ class SupportMessage(Base):
 
 
 class AiEvent(Base):
-    """Thin event log for AI CRM KPIs (enrich / suggest / skip / escalate)."""
+    """Thin event log for AI CRM activity (enrich / suggest / skip / escalate)."""
 
     __tablename__ = "ai_events"
 

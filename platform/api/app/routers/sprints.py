@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.deps import AuthContext, get_auth
+from app.models import Sprint
+from app.schemas import SprintIn, SprintOut
+
+router = APIRouter(prefix="/sprints", tags=["sprints"])
+
+
+def sprint_to_out(sprint: Sprint) -> SprintOut:
+    return SprintOut(
+        id=sprint.id,
+        title=sprint.title,
+        goal=sprint.goal or "",
+        starts_on=sprint.starts_on,
+        ends_on=sprint.ends_on,
+        created_at=sprint.created_at,
+    )
+
+
+@router.get("", response_model=list[SprintOut])
+def list_sprints(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    sprints = (
+        db.query(Sprint)
+        .filter(Sprint.org_id == auth.org.id)
+        .order_by(Sprint.created_at.desc())
+        .all()
+    )
+    return [sprint_to_out(sprint) for sprint in sprints]
+
+
+@router.post("", response_model=SprintOut, status_code=201)
+def create_sprint(
+    body: SprintIn,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="عنوان اسپرینت الزامی است")
+    if body.starts_on and body.ends_on and body.ends_on < body.starts_on:
+        raise HTTPException(status_code=422, detail="تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد")
+
+    sprint = Sprint(
+        org_id=auth.org.id,
+        title=title,
+        goal=body.goal.strip(),
+        starts_on=body.starts_on,
+        ends_on=body.ends_on,
+    )
+    db.add(sprint)
+    db.commit()
+    db.refresh(sprint)
+    return sprint_to_out(sprint)
+
+
+@router.get("/{sprint_id}", response_model=SprintOut)
+def get_sprint(
+    sprint_id: str,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    sprint = (
+        db.query(Sprint)
+        .filter(Sprint.id == sprint_id, Sprint.org_id == auth.org.id)
+        .first()
+    )
+    if not sprint:
+        raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
+    return sprint_to_out(sprint)

@@ -10,7 +10,6 @@ import {
   IconGroups,
   IconHome,
   IconInbox,
-  IconKpi,
   IconLogout,
   IconMore,
   IconPeople,
@@ -38,12 +37,12 @@ export const PRIMARY_TABS = [
 export const MORE_LINKS = [
   { href: "/leads", label: "مخاطبین", Icon: IconPeople },
   { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
+  { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
   { href: "/team", label: "تیم", Icon: IconTeam },
   { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
   { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
-  { href: "/kpi", label: "KPI / OKR", Icon: IconKpi },
   { href: "/support", label: "پشتیبانی", Icon: IconSupport },
   { href: "/billing", label: "اشتراک", Icon: IconBilling }
 ] as const;

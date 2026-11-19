@@ -1,4 +1,4 @@
-"""Background workers for embed / auto_reply / kpi_rollup queues."""
+"""Background workers for embed / auto_reply queues."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from app.models import (
     OutboundStatus,
     SenderType,
 )
-from app.routers.kpi import rollup
 from app.services.ai_reply import generate_reply
 from app.services.queue import dequeue, dequeue_due
 from app.services.reply_trace import link_job_trace, trace_event
@@ -720,27 +719,6 @@ def handle_follow_up(payload: dict) -> dict:
         db.close()
 
 
-def handle_kpi(payload: dict) -> None:
-    # Lightweight recompute without HTTP auth context
-    from app.deps import AuthContext
-    from app.models import Membership, User
-
-    db = SessionLocal()
-    try:
-        org = db.get(Organization, payload["org_id"])
-        if not org:
-            return
-        membership = db.query(Membership).filter(Membership.org_id == org.id).first()
-        user = db.get(User, membership.user_id) if membership else None
-        if not user or not membership:
-            return
-        auth = AuthContext(user=user, org=org, membership=membership)
-        rollup(auth, db)
-        safe_print(f"[worker] kpi rollup org={org.id} at {datetime.utcnow().isoformat()}")
-    finally:
-        db.close()
-
-
 def main() -> None:
     safe_print("[worker] started")
     while True:
@@ -759,10 +737,6 @@ def main() -> None:
         camp_job = dequeue("campaign_send")
         if camp_job:
             handle_campaign_send(camp_job)
-            continue
-        kpi_job = dequeue("kpi_rollup")
-        if kpi_job:
-            handle_kpi(kpi_job)
             continue
         # drain embed — retry Pinecone upsert when upload-time push failed
         embed_job = dequeue("embed")

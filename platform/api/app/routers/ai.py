@@ -394,7 +394,7 @@ def suggest_accept(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    """Log that an agent accepted a suggestion (for KPI accept rate)."""
+    """Log that an agent accepted a suggested reply."""
     from app.services.ai_events import record_ai_event
 
     lead = db.query(Lead).filter(Lead.id == body.lead_id, Lead.org_id == auth.org.id).first()

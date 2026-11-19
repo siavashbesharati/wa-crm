@@ -1,4 +1,4 @@
-"""Lightweight AI event log for KPIs and suggest funnel metrics."""
+"""Lightweight event log for AI activity and suggestion funnel metrics."""
 
 from __future__ import annotations
 

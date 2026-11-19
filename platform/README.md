@@ -2,7 +2,7 @@
 
 
 
-پلتفرم چنداپراتوره برای SMB: لید مشترک، اینباکس تجمیعی چند کانال، وظایف تیمی، AI پیشنهاد پاسخ، KPI/OKR.
+پلتفرم چنداپراتوره برای SMB: لید مشترک، اینباکس تجمیعی چند کانال، وظایف تیمی، اسپرینت‌های کاری و پیشنهاد پاسخ AI.
 
 
 
@@ -59,7 +59,7 @@ Callback: `GET /api/payments/zibal/callback` → ریدایرکت به `/onboard
 
 | Bale Connector | `platform/bale-connector` | OTP + WebSocket sidecar بله |
 
-| Workers | `python -m app.workers.runner` | auto-reply / KPI |
+| Workers | `python -m app.workers.runner` | auto-reply |
 
 | Extension | `WAchromeExtension` / dist | دیوار (+ واتساپ legacy) |
 
@@ -207,7 +207,6 @@ docker compose up -d db redis
 
 6. دانش FAQ آپلود → پیشنهاد/ارسال AI  
 
-7. KPI هفتگی برای مدیر  
 
 
 

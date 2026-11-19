@@ -8,8 +8,6 @@ Creates a fully-populated business org for product demos:
 - Tasks in every status (open / in_progress / done / cancelled), derived from inbox threads
 - 4 knowledge-base documents (neighborhoods + pricing + rules)
 - 2 campaigns (1 completed, 1 running)
-- 3 OKR objectives with progress
-- KPI snapshots (12 weeks history)
 - AI policy tuned for real-estate tone
 - Support ticket + audit events + payments
 
@@ -40,9 +38,9 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import (  # noqa: E402
     AiEvent, AiPolicy, AuditEvent, BaleAuthState, Campaign, CampaignSend,
     ChannelAccount, ChannelType, ConnectorSession, DivarAuthState,
-    KpiDefinition, KpiSnapshot, KnowledgeChunk, KnowledgeDoc, Lead,
+    KnowledgeChunk, KnowledgeDoc, Lead,
     LeadAccountLink, MemberRole, Membership, Message, MessageDirection,
-    OkrObjective, Organization, OrgCoachProfile, OutboundJob, OutboundStatus,
+    Organization, OrgCoachProfile, OutboundJob, OutboundStatus,
     Payment, SenderType, SupportMessage, SupportTicket, Task, TaskStatus,
     User, WaAuthState,
 )
@@ -227,12 +225,6 @@ BULK_LAST = [
     "رضایی", "کریمی", "احمدی", "محمدی", "حسینی", "قاسمی", "موسوی", "تقوی", "صبوری",
     "کاظمی", "نوری", "عباسی", "همتی", "آزاد", "شریفی", "مظفری", "باقری", "صادقی",
     "نجفی", "رستمی", "فلاحی", "ایمانی", "توکلی", "بهرامی", "مرادی",
-]
-
-OKRS = [
-    {"title": "بستن ۱۵ فروش در فصل بهار",        "target": 15,  "current": 8,  "period": "quarter", "assignee": "علی محمدی"},
-    {"title": "رسیدن به ۹۰٪ رضایت مشتریان",      "target": 90,  "current": 87, "period": "quarter", "assignee": "مریم احمدی"},
-    {"title": "افزایش فایل‌های فعال به ۱۲۰ ملک", "target": 120, "current": 96, "period": "month",  "assignee": "حسین رضایی"},
 ]
 
 # ---------------------------------------------------------------------------
@@ -1311,49 +1303,6 @@ def _ensure_bulk_campaign_leads(db, org, accounts):
         )
 
 
-def _ensure_okrs(db, org, users):
-    if db.query(OkrObjective).filter(OkrObjective.org_id == org.id).count() >= len(OKRS):
-        return
-    for o in OKRS:
-        if db.query(OkrObjective).filter(OkrObjective.org_id == org.id, OkrObjective.title == o["title"]).first():
-            continue
-        u = users.get(o["assignee"])
-        db.add(OkrObjective(
-            org_id=org.id, title=o["title"],
-            description=f"هدف تعیین‌شده توسط {o['assignee']} — دوره {o['period']}",
-            target_value=o["target"], current_value=o["current"],
-            period=o["period"], owner_id=u.id if u else None,
-        ))
-
-def _ensure_kpis(db, org):
-    if db.query(KpiSnapshot).filter(KpiSnapshot.org_id == org.id).count() > 0:
-        return
-    kpi_defs = [
-        {"key": "leads_total",        "label": "سرنخ‌های جدید",     "target": 25,  "unit": "count"},
-        {"key": "leads_converted",    "label": "تبدیل به مشتری",       "target": 5,   "unit": "count"},
-        {"key": "messages_inbound",   "label": "پیام‌های ورودی",  "target": 200, "unit": "count"},
-        {"key": "messages_outbound",  "label": "پیام‌های خروجی",  "target": 250, "unit": "count"},
-        {"key": "ai_suggestions",     "label": "پیشنهاد AI",          "target": 100, "unit": "count"},
-        {"key": "viewings_scheduled", "label": "بازدیدهای هماهنگ‌شده", "target": 15, "unit": "count"},
-        {"key": "response_time_min",  "label": "زمان پاسخ (دقیقه)",   "target": 5,   "unit": "minutes"},
-    ]
-    for k in kpi_defs:
-        if not db.query(KpiDefinition).filter(KpiDefinition.org_id == org.id, KpiDefinition.key == k["key"]).first():
-            db.add(KpiDefinition(org_id=org.id, key=k["key"], label=k["label"],
-                                 target_value=k["target"], unit=k["unit"]))
-    rng = random.Random(42)
-    for w in range(12, 0, -1):
-        ts = _utc_naive() - timedelta(weeks=w)
-        for k in kpi_defs:
-            base = k["target"]; trend = (12 - w) / 12.0
-            noise = rng.uniform(0.7, 1.3)
-            value = max(0, base * (0.4 + 0.6 * trend) * noise)
-            if k["key"] == "response_time_min":
-                value = max(1, base * (1.4 - 0.4 * trend) * noise)
-            db.add(KpiSnapshot(org_id=org.id, key=k["key"], value=round(value, 2),
-                               period="weekly", captured_at=ts))
-
-
 def _ensure_support(db, org, owner):
     if db.query(SupportTicket).filter(SupportTicket.org_id == org.id).first():
         return
@@ -1444,13 +1393,11 @@ def _seed_crm_index(db, org):
     print(f"crm_index: {stats}")
 
 
-def _seed_demo_extras(db, org, accounts, owner, users) -> None:
+def _seed_demo_extras(db, org, accounts, owner) -> None:
     """Optional demo layers — each step commits independently so tasks are not lost."""
     steps: list[tuple[str, object]] = [
         ("knowledge", lambda: _ensure_knowledge(db, org)),
         ("campaigns", lambda: _ensure_campaigns(db, org, accounts, owner)),
-        ("okrs", lambda: _ensure_okrs(db, org, users)),
-        ("kpis", lambda: _ensure_kpis(db, org)),
         ("support", lambda: _ensure_support(db, org, owner)),
         ("audit", lambda: _ensure_audit(db, org, owner)),
         ("payments", lambda: _ensure_payments(db, org, owner)),
@@ -1524,7 +1471,7 @@ def seed():
             print(f"coach: cleared {cleared} seeded demo conversation message(s)")
         db.commit()
 
-        _seed_demo_extras(db, org, accounts, owner, users)
+        _seed_demo_extras(db, org, accounts, owner)
         return org
     except Exception:
         db.rollback()

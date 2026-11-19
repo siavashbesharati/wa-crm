@@ -24,7 +24,6 @@ from app.models import (
     MemberRole,
     Membership,
     Organization,
-    OkrObjective,
     User,
 )
 from app.services.embeddings import chunk_text, embed_text
@@ -131,19 +130,6 @@ def main() -> None:
                 pinecone_kb.upsert_doc_from_db(db, org_id=org.id, doc_id=doc.id)
         except Exception:  # noqa: BLE001
             pass
-
-    if not db.query(OkrObjective).filter(OkrObjective.org_id == org.id).first():
-        db.add(
-            OkrObjective(
-                org_id=org.id,
-                title="بستن ۲۰ فروش در ماه",
-                description="هدف دمو فروش",
-                target_value=20,
-                current_value=3,
-                period="month",
-                owner_id=user.id,
-            )
-        )
 
     db.commit()
     print("Demo ready.")

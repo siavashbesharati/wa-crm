@@ -17,13 +17,14 @@ from app.routers import (
     auth,
     campaigns,
     channels,
+    dashboard,
     divar_connector,
     divar_pair,
-    kpi,
     leads,
     messages,
     orgs,
     payments,
+    sprints,
     support,
     tasks,
     wa_connector,
@@ -77,7 +78,8 @@ ROUTERS = [
     messages.router,
     ai.router,
     campaigns.router,
-    kpi.router,
+    sprints.router,
+    dashboard.router,
     payments.router,
     support.router,
     wa_connector.router,
@@ -167,6 +169,13 @@ def _ensure_db_columns() -> None:
         if "source_message_id" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN source_message_id VARCHAR(120) DEFAULT ''"))
+        if "sprint_id" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE tasks ADD COLUMN sprint_id VARCHAR(36) REFERENCES sprints(id)")
+                )
+        with engine.begin() as conn:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_sprint_id ON tasks (sprint_id)"))
     if "channel_accounts" in tables:
         cols = {c["name"] for c in insp.get_columns("channel_accounts")}
         with engine.begin() as conn:
@@ -243,7 +252,17 @@ def _ensure_pgvector() -> None:
     # Extension presence is enough for future Vector columns / raw SQL.
 
 
+# These feature-specific tables are intentionally removed from existing databases.
+def _remove_okr_kpi_tables() -> None:
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        for table in ("kpi_snapshots", "kpi_definitions", "okr_objectives"):
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+
 _mount_routers()
+_remove_okr_kpi_tables()
 
 # Ensure tables exist for local/sqlite and TestClient (no lifespan)
 Base.metadata.create_all(bind=engine)

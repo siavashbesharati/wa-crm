@@ -240,9 +240,8 @@ export default function HomePage() {
     try {
       const m = await api<Me>("/auth/me");
       setMe(m);
-      await api("/kpi/rollup", { method: "POST" }).catch(() => null);
       const [d, t, l, mem] = await Promise.all([
-        api<Dash>("/kpi/dashboard"),
+        api<Dash>("/dashboard"),
         api<CrmTask[]>("/tasks"),
         api<Lead[]>("/leads"),
         api<Member[]>("/orgs/members")
@@ -381,9 +380,6 @@ export default function HomePage() {
               </p>
             </div>
             <div className="dash-hero-actions">
-              <Link className="btn secondary" href="/kpi">
-                جزئیات KPI
-              </Link>
               <Link className="btn" href="/inbox">
                 اینباکس
               </Link>
@@ -620,7 +616,7 @@ export default function HomePage() {
             title="نسبت پیام‌ها"
             help={{
               title: "ورودی در برابر خروجی",
-              body: "تعادل پاسخ‌گویی در ۷ روز اخیر بر اساس اسنپ‌شات KPI."
+              body: "تعادل پاسخ‌گویی در ۷ روز اخیر."
             }}
           >
             <div className="dash-msg-ratio">

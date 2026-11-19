@@ -339,7 +339,7 @@ def delete_campaign(
 
 
 # ---------------------------------------------------------------------------
-# Campaign report — KPI summary, funnel, timeline, top leads
+# Campaign report — performance summary, funnel, timeline, top leads
 # ---------------------------------------------------------------------------
 
 # Funnel labels used by the report. These match the stages the CRM actually
@@ -605,7 +605,7 @@ def campaign_report(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    """Live KPI / funnel / timeline report for a single campaign.
+    """Live performance / funnel / timeline report for a single campaign.
 
     Used by the campaign-detail modal on /campaigns. All numbers are derived
     from the same CampaignSend / Message / Lead rows shown on the campaign

@@ -41,6 +41,7 @@ const PANEL_PREFIXES = [
   "/leads",
   "/inbox",
   "/tasks",
+  "/sprints",
   "/campaigns",
   "/groups",
   "/channels",
@@ -48,7 +49,6 @@ const PANEL_PREFIXES = [
   "/knowledge",
   "/ai-settings",
   "/ai-coach",
-  "/kpi",
   "/billing",
   "/support",
   "/whatsapp"
@@ -115,6 +115,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
           "/leads": "مخاطبین",
           "/inbox": "اینباکس",
           "/tasks": "وظایف",
+          "/sprints": "اسپرینت‌ها",
           "/campaigns": "کمپین‌ها",
           "/groups": "گروه‌ها",
           "/channels": "کانال‌ها",
@@ -122,7 +123,6 @@ export function PanelProvider({ children }: { children: ReactNode }) {
           "/knowledge": "دانش AI",
           "/ai-settings": "تنظیمات AI",
           "/ai-coach": "مربی هوش مصنوعی",
-          "/kpi": "KPI / OKR",
           "/billing": "اشتراک و پرداخت",
           "/support": "پشتیبانی"
         };

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import AuthContext, get_auth
-from app.models import Task, TaskStatus
+from app.models import Sprint, Task, TaskStatus
 from app.schemas import TaskBoardReorderIn, TaskIn, TaskOut, TaskPatchIn
 from app.services.contact_tasks import (
     create_task_for_contact,
@@ -26,6 +26,7 @@ STATUS_RANK = {s: i for i, s in enumerate(TASK_STATUSES)}
 def list_tasks(
     status: str | None = None,
     lead_id: str | None = None,
+    sprint_id: str | None = None,
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
@@ -34,6 +35,13 @@ def list_tasks(
         q = q.filter(Task.status == parse_task_status(status))
     if lead_id:
         q = q.filter(Task.lead_id == lead_id)
+    if sprint_id:
+        sprint = db.query(Sprint).filter(
+            Sprint.id == sprint_id, Sprint.org_id == auth.org.id
+        ).first()
+        if not sprint:
+            raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
+        q = q.filter(Task.sprint_id == sprint_id)
     rows = q.limit(300).all()
     rows.sort(
         key=lambda t: (
@@ -47,11 +55,16 @@ def list_tasks(
 
 @router.post("", response_model=TaskOut)
 def create_task(body: TaskIn, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    if body.sprint_id and not db.query(Sprint).filter(
+        Sprint.id == body.sprint_id, Sprint.org_id == auth.org.id
+    ).first():
+        raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
     if body.lead_id:
         task = create_task_for_contact(
             db,
             org_id=auth.org.id,
             lead_id=body.lead_id,
+            sprint_id=body.sprint_id,
             title=body.title,
             message=body.message,
             assignee_id=body.assignee_id,
@@ -67,6 +80,7 @@ def create_task(body: TaskIn, auth: AuthContext = Depends(get_auth), db: Session
     status = parse_task_status(body.status)
     task = Task(
         org_id=auth.org.id,
+        sprint_id=body.sprint_id,
         title=body.title or (body.message[:80] if body.message else "وظیفه"),
         message=body.message,
         assignee_id=body.assignee_id or auth.user.id,
@@ -159,6 +173,13 @@ def patch_task(
         task.assignee_id = data["assignee_id"] or None
     if "lead_id" in data:
         task.lead_id = data["lead_id"] or None
+    if "sprint_id" in data:
+        sprint_id = data["sprint_id"]
+        if sprint_id and not db.query(Sprint).filter(
+            Sprint.id == sprint_id, Sprint.org_id == auth.org.id
+        ).first():
+            raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
+        task.sprint_id = sprint_id or None
     if "due_at" in data:
         task.due_at = data["due_at"]
     if "status" in data and data["status"] is not None:

@@ -182,14 +182,6 @@ export function IconGroups(p: IconProps) {
   );
 }
 
-export function IconKpi(p: IconProps) {
-  return (
-    <svg {...base(p)}>
-      <path d="M5 19V10M10.5 19V5M16 19v-7M21 19H3" />
-    </svg>
-  );
-}
-
 export function IconLogout(p: IconProps) {
   return (
     <svg {...base({ ...p, directional: true })}>

@@ -15,7 +15,6 @@ import {
   IconGroups,
   IconHome,
   IconInbox,
-  IconKpi,
   IconPeople,
   IconSettings,
   IconSpark,
@@ -31,6 +30,7 @@ const NAV = [
   { href: "/inbox", label: "اینباکس", Icon: IconInbox },
   { href: "/leads", label: "مخاطبین", Icon: IconPeople },
   { href: "/tasks", label: "وظایف", Icon: IconTasks },
+  { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
   { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
@@ -38,7 +38,6 @@ const NAV = [
   { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
   { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/ai-coach", label: "مربی هوش مصنوعی", Icon: IconSpark },
-  { href: "/kpi", label: "KPI / OKR", Icon: IconKpi },
   { href: "/support", label: "پشتیبانی", Icon: IconSupport }
 ];
 
