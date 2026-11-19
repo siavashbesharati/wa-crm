@@ -21,7 +21,8 @@ import {
   IconSpark,
   IconSupport,
   IconTasks,
-  IconTeam
+  IconTeam,
+  IconWiki
 } from "@/components/ui/Icons";
 
 const DEMO_BANNER_KEY = "demo_banner_dismissed";
@@ -52,7 +53,7 @@ const NAV_GROUPS: {
     label: "هوش مصنوعی",
     items: [
       { href: "/ai-coach", label: "مربی هوش مصنوعی", Icon: IconSpark },
-      { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
+      { href: "/knowledge", label: "ویکی", Icon: IconWiki },
       { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings }
     ]
   },

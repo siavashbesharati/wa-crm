@@ -102,6 +102,10 @@ export function IconGroups(p: IconProps) {
   return <FaIcon icon="table-cells-large" {...p} />;
 }
 
+export function IconWiki(p: IconProps) {
+  return <FaIcon icon="book-open" {...p} />;
+}
+
 export function IconLogout(p: IconProps) {
   return <FaIcon icon="right-from-bracket" {...p} directional />;
 }

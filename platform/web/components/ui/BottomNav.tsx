@@ -17,7 +17,8 @@ import {
   IconSpark,
   IconSupport,
   IconTasks,
-  IconTeam
+  IconTeam,
+  IconWiki
 } from "@/components/ui/Icons";
 
 /** Order matches RTL visual: میز کار | وظایف | مربی | صندوق ورودی (+ بیشتر) */
@@ -41,7 +42,7 @@ export const MORE_LINKS = [
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
   { href: "/team", label: "تیم", Icon: IconTeam },
-  { href: "/knowledge", label: "دانش AI", Icon: IconSpark },
+  { href: "/knowledge", label: "ویکی", Icon: IconWiki },
   { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/support", label: "پشتیبانی", Icon: IconSupport },
   { href: "/billing", label: "اشتراک", Icon: IconBilling }

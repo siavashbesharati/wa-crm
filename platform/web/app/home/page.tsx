@@ -471,7 +471,7 @@ export default function HomePage() {
             <div className="dash-kpi">
               <small>کانال‌ها</small>
               <strong>{fmt(Number(m.channels_online || 0))}</strong>
-              <em>دانش AI: {fmt(Number(m.knowledge_docs || 0))} سند</em>
+              <em>ویکی: {fmt(Number(m.knowledge_docs || 0))} صفحه</em>
             </div>
             <div className="dash-kpi">
               <small>اعضای تیم</small>
@@ -657,7 +657,7 @@ export default function HomePage() {
                   className={`checklist-item ${Number(m.knowledge_docs) > 0 ? "done" : ""}`}
                 >
                   <strong>
-                    {Number(m.knowledge_docs) > 0 ? "✓" : "○"} دانش AI
+                    {Number(m.knowledge_docs) > 0 ? "✓" : "○"} ویکی سازمان
                   </strong>
                 </Link>
                 <Link href="/tasks" className="checklist-item">

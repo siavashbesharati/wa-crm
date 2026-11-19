@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
-import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading } from "@/components/ui/Spinner";
+import { MarkdownContent } from "@/components/ui/MarkdownContent";
+import { IconEdit, IconPlus, IconWiki } from "@/components/ui/Icons";
 import { api } from "@/lib/api";
-import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 
 type Doc = {
@@ -18,18 +18,6 @@ type Doc = {
   chunk_count?: number;
 };
 
-type ChunkInfo = {
-  id: string;
-  content: string;
-  char_count: number;
-  local_embedding_dim: number;
-  local_embedding_preview: number[];
-  in_pinecone: boolean;
-  pinecone_vector_dim?: number | null;
-  pinecone_vector_preview?: number[];
-  pinecone_text_preview?: string;
-};
-
 type DocDetail = {
   id: string;
   title: string;
@@ -37,372 +25,375 @@ type DocDetail = {
   created_at: string;
   content: string;
   chunk_count: number;
-  pinecone_configured: boolean;
-  pinecone_indexed_count: number;
-  chunks: ChunkInfo[];
 };
 
-export default function KnowledgePage() {
+function faNum(n: number) {
+  return n.toLocaleString("fa-IR");
+}
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("fa-IR", { year: "numeric", month: "long", day: "numeric" });
+}
+
+/** Wiki pages have no title field — the first line of the markdown is the title. */
+function deriveTitle(markdown: string) {
+  const firstLine =
+    markdown
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) || "";
+
+  const cleaned = firstLine
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/^[-+*]\s+/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "صفحهٔ بدون عنوان";
+  return cleaned.length > 80 ? `${cleaned.slice(0, 77).trimEnd()}…` : cleaned;
+}
+
+export default function WikiPage() {
   const [docs, setDocs] = useState<Doc[]>([]);
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
   const [loading, setLoading] = useState(true);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DocDetail | null>(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editContent, setEditContent] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [tab, setTab] = useState<"write" | "preview">("write");
   const [saving, setSaving] = useState(false);
-  const { busy, run } = useMutation();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const toast = useToast();
+  const requestSeq = useRef(0);
 
-  async function load() {
-    setLoading(true);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return docs;
+    return docs.filter((d) => (d.title || "").toLowerCase().includes(q));
+  }, [docs, query]);
+
+  const canSave = draft.trim().length >= 10;
+
+  async function openDoc(id: string) {
+    const seq = ++requestSeq.current;
+    setActiveId(id);
+    setDetail(null);
+    setDetailLoading(true);
+    try {
+      const d = await api<DocDetail>(`/ai/knowledge/${id}`);
+      if (seq !== requestSeq.current) return;
+      setDetail(d);
+    } catch (e) {
+      if (seq !== requestSeq.current) return;
+      toast.push(e instanceof Error ? e.message : "خطا در بارگذاری صفحه", "err");
+      setActiveId(null);
+    } finally {
+      if (seq === requestSeq.current) setDetailLoading(false);
+    }
+  }
+
+  async function refreshDocs() {
     try {
       setDocs(await api<Doc[]>("/ai/knowledge"));
     } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا", "err");
-    } finally {
-      setLoading(false);
+      toast.push(e instanceof Error ? e.message : "خطا در بارگذاری فهرست", "err");
     }
   }
 
   useEffect(() => {
-    load();
+    let alive = true;
+    (async () => {
+      try {
+        const rows = await api<Doc[]>("/ai/knowledge");
+        if (!alive) return;
+        setDocs(rows);
+        if (rows[0]) void openDoc(rows[0].id);
+      } catch (e) {
+        if (alive) toast.push(e instanceof Error ? e.message : "خطا", "err");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function openDoc(doc: Doc) {
-    setActiveId(doc.id);
-    setDetail(null);
-    setDetailLoading(true);
-    try {
-      const d = await api<DocDetail>(`/ai/knowledge/${doc.id}`);
-      setDetail(d);
-      setEditTitle(d.title || "");
-      setEditContent(d.content || "");
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا در بارگذاری سند", "err");
-      setActiveId(null);
-    } finally {
-      setDetailLoading(false);
+  function startCreate() {
+    setEditingId(null);
+    setDraft("");
+    setTab("write");
+    setEditorOpen(true);
+  }
+
+  function startEdit() {
+    if (!detail) return;
+    setEditingId(detail.id);
+    setDraft(detail.content || "");
+    setTab("write");
+    setEditorOpen(true);
+  }
+
+  async function savePage() {
+    const content = draft.trim();
+    if (content.length < 10) {
+      toast.push("متن صفحه باید حداقل ۱۰ کاراکتر باشد", "err");
+      return;
     }
-  }
-
-  function closeModal() {
-    setActiveId(null);
-    setDetail(null);
-    setEditTitle("");
-    setEditContent("");
-  }
-
-  async function saveEdit() {
-    if (!activeId || !editTitle.trim() || !editContent.trim()) return;
+    const payload = { title: deriveTitle(content), content };
     setSaving(true);
     try {
-      const res = await api<{ ok: boolean; pinecone?: boolean; doc: DocDetail }>(
-        `/ai/knowledge/${activeId}`,
-        {
+      if (editingId) {
+        const res = await api<{ ok: boolean; doc: DocDetail }>(`/ai/knowledge/${editingId}`, {
           method: "PUT",
-          body: JSON.stringify({ title: editTitle.trim(), content: editContent.trim() })
-        }
-      );
-      setDetail(res.doc);
-      setEditTitle(res.doc.title || "");
-      setEditContent(res.doc.content || "");
-      toast.push(
-        res.pinecone ? "ذخیره و ایندکس مجدد در Pinecone انجام شد" : "ذخیره شد (ایندکس Pinecone در صف)",
-        "ok"
-      );
-      await load();
+          body: JSON.stringify(payload)
+        });
+        setDetail(res.doc);
+        setEditorOpen(false);
+        toast.push("تغییرات ذخیره شد", "ok");
+        await refreshDocs();
+      } else {
+        const res = await api<{ ok: boolean; doc_id: string }>("/ai/knowledge", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        setEditorOpen(false);
+        setQuery("");
+        toast.push("صفحه ساخته شد", "ok");
+        await refreshDocs();
+        if (res.doc_id) await openDoc(res.doc_id);
+      }
     } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا در ذخیره", "err");
+      toast.push(e instanceof Error ? e.message : "خطا در ذخیره صفحه", "err");
     } finally {
       setSaving(false);
     }
   }
 
-  async function upload() {
-    if (!title.trim() || !content.trim()) return;
-    const ok = await run(
-      () =>
-        api("/ai/knowledge", {
-          method: "POST",
-          body: JSON.stringify({ title, content })
-        }),
-      { success: "دانش ذخیره و ایندکس شد" }
-    );
-    if (ok) {
-      setTitle("");
-      setContent("");
-      await load();
-    }
-  }
-
-  async function removeDoc(doc: Doc, e?: { stopPropagation?: () => void }) {
-    e?.stopPropagation?.();
-    if (!window.confirm(`حذف «${doc.title}»؟ از Pinecone هم پاک می‌شود.`)) return;
-    setDeletingId(doc.id);
+  async function removeActive() {
+    if (!detail) return;
+    if (!window.confirm(`صفحهٔ «${detail.title}» حذف شود؟`)) return;
+    const removedId = detail.id;
+    setDeletingId(removedId);
     try {
-      await api(`/ai/knowledge/${doc.id}`, { method: "DELETE" });
-      toast.push("سند حذف شد", "ok");
-      if (activeId === doc.id) closeModal();
-      await load();
-    } catch (err) {
-      toast.push(err instanceof Error ? err.message : "خطا در حذف", "err");
+      await api(`/ai/knowledge/${removedId}`, { method: "DELETE" });
+      const remaining = docs.filter((d) => d.id !== removedId);
+      setDocs(remaining);
+      requestSeq.current += 1;
+      setActiveId(null);
+      setDetail(null);
+      toast.push("صفحه حذف شد", "ok");
+      if (remaining[0]) void openDoc(remaining[0].id);
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در حذف", "err");
     } finally {
       setDeletingId(null);
     }
   }
 
-  const dirty =
-    !!detail &&
-    (editTitle.trim() !== (detail.title || "").trim() ||
-      editContent.trim() !== (detail.content || "").trim());
-
   return (
-    <Shell title="پایگاه دانش AI" sub="منبع پاسخ‌های برداری‌شده (Pinecone)">
+    <Shell
+      title="ویکی"
+      sub="صفحات دانش سازمان، با Markdown"
+      search={query}
+      onSearch={setQuery}
+      actions={
+        <Button onClick={startCreate} aria-label="صفحه جدید">
+          <IconPlus size={13} />
+          <span className="wiki-new-label">صفحه جدید</span>
+        </Button>
+      }
+    >
       {loading ? (
         <PageLoading />
       ) : (
-        <>
-          <Card
-            title="ثبت دانش جدید"
-            help={{
-              title: "ثبت دانش جدید",
-              body: "متن FAQ، قیمت و قوانین کسب‌وکارتان را اینجا بگذارید تا دستیار فقط بر اساس همین منبع جواب بدهد.",
-              tips: [
-                "هر سند در Pinecone ایندکس می‌شود و در پیشنهاد/پاسخ خودکار استفاده می‌گردد."
-              ]
-            }}
-          >
-            <div className="form-grid">
-              <label className="full">
-                عنوان
-                <input value={title} onChange={(e) => setTitle(e.target.value)} />
-              </label>
-              <label className="full">
-                متن دانش
-                <textarea rows={8} value={content} onChange={(e) => setContent(e.target.value)} />
-              </label>
-              <Button loading={busy} onClick={upload}>
-                آپلود و ایندکس
-              </Button>
+        <div className="wiki-page">
+          <aside className="wiki-index" aria-label="صفحه‌های ویکی">
+            <div className="wiki-index-head">
+              <span>صفحه‌ها</span>
+              <span className="wiki-index-count">
+                {query.trim()
+                  ? `${faNum(filtered.length)} از ${faNum(docs.length)}`
+                  : faNum(docs.length)}
+              </span>
             </div>
-          </Card>
+            <div className="wiki-index-list">
+              {docs.length === 0 ? (
+                <p className="wiki-index-empty">هنوز صفحه‌ای ندارید.</p>
+              ) : filtered.length === 0 ? (
+                <p className="wiki-index-empty">صفحه‌ای با این عنوان پیدا نشد.</p>
+              ) : (
+                filtered.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`wiki-index-item${d.id === activeId ? " active" : ""}`}
+                    onClick={() => void openDoc(d.id)}
+                    aria-current={d.id === activeId ? "true" : undefined}
+                  >
+                    <span className="wiki-index-title">
+                      <IconWiki size={12} />
+                      <span>{d.title || "بدون عنوان"}</span>
+                    </span>
+                    <span className="wiki-index-date">{formatDate(d.created_at)}</span>
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="wiki-index-foot">
+              <IconWiki size={11} />
+              <span>دستیار AI از این صفحه‌ها استفاده می‌کند</span>
+            </div>
+          </aside>
 
-          <Card
-            title="پایگاه دانش"
-            help={{
-              title: "پایگاه دانش",
-              body: "روی هر ردیف کلیک کنید تا متن را ببینید و ویرایش کنید. بعد از ذخیره، تکه‌ها دوباره در Pinecone ایندکس می‌شوند."
-            }}
-          >
-            {docs.length === 0 ? (
-              <EmptyState title="سندی نیست" text="FAQ یا قیمت‌ها را آپلود کنید." />
-            ) : (
-              <>
-                <div className="leads-desktop-only">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>عنوان</th>
-                        <th>منبع</th>
-                        <th>تکه‌ها</th>
-                        <th>تاریخ</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {docs.map((d) => (
-                        <tr
-                          key={d.id}
-                          className="kb-row"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => void openDoc(d)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              void openDoc(d);
-                            }
-                          }}
-                        >
-                          <td>
-                            <strong>{d.title}</strong>
-                          </td>
-                          <td>{d.source}</td>
-                          <td>{(d.chunk_count ?? 0).toLocaleString("fa-IR")}</td>
-                          <td>{new Date(d.created_at).toLocaleString("fa-IR")}</td>
-                          <td onClick={(e) => e.stopPropagation()}>
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              loading={deletingId === d.id}
-                              disabled={!!deletingId}
-                              onClick={(e) => void removeDoc(d, e)}
-                            >
-                              حذف
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="leads-mobile-only">
-                  <div className="leads-card-list">
-                    {docs.map((d) => (
-                      <article
-                        key={d.id}
-                        className="leads-card"
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => void openDoc(d)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            void openDoc(d);
-                          }
-                        }}
-                      >
-                        <div className="leads-card-top">
-                          <div>
-                            <h3 className="leads-card-name">{d.title}</h3>
-                            <div className="leads-card-meta">
-                              <span>{d.source}</span>
-                              <span>
-                                {(d.chunk_count ?? 0).toLocaleString("fa-IR")} تکه
-                              </span>
-                              <span>{new Date(d.created_at).toLocaleString("fa-IR")}</span>
-                            </div>
-                          </div>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            loading={deletingId === d.id}
-                            disabled={!!deletingId}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void removeDoc(d, e);
-                            }}
-                          >
-                            حذف
-                          </Button>
-                        </div>
-                      </article>
-                    ))}
+          <section className="wiki-main" aria-live="polite">
+            {detailLoading ? (
+              <div className="wiki-pane">
+                <PageLoading label="بارگذاری صفحه…" />
+              </div>
+            ) : detail ? (
+              <article className="wiki-article">
+                <header className="wiki-article-head">
+                  <div className="wiki-article-title">
+                    <h2>{detail.title}</h2>
+                    <p className="wiki-article-meta">
+                      <span>ایجاد: {formatDate(detail.created_at)}</span>
+                      <span className="wiki-meta-dot" aria-hidden>
+                        ·
+                      </span>
+                      <span>Markdown</span>
+                    </p>
                   </div>
+                  <div className="wiki-article-actions">
+                    <Button variant="secondary" size="sm" onClick={startEdit}>
+                      <IconEdit size={12} />
+                      ویرایش
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="wiki-delete-btn"
+                      loading={deletingId === detail.id}
+                      disabled={!!deletingId}
+                      onClick={() => void removeActive()}
+                    >
+                      حذف
+                    </Button>
+                  </div>
+                </header>
+                <div className="wiki-article-body">
+                  <MarkdownContent text={detail.content} />
                 </div>
-              </>
-            )}
-          </Card>
-
-          <Modal
-            open={!!activeId}
-            title={detail?.title || "سند دانش"}
-            onClose={closeModal}
-            presentation="full"
-            panelClassName="kb-doc-modal"
-            footer={
-              <>
-                <Button variant="secondary" onClick={closeModal} disabled={saving}>
-                  بستن
-                </Button>
-                <Button
-                  loading={saving}
-                  disabled={!dirty || !editTitle.trim() || !editContent.trim()}
-                  onClick={() => void saveEdit()}
-                >
-                  ذخیره و ایندکس مجدد
-                </Button>
-              </>
-            }
-          >
-            {detailLoading || !detail ? (
-              <PageLoading variant="compact" label="بارگذاری سند…" />
+                <footer className="wiki-footnote">
+                  این صفحه بخشی از ویکی سازمان است و دستیار هوش مصنوعی می‌تواند از آن در پاسخ‌ها
+                  استفاده کند.
+                </footer>
+              </article>
             ) : (
-              <div className="kb-doc-body">
-                <div className="kb-doc-meta">
-                  <Badge tone="accent">{detail.source || "upload"}</Badge>
-                  <span className="hint">
-                    {detail.chunk_count.toLocaleString("fa-IR")} تکه
-                    {detail.pinecone_configured
-                      ? ` · Pinecone: ${detail.pinecone_indexed_count.toLocaleString("fa-IR")} / ${detail.chunk_count.toLocaleString("fa-IR")}`
-                      : " · Pinecone تنظیم نشده"}
-                  </span>
-                </div>
-
-                <label>
-                  عنوان
-                  <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-                </label>
-                <label>
-                  متن دانش
-                  <textarea
-                    rows={10}
-                    value={editContent}
-                    onChange={(e) => setEditContent(e.target.value)}
-                  />
-                </label>
-
-                <div className="kb-chunks">
-                  <h4>تکه‌های ایندکس‌شده</h4>
-                  <p className="hint">
-                    هر تکه یک رکورد برداری است. متن ذخیره‌شده در SQLite و وضعیت Pinecone اینجاست.
-                    خودِ بردار خام مدل hosted معمولاً در کنسول Pinecone دیده می‌شود؛ اینجا پیش‌نمایش
-                    (در صورت موجود بودن) و وضعیت ایندکس نمایش داده می‌شود.
-                  </p>
-                  {detail.chunks.length === 0 ? (
-                    <EmptyState title="تکه‌ای نیست" text="بعد از ذخیره، متن به تکه‌ها تقسیم می‌شود." />
-                  ) : (
-                    detail.chunks.map((c, i) => (
-                      <div key={c.id} className="kb-chunk">
-                        <div className="kb-chunk-head">
-                          <strong>تکه {(i + 1).toLocaleString("fa-IR")}</strong>
-                          <Badge tone={c.in_pinecone ? "online" : "offline"}>
-                            {c.in_pinecone ? "در Pinecone" : "فقط محلی"}
-                          </Badge>
-                          <span className="hint" dir="ltr">
-                            {c.char_count} chars · id {c.id.slice(0, 8)}…
-                          </span>
-                        </div>
-                        <pre className="kb-chunk-text">{c.content}</pre>
-                        <div className="kb-chunk-vec">
-                          {c.in_pinecone ? (
-                            <span>
-                              Pinecone
-                              {c.pinecone_vector_dim
-                                ? ` · dim ${c.pinecone_vector_dim}`
-                                : " · ایندکس‌شده (بردار hosted)"}
-                              {c.pinecone_vector_preview && c.pinecone_vector_preview.length > 0
-                                ? ` · preview [${c.pinecone_vector_preview
-                                    .map((n) => n.toFixed(3))
-                                    .join(", ")}…]`
-                                : ""}
-                            </span>
-                          ) : (
-                            <span>
-                              بردار محلی (fallback)
-                              {c.local_embedding_dim
-                                ? ` · dim ${c.local_embedding_dim}`
-                                : ""}
-                              {c.local_embedding_preview?.length
-                                ? ` · [${c.local_embedding_preview.join(", ")}…]`
-                                : ""}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
+              <div className="wiki-empty">
+                <IconWiki size={34} />
+                <h3>{docs.length === 0 ? "ویکی شما خالی است" : "یک صفحه را انتخاب کنید"}</h3>
+                <p>
+                  {docs.length === 0
+                    ? "اولین صفحه را بنویسید؛ عنوان از خط اول متن ساخته می‌شود."
+                    : "از فهرست کنار، صفحه‌ای را برای خواندن یا ویرایش باز کنید."}
+                </p>
+                {docs.length === 0 ? (
+                  <Button onClick={startCreate}>
+                    <IconPlus size={13} />
+                    اولین صفحه
+                  </Button>
+                ) : null}
               </div>
             )}
-          </Modal>
-        </>
+          </section>
+        </div>
       )}
+
+      <Modal
+        open={editorOpen}
+        title={editingId ? "ویرایش صفحه" : "صفحهٔ جدید"}
+        onClose={() => {
+          if (!saving) setEditorOpen(false);
+        }}
+        presentation="auto"
+        panelClassName="wiki-editor-modal"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setEditorOpen(false)}
+              disabled={saving}
+            >
+              انصراف
+            </Button>
+            <Button loading={saving} disabled={!canSave} onClick={() => void savePage()}>
+              {editingId ? "ذخیره تغییرات" : "انتشار صفحه"}
+            </Button>
+          </>
+        }
+      >
+        <div className="wiki-editor">
+          <div className="wiki-editor-tabs" role="tablist" aria-label="حالت ویرایش">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "write"}
+              className={`wiki-editor-tab${tab === "write" ? " on" : ""}`}
+              onClick={() => setTab("write")}
+            >
+              نوشتن
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "preview"}
+              className={`wiki-editor-tab${tab === "preview" ? " on" : ""}`}
+              onClick={() => setTab("preview")}
+            >
+              پیش‌نمایش
+            </button>
+          </div>
+
+          {tab === "write" ? (
+            <textarea
+              className="wiki-editor-input"
+              dir="auto"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={"# عنوان صفحه\n\nمتن صفحه را با Markdown بنویسید…"}
+              aria-label="متن صفحهٔ ویکی"
+            />
+          ) : (
+            <div className="wiki-editor-preview">
+              {draft.trim() ? (
+                <MarkdownContent text={draft} />
+              ) : (
+                <p className="hint">هنوز چیزی نوشته نشده است.</p>
+              )}
+            </div>
+          )}
+
+          <div className="wiki-editor-foot">
+            <span className="wiki-editor-title-hint">
+              عنوان از خط اول ساخته می‌شود: <strong>{deriveTitle(draft)}</strong>
+            </span>
+            <span className={`wiki-editor-count${canSave ? "" : " short"}`}>
+              {faNum(draft.trim().length)} کاراکتر
+            </span>
+          </div>
+        </div>
+      </Modal>
     </Shell>
   );
 }
