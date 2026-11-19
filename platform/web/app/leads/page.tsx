@@ -93,6 +93,7 @@ export default function LeadsPage() {
   const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
   const [openTaskComposer, setOpenTaskComposer] = useState(false);
   const [menuLead, setMenuLead] = useState<Lead | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [tagsPop, setTagsPop] = useState<Lead | null>(null);
   const tagsPopCloseTimer = useRef<number | null>(null);
   const { busy, run } = useMutation();
@@ -108,12 +109,24 @@ export default function LeadsPage() {
   function openTagsPop(lead: Lead) {
     clearTagsPopTimer();
     setMenuLead(null);
+    setMenuAnchor(null);
     setTagsPop(lead);
   }
 
-  function openRowMenu(lead: Lead) {
+  function closeRowMenu() {
+    setMenuLead(null);
+    setMenuAnchor(null);
+  }
+
+  function openRowMenu(lead: Lead, anchor?: HTMLElement) {
     setTagsPop(null);
-    setMenuLead((cur) => (cur?.id === lead.id ? null : lead));
+    if (menuLead?.id === lead.id) {
+      setMenuLead(null);
+      setMenuAnchor(null);
+      return;
+    }
+    setMenuAnchor(anchor ?? null);
+    setMenuLead(lead);
   }
 
   const load = useCallback(async () => {
@@ -648,7 +661,7 @@ export default function LeadsPage() {
                                   aria-label={`عملیات ${leadDisplayName(l)}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    openRowMenu(l);
+                                    openRowMenu(l, e.currentTarget);
                                   }}
                                 >
                                   ⋯
@@ -734,7 +747,7 @@ export default function LeadsPage() {
                                 aria-label="عملیات"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openRowMenu(l);
+                                  openRowMenu(l, e.currentTarget);
                                 }}
                               >
                                 ⋯
@@ -753,7 +766,8 @@ export default function LeadsPage() {
           <ActionSheet
             open={!!menuLead}
             title={menuLead ? leadDisplayName(menuLead) : undefined}
-            onClose={() => setMenuLead(null)}
+            anchor={menuAnchor}
+            onClose={closeRowMenu}
             items={
               menuLead
                 ? [
@@ -955,7 +969,8 @@ export default function LeadsPage() {
               <div className="delete-confirm-body">
                 <p className="delete-confirm-text">
                   حذف «<strong>{deleteTarget.name}</strong>» برگشت‌پذیر نیست. پیام‌ها و
-                  جاب‌های مرتبط هم پاک می‌شوند.
+                  اتصال‌های کانال پاک می‌شوند و ارجاع وظایف و صف ارسال از این مخاطب
+                  برداشته می‌شود.
                 </p>
                 <label>
                   برای تأیید، نام مخاطب را دقیقاً بنویسید

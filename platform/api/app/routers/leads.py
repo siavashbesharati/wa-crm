@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -12,6 +15,7 @@ from app.deps import AuthContext, get_auth, require_roles
 from app.models import (
     AiEvent,
     CampaignSend,
+    CrmIndexChunk,
     Lead,
     LeadAccountLink,
     MemberRole,
@@ -112,15 +116,15 @@ def _to_out(lead: Lead) -> LeadOut:
 
 
 def _delete_lead_related(db: Session, *, org_id: str, lead_id: str) -> None:
-    """Remove dependent rows before deleting the lead (SQLite has no ON DELETE CASCADE)."""
+    """Clear every dependency before the lead row goes away.
+
+    Non-nullable FKs (messages / account links / campaign sends) have to be
+    deleted. Nullable FKs (tasks / outbound queue / AI events) are detached so
+    the surrounding records survive. Derived semantic-index rows are stale once
+    the lead is gone, so they are dropped.
+    """
     db.query(CampaignSend).filter(
         CampaignSend.org_id == org_id, CampaignSend.lead_id == lead_id
-    ).delete(synchronize_session=False)
-    db.query(AiEvent).filter(AiEvent.org_id == org_id, AiEvent.lead_id == lead_id).delete(
-        synchronize_session=False
-    )
-    db.query(OutboundJob).filter(
-        OutboundJob.org_id == org_id, OutboundJob.lead_id == lead_id
     ).delete(synchronize_session=False)
     db.query(Message).filter(Message.org_id == org_id, Message.lead_id == lead_id).delete(
         synchronize_session=False
@@ -128,24 +132,66 @@ def _delete_lead_related(db: Session, *, org_id: str, lead_id: str) -> None:
     db.query(LeadAccountLink).filter(
         LeadAccountLink.org_id == org_id, LeadAccountLink.lead_id == lead_id
     ).delete(synchronize_session=False)
+    db.query(OutboundJob).filter(
+        OutboundJob.org_id == org_id, OutboundJob.lead_id == lead_id
+    ).update({OutboundJob.lead_id: None}, synchronize_session=False)
+    db.query(AiEvent).filter(AiEvent.org_id == org_id, AiEvent.lead_id == lead_id).update(
+        {AiEvent.lead_id: None}, synchronize_session=False
+    )
     db.query(Task).filter(Task.org_id == org_id, Task.lead_id == lead_id).update(
         {Task.lead_id: None}, synchronize_session=False
     )
+    db.query(CrmIndexChunk).filter(
+        CrmIndexChunk.org_id == org_id,
+        or_(
+            CrmIndexChunk.lead_id == lead_id,
+            (CrmIndexChunk.entity_type == "lead")
+            & (CrmIndexChunk.entity_id == lead_id),
+        ),
+    ).delete(synchronize_session=False)
 
 
 def _wipe_org_leads(db: Session, *, org_id: str) -> int:
-    """Bulk-delete every lead in the org and rows that point at them."""
+    """Bulk-delete every lead in the org and clear rows that point at them."""
     db.query(CampaignSend).filter(CampaignSend.org_id == org_id).delete(synchronize_session=False)
-    db.query(AiEvent).filter(AiEvent.org_id == org_id).delete(synchronize_session=False)
-    db.query(OutboundJob).filter(OutboundJob.org_id == org_id).delete(synchronize_session=False)
     db.query(Message).filter(Message.org_id == org_id).delete(synchronize_session=False)
     db.query(LeadAccountLink).filter(LeadAccountLink.org_id == org_id).delete(
         synchronize_session=False
     )
-    db.query(Task).filter(Task.org_id == org_id).update(
+    db.query(OutboundJob).filter(
+        OutboundJob.org_id == org_id, OutboundJob.lead_id.isnot(None)
+    ).update({OutboundJob.lead_id: None}, synchronize_session=False)
+    db.query(AiEvent).filter(
+        AiEvent.org_id == org_id, AiEvent.lead_id.isnot(None)
+    ).update({AiEvent.lead_id: None}, synchronize_session=False)
+    db.query(Task).filter(Task.org_id == org_id, Task.lead_id.isnot(None)).update(
         {Task.lead_id: None}, synchronize_session=False
     )
+    db.query(CrmIndexChunk).filter(
+        CrmIndexChunk.org_id == org_id,
+        or_(
+            CrmIndexChunk.lead_id.isnot(None),
+            CrmIndexChunk.entity_type == "lead",
+        ),
+    ).delete(synchronize_session=False)
     return db.query(Lead).filter(Lead.org_id == org_id).delete(synchronize_session=False)
+
+
+def _run_transaction(db: Session, action: Callable[[], Any], *, attempts: int = 3) -> Any:
+    """Run ``action`` and commit, retrying the whole transaction on a transient
+    SQLite write lock. Integrity errors are not retried — they are real
+    dependency problems the caller should surface."""
+    for attempt in range(attempts):
+        try:
+            result = action()
+            db.commit()
+            return result
+        except OperationalError:
+            db.rollback()
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+    raise RuntimeError("unreachable")
 
 
 @router.get("/stages")
@@ -482,10 +528,11 @@ def clear_all_leads(
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
-    """Delete every lead in the org (and related messages / jobs / links)."""
+    """Delete every lead in the org (detach related records)."""
     try:
-        deleted = _wipe_org_leads(db, org_id=auth.org.id)
-        db.commit()
+        deleted = _run_transaction(
+            db, lambda: _wipe_org_leads(db, org_id=auth.org.id)
+        )
     except (IntegrityError, OperationalError) as exc:
         db.rollback()
         raise HTTPException(
@@ -504,10 +551,21 @@ def delete_lead(
     lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == auth.org.id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="لید یافت نشد")
+
+    def purge() -> None:
+        # Re-query inside the transaction so a retry starts from a clean state.
+        row = (
+            db.query(Lead)
+            .filter(Lead.id == lead_id, Lead.org_id == auth.org.id)
+            .first()
+        )
+        if row is None:
+            return
+        _delete_lead_related(db, org_id=auth.org.id, lead_id=row.id)
+        db.delete(row)
+
     try:
-        _delete_lead_related(db, org_id=auth.org.id, lead_id=lead.id)
-        db.delete(lead)
-        db.commit()
+        _run_transaction(db, purge)
     except (IntegrityError, OperationalError) as exc:
         db.rollback()
         raise HTTPException(
