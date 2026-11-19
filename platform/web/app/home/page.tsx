@@ -110,7 +110,7 @@ function BarChart({
                 background:
                   item.color ||
                   (colorKey ? colorKey(item.label) : undefined) ||
-                  "linear-gradient(90deg, var(--accent), var(--accent-hover))"
+                  "var(--accent)"
               }}
             />
           </div>
@@ -592,7 +592,7 @@ export default function HomePage() {
                           <i
                             style={{
                               width: `${(load / maxLoad) * 100}%`,
-                              background: "linear-gradient(90deg, #a5b4fc, #4f46e5)"
+                              background: "var(--stage-buy)"
                             }}
                           />
                         </div>
