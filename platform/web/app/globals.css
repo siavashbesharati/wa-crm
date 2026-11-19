@@ -1845,16 +1845,19 @@ a.btn.wizard-btn:hover {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .page-loading {
-  display: grid;
-  place-items: center;
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 240px;
   color: var(--muted);
   font-weight: 700;
+  text-align: center;
+  line-height: 1.2;
 }
 .shell-boot {
   padding: 24px;
-  align-content: start;
 }
 /* Campaign Report Modal Styles */
 .camp-report {
