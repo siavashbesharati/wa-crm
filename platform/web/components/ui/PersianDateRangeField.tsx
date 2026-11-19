@@ -12,7 +12,7 @@ type Props = {
   label?: string;
 };
 
-const RANGE_SEPARATOR = " - ";
+const RANGE_SEPARATOR = " تا ";
 
 export function PersianDateRangeField({
   startValue,
@@ -78,15 +78,16 @@ export function PersianDateRangeField({
   return (
     <label className="persian-date-field">
       {label}
-      <div className="persian-date-row">
+      <div className="persian-date-row persian-date-range-row">
+        {startDisplay ? <span className="persian-date-range-prefix">از</span> : null}
         <input
           ref={inputRef}
           data-jdp
           data-jdp-mode="range"
           data-jdp-only-date
           className="persian-date-input"
-          dir="ltr"
-          placeholder="تاریخ شروع - تاریخ پایان"
+          dir="rtl"
+          placeholder="از تاریخ شروع تا تاریخ پایان"
           defaultValue={display}
           autoComplete="off"
           readOnly

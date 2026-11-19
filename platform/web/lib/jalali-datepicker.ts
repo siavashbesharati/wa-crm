@@ -31,6 +31,7 @@ export async function ensureJalaliDatepicker(): Promise<JalaliDatepickerApi | nu
         date: true,
         time: false,
         mode: "attr",
+        rangeSeparator: " تا ",
         showTodayBtn: true,
         showEmptyBtn: true,
         hideAfterChange: true,

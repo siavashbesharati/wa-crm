@@ -366,6 +366,13 @@ class SprintIn(BaseModel):
     ends_on: date | None = None
 
 
+class SprintPatchIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    goal: str | None = None
+    starts_on: date | None = None
+    ends_on: date | None = None
+
+
 class SprintOut(BaseModel):
     id: str
     title: str

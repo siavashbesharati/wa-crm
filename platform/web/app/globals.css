@@ -887,6 +887,26 @@ button, input, select, textarea {
   background-position: left 12px center;
   background-size: 12px;
 }
+.persian-date-range-row .persian-date-input {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+.persian-date-range-prefix {
+  flex-shrink: 0;
+  color: var(--label-secondary);
+}
+.sprint-create-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.sprint-create-row .persian-date-field { text-align: start; }
+.sprint-create-row > .btn { min-height: 42px; }
+@media (max-width: 700px) {
+  .sprint-create-row { grid-template-columns: 1fr; }
+}
 jdp-container {
   --jdp-primary: #0071e3;
   font-family: Vazirmatn, Tahoma, sans-serif;
