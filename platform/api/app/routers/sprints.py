@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -9,6 +11,38 @@ from app.models import Sprint, Task
 from app.schemas import SprintIn, SprintOut, SprintPatchIn
 
 router = APIRouter(prefix="/sprints", tags=["sprints"])
+
+
+def ensure_sprint_dates_available(
+    db: Session,
+    org_id: str,
+    starts_on: date | None,
+    ends_on: date | None,
+    exclude_sprint_id: str | None = None,
+) -> None:
+    if bool(starts_on) != bool(ends_on):
+        raise HTTPException(
+            status_code=422,
+            detail="برای تعیین بازه اسپرینت، تاریخ شروع و پایان را هر دو انتخاب کنید",
+        )
+    if not starts_on:
+        return
+
+    query = db.query(Sprint).filter(
+        Sprint.org_id == org_id,
+        Sprint.starts_on.is_not(None),
+        Sprint.ends_on.is_not(None),
+        Sprint.starts_on <= ends_on,
+        Sprint.ends_on >= starts_on,
+    )
+    if exclude_sprint_id:
+        query = query.filter(Sprint.id != exclude_sprint_id)
+    collision = query.first()
+    if collision:
+        raise HTTPException(
+            status_code=409,
+            detail=f"بازه زمانی با اسپرینت «{collision.title}» هم‌پوشانی دارد",
+        )
 
 
 def sprint_to_out(sprint: Sprint) -> SprintOut:
@@ -44,6 +78,7 @@ def create_sprint(
         raise HTTPException(status_code=422, detail="عنوان اسپرینت الزامی است")
     if body.starts_on and body.ends_on and body.ends_on < body.starts_on:
         raise HTTPException(status_code=422, detail="تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد")
+    ensure_sprint_dates_available(db, auth.org.id, body.starts_on, body.ends_on)
 
     sprint = Sprint(
         org_id=auth.org.id,
@@ -94,6 +129,13 @@ def patch_sprint(
     ends_on = data.get("ends_on", sprint.ends_on)
     if starts_on and ends_on and ends_on < starts_on:
         raise HTTPException(status_code=422, detail="تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد")
+    ensure_sprint_dates_available(
+        db,
+        auth.org.id,
+        starts_on,
+        ends_on,
+        exclude_sprint_id=sprint.id,
+    )
 
     if "title" in data and data["title"] is not None:
         title = data["title"].strip()

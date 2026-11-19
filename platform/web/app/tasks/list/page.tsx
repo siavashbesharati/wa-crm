@@ -19,6 +19,7 @@ import {
   memberLabel,
   tagLabel,
   tasksBoardHref,
+  activeSprintId,
   setupTaskHref,
   leadHref,
   type CrmTask,
@@ -32,6 +33,7 @@ export default function TasksListPage() {
   const searchParams = useSearchParams();
   const leadFilter = searchParams.get("lead") || "";
   const tagFromUrl = searchParams.get("tag") || "";
+  const sprintFromUrl = searchParams.get("sprint");
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -42,6 +44,9 @@ export default function TasksListPage() {
   const [loading, setLoading] = useState(true);
   const [doneId, setDoneId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
+  const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
+    sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
+  );
   const toast = useToast();
 
   async function load() {
@@ -57,6 +62,13 @@ export default function TasksListPage() {
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setSprintFilter((current) => {
+        if (current === null) return activeSprintId(sprintList);
+        if (current && !sprintList.some((sprint) => sprint.id === current)) {
+          return activeSprintId(sprintList);
+        }
+        return current;
+      });
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -99,14 +111,6 @@ export default function TasksListPage() {
       router.push(href);
       return;
     }
-    if (t.lead_id) {
-      const lead = leadById.get(t.lead_id);
-      if (lead) {
-        setDetailTask(null);
-        setDetailLead(lead);
-        return;
-      }
-    }
     setDetailLead(null);
     setDetailTask(t);
   }
@@ -128,9 +132,11 @@ export default function TasksListPage() {
         const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
         if (!lead || !(lead.tags || []).includes(tagFilter)) return false;
       }
+      if (sprintFilter === "__none__" && t.sprint_id) return false;
+      if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       return true;
     });
-  }, [tasks, leadFilter, tagFilter, leadById]);
+  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter]);
 
   async function markDone(id: string) {
     setDoneId(id);
@@ -161,7 +167,12 @@ export default function TasksListPage() {
           >
             +
           </button>
-          <TaskViewToggle mode="list" leadId={leadFilter || null} tag={tagFilter || null} />
+          <TaskViewToggle
+            mode="list"
+            leadId={leadFilter || null}
+            tag={tagFilter || null}
+            sprintId={sprintFilter}
+          />
         </div>
       }
     >
@@ -170,6 +181,18 @@ export default function TasksListPage() {
       ) : (
         <>
           <div className="task-list-filters">
+            <label>
+              اسپرینت
+              <select value={sprintFilter || ""} onChange={(event) => setSprintFilter(event.target.value)}>
+                <option value="">همه اسپرینت‌ها</option>
+                <option value="__none__">بدون اسپرینت</option>
+                {sprints.map((sprint) => (
+                  <option key={sprint.id} value={sprint.id}>
+                    {sprint.title}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               برچسب
               <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
@@ -231,7 +254,7 @@ export default function TasksListPage() {
             actions={
               <Link
                 className="btn secondary sm"
-                href={tasksBoardHref(leadFilter || null, tagFilter || null)}
+                href={tasksBoardHref(leadFilter || null, tagFilter || null, sprintFilter)}
               >
                 نمایش برد
               </Link>
@@ -389,6 +412,10 @@ export default function TasksListPage() {
         members={members}
         onClose={() => setDetailLead(null)}
         onChanged={load}
+        onTaskOpen={(task) => {
+          setDetailLead(null);
+          setDetailTask(task);
+        }}
       />
       <TaskDetailModal
         open={!!detailTask}

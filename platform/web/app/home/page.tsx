@@ -325,14 +325,6 @@ export default function HomePage() {
       router.push(href);
       return;
     }
-    if (t.lead_id) {
-      const lead = leadById.get(t.lead_id);
-      if (lead) {
-        setDetailTask(null);
-        setDetailLead(lead);
-        return;
-      }
-    }
     setDetailLead(null);
     setDetailTask(t);
   }
@@ -689,6 +681,10 @@ export default function HomePage() {
         members={members}
         onClose={() => setDetailLead(null)}
         onChanged={refreshCrm}
+        onTaskOpen={(task) => {
+          setDetailLead(null);
+          setDetailTask(task);
+        }}
       />
       <TaskDetailModal
         open={!!detailTask}

@@ -150,6 +150,23 @@ export type CrmSprint = {
   created_at: string;
 };
 
+export function activeSprintId(sprints: CrmSprint[], now = new Date()) {
+  const today = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0")
+  ].join("-");
+  return sprints
+    .filter(
+      (sprint) =>
+        sprint.starts_on &&
+        sprint.ends_on &&
+        sprint.starts_on.slice(0, 10) <= today &&
+        sprint.ends_on.slice(0, 10) >= today
+    )
+    .sort((a, b) => (b.starts_on || "").localeCompare(a.starts_on || ""))[0]?.id || "";
+}
+
 export const SETUP_TASK_HREF: Record<string, string> = {
   "setup:whatsapp": "/channels?connect=whatsapp",
   "setup:divar": "/channels?connect=divar",
@@ -190,26 +207,33 @@ export function leadHref(leadId: string) {
   return `/leads?lead=${encodeURIComponent(leadId)}`;
 }
 
-function tasksQuery(opts?: { leadId?: string | null; tag?: string | null }) {
+function tasksQuery(opts?: { leadId?: string | null; tag?: string | null; sprintId?: string | null }) {
   const params = new URLSearchParams();
   if (opts?.leadId) params.set("lead", opts.leadId);
   if (opts?.tag) params.set("tag", opts.tag);
+  if (opts?.sprintId !== undefined && opts.sprintId !== null) {
+    params.set("sprint", opts.sprintId || "all");
+  }
   const q = params.toString();
   return q ? `?${q}` : "";
 }
 
-export function tasksBoardHref(leadId?: string | null, tag?: string | null) {
-  return `/tasks${tasksQuery({ leadId, tag })}`;
+export function tasksBoardHref(leadId?: string | null, tag?: string | null, sprintId?: string | null) {
+  return `/tasks${tasksQuery({ leadId, tag, sprintId })}`;
 }
 
 /** Board URL that opts out of the mobile→list default redirect. */
-export function tasksBoardHrefExplicit(leadId?: string | null, tag?: string | null) {
-  const base = tasksBoardHref(leadId, tag);
+export function tasksBoardHrefExplicit(
+  leadId?: string | null,
+  tag?: string | null,
+  sprintId?: string | null
+) {
+  const base = tasksBoardHref(leadId, tag, sprintId);
   return base.includes("?") ? `${base}&layout=board` : `${base}?layout=board`;
 }
 
-export function tasksListHref(leadId?: string | null, tag?: string | null) {
-  return `/tasks/list${tasksQuery({ leadId, tag })}`;
+export function tasksListHref(leadId?: string | null, tag?: string | null, sprintId?: string | null) {
+  return `/tasks/list${tasksQuery({ leadId, tag, sprintId })}`;
 }
 
 export function tasksByTagHref(tag: string) {
@@ -238,18 +262,23 @@ export function initials(text: string) {
 export function TaskViewToggle({
   mode,
   leadId,
-  tag
+  tag,
+  sprintId
 }: {
   mode: "list" | "board";
   leadId?: string | null;
   tag?: string | null;
+  sprintId?: string | null;
 }) {
   return (
     <div className="view-toggle">
-      <Link href={tasksListHref(leadId, tag)} className={mode === "list" ? "active" : ""}>
+      <Link href={tasksListHref(leadId, tag, sprintId)} className={mode === "list" ? "active" : ""}>
         لیست
       </Link>
-      <Link href={tasksBoardHrefExplicit(leadId, tag)} className={mode === "board" ? "active" : ""}>
+      <Link
+        href={tasksBoardHrefExplicit(leadId, tag, sprintId)}
+        className={mode === "board" ? "active" : ""}
+      >
         برد کانبان
       </Link>
     </div>

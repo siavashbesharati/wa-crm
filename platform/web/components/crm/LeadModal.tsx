@@ -38,6 +38,7 @@ type LeadModalProps = {
   members: Member[];
   onClose: () => void;
   onChanged: () => void | Promise<void>;
+  onTaskOpen: (task: CrmTask) => void;
   startInEdit?: boolean;
   startWithTaskComposer?: boolean;
 };
@@ -265,11 +266,13 @@ function LeadTasksSection({
   lead,
   members,
   onChanged,
+  onTaskOpen,
   startComposer = false
 }: {
   lead: Lead;
   members: Member[];
   onChanged: () => void | Promise<void>;
+  onTaskOpen: (task: CrmTask) => void;
   startComposer?: boolean;
 }) {
   const [tasks, setTasks] = useState<CrmTask[]>([]);
@@ -278,7 +281,6 @@ function LeadTasksSection({
   const [dueAt, setDueAt] = useState("");
   const [assigneeId, setAssigneeId] = useState(lead.assignee_id || "");
   const [showComposer, setShowComposer] = useState(startComposer);
-  const [doneId, setDoneId] = useState<string | null>(null);
   const { busy, run } = useMutation();
   const toast = useToast();
 
@@ -330,20 +332,6 @@ function LeadTasksSection({
       setShowComposer(false);
       await loadTasks();
       await onChanged();
-    }
-  }
-
-  async function markDone(id: string) {
-    setDoneId(id);
-    try {
-      await api(`/tasks/${id}/done`, { method: "POST" });
-      toast.push("انجام شد", "ok");
-      await loadTasks();
-      await onChanged();
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا", "err");
-    } finally {
-      setDoneId(null);
     }
   }
 
@@ -403,27 +391,27 @@ function LeadTasksSection({
           {openTasks.map((t) => {
             const who = members.find((m) => m.user_id === t.assignee_id);
             return (
-              <div key={t.id} className="lead-task-item">
+              <button
+                key={t.id}
+                type="button"
+                className="lead-task-item"
+                onClick={() => onTaskOpen(t)}
+              >
                 <div className="lead-task-copy">
                   <strong>
                     {t.title}
                     {t.source === "ai" ? " · AI" : ""}
                   </strong>
+                  <Badge tone={t.status === "in_progress" ? "accent" : "default"}>
+                    {TASK_STATUS_LABELS[t.status] || t.status}
+                  </Badge>
                   {t.message ? <span className="hint">{t.message}</span> : null}
                   {t.due_at ? (
                     <span className="hint">سررسید: {formatJalali(t.due_at)}</span>
                   ) : null}
                   {who ? <span className="hint">ارجاع: {memberLabel(who)}</span> : null}
                 </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={doneId === t.id}
-                  onClick={() => markDone(t.id)}
-                >
-                  انجام شد
-                </Button>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -432,12 +420,17 @@ function LeadTasksSection({
       {doneTasks.length > 0 ? (
         <div className="lead-task-done-list">
           {doneTasks.slice(0, 3).map((t) => (
-            <div key={t.id} className="lead-task-done">
+            <button
+              key={t.id}
+              type="button"
+              className="lead-task-done"
+              onClick={() => onTaskOpen(t)}
+            >
               <Badge tone={t.status === "done" ? "success" : "accent"}>
                 {TASK_STATUS_LABELS[t.status] || t.status}
               </Badge>
               <span>{t.title}</span>
-            </div>
+            </button>
           ))}
         </div>
       ) : null}
@@ -451,6 +444,7 @@ export function LeadModal({
   members,
   onClose,
   onChanged,
+  onTaskOpen,
   startInEdit = false,
   startWithTaskComposer = false
 }: LeadModalProps) {
@@ -618,6 +612,7 @@ export function LeadModal({
                 lead={lead}
                 members={members}
                 onChanged={onChanged}
+                onTaskOpen={onTaskOpen}
                 startComposer={startWithTaskComposer}
               />
             </aside>

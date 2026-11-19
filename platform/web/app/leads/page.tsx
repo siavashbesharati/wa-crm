@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { LeadModal } from "@/components/crm/LeadModal";
+import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
   STAGES,
@@ -26,6 +27,7 @@ import {
   tasksBoardHref,
   tasksByTagHref,
   tagLabel,
+  type CrmTask,
   type Lead,
   type Member,
   memberLabel
@@ -88,6 +90,7 @@ export default function LeadsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
+  const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
   const [openTaskComposer, setOpenTaskComposer] = useState(false);
   const [menuLead, setMenuLead] = useState<Lead | null>(null);
   const [tagsPop, setTagsPop] = useState<Lead | null>(null);
@@ -972,6 +975,18 @@ export default function LeadsPage() {
             members={members}
             startWithTaskComposer={openTaskComposer}
             onClose={closeDetail}
+            onChanged={load}
+            onTaskOpen={(task) => {
+              closeDetail();
+              setDetailTask(task);
+            }}
+          />
+          <TaskDetailModal
+            open={!!detailTask}
+            task={detailTask}
+            members={members}
+            leads={leads}
+            onClose={() => setDetailTask(null)}
             onChanged={load}
           />
         </>      )}

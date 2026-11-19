@@ -28,6 +28,7 @@ import {
   memberLabel,
   initials,
   tagLabel,
+  activeSprintId,
   setupTaskHref,
   isSetupChannelTask,
   leadHref,
@@ -63,6 +64,7 @@ export default function TasksBoardPage() {
   const router = useRouter();
   const leadFilter = searchParams.get("lead") || "";
   const tagFromUrl = searchParams.get("tag") || "";
+  const sprintFromUrl = searchParams.get("sprint");
   const preferBoard = searchParams.get("layout") === "board";
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -72,6 +74,9 @@ export default function TasksBoardPage() {
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [dueFilter, setDueFilter] = useState("");
+  const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
+    sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
+  );
   const [contactFilter, setContactFilter] = useState(leadFilter);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -90,14 +95,6 @@ export default function TasksBoardPage() {
       router.push(href);
       return;
     }
-    if (t.lead_id) {
-      const lead = leadById.get(t.lead_id);
-      if (lead) {
-        setDetailTask(null);
-        setDetailLead(lead);
-        return;
-      }
-    }
     setDetailLead(null);
     setDetailTask(t);
   }
@@ -110,9 +107,10 @@ export default function TasksBoardPage() {
     const params = new URLSearchParams();
     if (leadFilter) params.set("lead", leadFilter);
     if (tagFromUrl) params.set("tag", tagFromUrl);
+    if (sprintFromUrl) params.set("sprint", sprintFromUrl);
     const qs = params.toString();
     router.replace(`/tasks/list${qs ? `?${qs}` : ""}`);
-  }, [preferBoard, leadFilter, tagFromUrl, router]);
+  }, [preferBoard, leadFilter, tagFromUrl, sprintFromUrl, router]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -127,6 +125,13 @@ export default function TasksBoardPage() {
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setSprintFilter((current) => {
+        if (current === null) return activeSprintId(sprintList);
+        if (current && !sprintList.some((sprint) => sprint.id === current)) {
+          return activeSprintId(sprintList);
+        }
+        return current;
+      });
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -146,6 +151,13 @@ export default function TasksBoardPage() {
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setSprintFilter((current) => {
+        if (current === null) return activeSprintId(sprintList);
+        if (current && !sprintList.some((sprint) => sprint.id === current)) {
+          return activeSprintId(sprintList);
+        }
+        return current;
+      });
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     }
@@ -205,6 +217,8 @@ export default function TasksBoardPage() {
         const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
         if (!lead || !(lead.tags || []).includes(tagFilter)) return false;
       }
+      if (sprintFilter === "__none__" && t.sprint_id) return false;
+      if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       if (dueFilter && !sameCalendarDay(t.due_at, dueFilter)) return false;
       if (!needle) return true;
       const leadName = t.lead_id ? leadById.get(t.lead_id)?.name || "" : "";
@@ -214,7 +228,7 @@ export default function TasksBoardPage() {
         leadName.toLowerCase().includes(needle)
       );
     });
-  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter]);
+  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter, sprintFilter]);
 
   async function persistBoardOrder(updates: TaskBoardOrderUpdate[], prev: CrmTask[]) {
     if (updates.length === 0) return;
@@ -295,13 +309,32 @@ export default function TasksBoardPage() {
       sub={boardSub}
       search={q}
       onSearch={setQ}
-      actions={<TaskViewToggle mode="board" leadId={createLeadId || null} tag={tagFilter || null} />}
+      actions={
+        <TaskViewToggle
+          mode="board"
+          leadId={createLeadId || null}
+          tag={tagFilter || null}
+          sprintId={sprintFilter}
+        />
+      }
     >
       {loading ? (
         <PageLoading />
       ) : (
         <div className="task-board">
           <div className="task-board-filters">
+            <label>
+              اسپرینت
+              <select value={sprintFilter || ""} onChange={(event) => setSprintFilter(event.target.value)}>
+                <option value="">همه اسپرینت‌ها</option>
+                <option value="__none__">بدون اسپرینت</option>
+                {sprints.map((sprint) => (
+                  <option key={sprint.id} value={sprint.id}>
+                    {sprint.title}
+                  </option>
+                ))}
+              </select>
+            </label>
             <PersianDateField value={dueFilter} onChange={setDueFilter} />
             <label>
               مخاطب مرتبط
@@ -475,6 +508,10 @@ export default function TasksBoardPage() {
         members={members}
         onClose={() => setDetailLead(null)}
         onChanged={refresh}
+        onTaskOpen={(task) => {
+          setDetailLead(null);
+          setDetailTask(task);
+        }}
       />
       <TaskDetailModal
         open={!!detailTask}
