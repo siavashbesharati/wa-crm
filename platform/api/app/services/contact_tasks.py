@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Lead, Sprint, Task, TaskStatus, User
 from app.schemas import TaskOut
+from app.services.task_work_items import clean_tags, log_history, normalize_priority, normalize_type
 
 TASK_STATUSES = {s.value for s in TaskStatus}
 TASK_SOURCES = {"manual", "ai", "system"}
@@ -53,6 +54,14 @@ def create_task_for_contact(
     source: str = "manual",
     source_message_id: str = "",
     conversation_excerpt: str = "",
+    item_type: str = "task",
+    priority: int = 2,
+    story_points: float | None = None,
+    remaining_work: float | None = None,
+    tags: list[str] | None = None,
+    acceptance: str = "",
+    start_at: datetime | None = None,
+    parent_id: str | None = None,
     commit: bool = True,
 ) -> Task:
     """Create a follow-up task attached to a contact. Used by UI and AI agent.
@@ -85,6 +94,12 @@ def create_task_for_contact(
     else:
         assignee_id = lead.assignee_id
 
+    parent = None
+    if parent_id:
+        parent = db.query(Task).filter(Task.id == parent_id, Task.org_id == org_id).first()
+        if not parent:
+            parent_id = None
+
     task = Task(
         org_id=org_id,
         lead_id=lead.id,
@@ -98,8 +113,26 @@ def create_task_for_contact(
         board_order=next_board_order(db, org_id, task_status),
         source=src,
         source_message_id=(source_message_id or "").strip(),
+        item_type=normalize_type(item_type),
+        priority=normalize_priority(priority),
+        story_points=story_points,
+        remaining_work=remaining_work,
+        tags=clean_tags(tags),
+        acceptance=(acceptance or "").strip(),
+        start_at=start_at,
+        parent_id=parent.id if parent else None,
     )
     db.add(task)
+    db.flush()
+    log_history(
+        db,
+        task,
+        actor_id=created_by_id,
+        field="created",
+        to_value=task.title or "",
+    )
+    if parent:
+        log_history(db, task, actor_id=created_by_id, field="parent", to_value=parent.id)
     if commit:
         db.commit()
         db.refresh(task)
@@ -118,7 +151,13 @@ def create_task_for_contact(
     return task
 
 
-def task_to_out(t: Task) -> TaskOut:
+def task_to_out(
+    t: Task,
+    *,
+    comment_count: int = 0,
+    attachment_count: int = 0,
+    child_count: int = 0,
+) -> TaskOut:
     return TaskOut(
         id=t.id,
         title=t.title,
@@ -133,4 +172,16 @@ def task_to_out(t: Task) -> TaskOut:
         source=getattr(t, "source", None) or "manual",
         source_message_id=getattr(t, "source_message_id", None) or "",
         created_at=t.created_at,
+        updated_at=getattr(t, "updated_at", None),
+        item_type=getattr(t, "item_type", None) or "task",
+        priority=int(getattr(t, "priority", 2) or 2),
+        story_points=getattr(t, "story_points", None),
+        remaining_work=getattr(t, "remaining_work", None),
+        tags=list(getattr(t, "tags", None) or []),
+        acceptance=getattr(t, "acceptance", None) or "",
+        start_at=getattr(t, "start_at", None),
+        parent_id=getattr(t, "parent_id", None),
+        comment_count=comment_count,
+        attachment_count=attachment_count,
+        child_count=child_count,
     )

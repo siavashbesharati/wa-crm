@@ -174,8 +174,35 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE tasks ADD COLUMN sprint_id VARCHAR(36) REFERENCES sprints(id)")
                 )
+        if "item_type" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE tasks ADD COLUMN item_type VARCHAR(20) DEFAULT 'task'")
+                )
+        if "priority" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN priority INTEGER DEFAULT 2"))
+        if "story_points" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN story_points FLOAT"))
+        if "remaining_work" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN remaining_work FLOAT"))
+        if "tags" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN tags JSON"))
+        if "acceptance" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN acceptance TEXT DEFAULT ''"))
+        if "start_at" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN start_at TIMESTAMP"))
+        if "parent_id" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN parent_id VARCHAR(36)"))
         with engine.begin() as conn:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_sprint_id ON tasks (sprint_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_parent_id ON tasks (parent_id)"))
     if "channel_accounts" in tables:
         cols = {c["name"] for c in insp.get_columns("channel_accounts")}
         with engine.begin() as conn:

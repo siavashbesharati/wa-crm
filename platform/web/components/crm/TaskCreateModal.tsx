@@ -1,12 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
+import { useToast } from "@/components/ui/Toast";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
-import { memberLabel, type CrmSprint, type Lead, type Member } from "./shared";
+import {
+  PRIORITY_LABELS,
+  memberLabel,
+  taskKey,
+  workItemTypeMeta,
+  type CrmSprint,
+  type CrmTask,
+  type Lead,
+  type Member
+} from "./shared";
+import { TagInput, WorkItemTypeSelect, formatBytes } from "./workItems";
 
 type Props = {
   open: boolean;
@@ -18,6 +29,8 @@ type Props = {
   defaultLeadId?: string;
   defaultSprintId?: string;
   defaultSprintTitle?: string;
+  defaultParentId?: string;
+  defaultParentTitle?: string;
 };
 
 export function TaskCreateModal({
@@ -29,59 +42,156 @@ export function TaskCreateModal({
   sprints = [],
   defaultLeadId = "",
   defaultSprintId = "",
-  defaultSprintTitle = ""
+  defaultSprintTitle = "",
+  defaultParentId = "",
+  defaultParentTitle = ""
 }: Props) {
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
+  const [acceptance, setAcceptance] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [leadId, setLeadId] = useState(defaultLeadId);
   const [sprintId, setSprintId] = useState(defaultSprintId);
+  const [parentId, setParentId] = useState(defaultParentId);
+  const [itemType, setItemType] = useState("task");
+  const [priority, setPriority] = useState(2);
+  const [storyPoints, setStoryPoints] = useState("");
+  const [remainingWork, setRemainingWork] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [startAt, setStartAt] = useState("");
   const [dueAt, setDueAt] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [sprintOptions, setSprintOptions] = useState<CrmSprint[]>(sprints);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
+  const toast = useToast();
 
   useEffect(() => {
     if (!open) return;
     setTitle("");
     setMessage("");
+    setAcceptance("");
     setAssigneeId("");
     setDueAt("");
+    setStartAt("");
     setLeadId(defaultLeadId || "");
     setSprintId(defaultSprintId || "");
-  }, [open, defaultLeadId, defaultSprintId]);
+    setParentId(defaultParentId || "");
+    setItemType("task");
+    setPriority(2);
+    setStoryPoints("");
+    setRemainingWork("");
+    setTags([]);
+    setFiles([]);
+  }, [open, defaultLeadId, defaultSprintId, defaultParentId]);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    (async () => {
+      try {
+        const [list, sprintList] = await Promise.all([
+          api<CrmTask[]>("/tasks"),
+          sprints.length ? Promise.resolve(sprints) : api<CrmSprint[]>("/sprints")
+        ]);
+        if (!alive) return;
+        setTasks(list);
+        setSprintOptions(sprintList);
+      } catch {
+        /* filters stay usable with what the parent page already passed */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+  function pickFiles(list: FileList | null) {
+    if (!list) return;
+    const accepted: File[] = [];
+    for (const file of Array.from(list)) {
+      if (file.size > MAX_FILE_BYTES) {
+        toast.push(`«${file.name}» بیشتر از ۱۰ مگابایت است`, "err");
+        continue;
+      }
+      accepted.push(file);
+    }
+    if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
 
   async function create() {
     if (!title.trim()) return;
-    const ok = await run(
+    const created = await run(
       () =>
-        api("/tasks", {
+        api<{ id: string }>("/tasks", {
           method: "POST",
           body: JSON.stringify({
             title: title.trim(),
             message,
+            acceptance,
             assignee_id: assigneeId || null,
             lead_id: leadId || null,
             sprint_id: sprintId || null,
-            due_at: dueAt || null
+            parent_id: parentId || null,
+            due_at: dueAt || null,
+            start_at: startAt || null,
+            item_type: itemType,
+            priority,
+            story_points: storyPoints ? Number(storyPoints) : null,
+            remaining_work: remainingWork ? Number(remainingWork) : null,
+            tags
           })
         }),
-      { success: "وظیفه ایجاد شد" }
+      { success: files.length ? undefined : "وظیفه ایجاد شد" }
     );
-    if (ok) {
-      onClose();
-      await onCreated();
+    if (!created) return;
+    if (files.length) {
+      let uploaded = 0;
+      for (const file of files) {
+        try {
+          const body = new FormData();
+          body.append("file", file);
+          await api(`/tasks/${created.id}/attachments`, { method: "POST", body });
+          uploaded += 1;
+        } catch {
+          /* reported below */
+        }
+      }
+      if (uploaded === files.length) {
+        toast.push(
+          `وظیفه ایجاد شد — ${uploaded.toLocaleString("fa-IR")} پیوست اضافه شد`,
+          "ok"
+        );
+      } else {
+        toast.push(
+          "وظیفه ایجاد شد اما برخی پیوست‌ها آپلود نشدند",
+          "err"
+        );
+      }
     }
+    onClose();
+    await onCreated();
   }
+
+  const parentOptions = tasks;
 
   return (
     <Modal
       open={open}
-      title="وظیفه جدید"
+      title="آیتم کاری جدید"
       onClose={onClose}
-      presentation="sheet"
+      presentation="auto"
+      panelClassName="work-item-modal"
+      headerActions={<span className="lead-modal-header-tag">وظیفه</span>}
       footer={
         <>
           <Button loading={busy} onClick={create}>
-            ایجاد وظیفه
+            ایجاد
           </Button>
           <Button variant="secondary" onClick={onClose}>
             انصراف
@@ -89,15 +199,29 @@ export function TaskCreateModal({
         </>
       }
     >
-      <div className="form-grid">
-        <label>
+      <div className="form-grid work-item-form">
+        <label className="full">
           عنوان
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="مثلاً پیگیری پیشنهاد"
+            placeholder="مثلاً پیگیری پیشنهاد قیمت"
             autoFocus
           />
+        </label>
+        <label>
+          نوع آیتم
+          <WorkItemTypeSelect value={itemType} onChange={setItemType} />
+        </label>
+        <label>
+          اولویت
+          <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+            {[1, 2, 3, 4].map((value) => (
+              <option key={value} value={value}>
+                {PRIORITY_LABELS[value]}
+              </option>
+            ))}
+          </select>
         </label>
         <label>
           ارجاع به
@@ -126,23 +250,110 @@ export function TaskCreateModal({
           </select>
         </label>
         <label>
-          اسپرینت (اختیاری)
+          اسپرینت
           <select value={sprintId} onChange={(event) => setSprintId(event.target.value)}>
             <option value="">بدون اسپرینت</option>
-            {sprints.map((sprint) => (
+            {sprintOptions.map((sprint) => (
               <option key={sprint.id} value={sprint.id}>
                 {sprint.title}
               </option>
             ))}
-            {defaultSprintId && !sprints.some((sprint) => sprint.id === defaultSprintId) ? (
+            {defaultSprintId &&
+            !sprintOptions.some((sprint) => sprint.id === defaultSprintId) ? (
               <option value={defaultSprintId}>{defaultSprintTitle || "اسپرینت"}</option>
             ) : null}
           </select>
         </label>
+        <label>
+          والد
+          <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+            <option value="">بدون والد</option>
+            {parentOptions.map((task) => (
+              <option key={task.id} value={task.id}>
+                {workItemTypeMeta(task.item_type).label} — {task.title} ({taskKey(task.id)})
+              </option>
+            ))}
+            {defaultParentId && !tasks.some((task) => task.id === defaultParentId) ? (
+              <option value={defaultParentId}>{defaultParentTitle || "والد"}</option>
+            ) : null}
+          </select>
+        </label>
+        <PersianDateField value={startAt} onChange={setStartAt} label="تاریخ شروع" />
         <PersianDateField value={dueAt} onChange={setDueAt} />
+        <label>
+          Story Points
+          <input
+            dir="ltr"
+            inputMode="decimal"
+            value={storyPoints}
+            onChange={(e) => setStoryPoints(e.target.value)}
+            placeholder="مثلاً 3"
+          />
+        </label>
+        <label>
+          کار باقی‌مانده (ساعت)
+          <input
+            dir="ltr"
+            inputMode="decimal"
+            value={remainingWork}
+            onChange={(e) => setRemainingWork(e.target.value)}
+            placeholder="مثلاً 4"
+          />
+        </label>
         <label className="full">
-          توضیح
+          برچسب‌ها
+          <TagInput value={tags} onChange={setTags} />
+        </label>
+        <div className="full work-item-attach-field">
+          <span>پیوست‌ها</span>
+          <div className="work-item-attach-pick">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => pickFiles(e.target.files)}
+            />
+            <button
+              type="button"
+              className="btn secondary sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <i className="fa-solid fa-paperclip" aria-hidden /> افزودن فایل
+            </button>
+            <span className="hint">حداکثر ۱۰ مگابایت برای هر فایل</span>
+          </div>
+          {files.length ? (
+            <div className="work-item-file-chips">
+              {files.map((file, index) => (
+                <span key={`${file.name}-${index}`} className="tag-chip">
+                  <i className="fa-solid fa-paperclip" aria-hidden />
+                  {file.name}
+                  <span className="hint">{formatBytes(file.size)}</span>
+                  <button
+                    type="button"
+                    aria-label={`حذف ${file.name}`}
+                    onClick={() => setFiles((prev) => prev.filter((_, i) => i !== index))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <label className="full">
+          توضیحات
           <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} />
+        </label>
+        <label className="full">
+          معیار پذیرش
+          <textarea
+            rows={3}
+            value={acceptance}
+            onChange={(e) => setAcceptance(e.target.value)}
+            placeholder="چه شرایطی یعنی این کار تمام شده است؟"
+          />
         </label>
       </div>
     </Modal>

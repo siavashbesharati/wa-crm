@@ -46,7 +46,7 @@ COPY --chown=app:app alembic ./alembic
 COPY --chown=app:app alembic.ini ./alembic.ini
 
 # Persistent state: .local (auto-generated secrets) and data/ (SQLite fallback, uploads)
-RUN mkdir -p /app/.local /app/data/support_uploads \
+RUN mkdir -p /app/.local /app/data/support_uploads /app/data/task_attachments \
     && chown -R app:app /app/.local /app/data
 
 USER app

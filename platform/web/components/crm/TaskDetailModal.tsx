@@ -1,22 +1,37 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
-import { api } from "@/lib/api";
+import { api, downloadFile } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { formatJalali } from "@/lib/jalali";
 import {
+  PRIORITY_LABELS,
+  TASK_HISTORY_LABELS,
   TASK_STATUSES,
   TASK_STATUS_LABELS,
   isSetupChannelTask,
   memberLabel,
+  priorityLabel,
+  taskKey,
+  workItemTypeMeta,
+  type CrmSprint,
   type CrmTask,
+  type CrmTaskDetail,
   type Lead,
-  type Member
+  type Member,
+  type TaskAttachment
 } from "./shared";
+import {
+  PriorityChip,
+  TagInput,
+  WorkItemTypeChip,
+  WorkItemTypeSelect,
+  formatBytes
+} from "./workItems";
 
 type Props = {
   open: boolean;
@@ -27,11 +42,33 @@ type Props = {
   onChanged: () => void | Promise<void>;
 };
 
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+type TabKey = "details" | "discussion" | "attachments" | "history";
+
+const TAB_LABELS: Record<TabKey, string> = {
+  details: "جزئیات",
+  discussion: "بحث",
+  attachments: "پیوست‌ها",
+  history: "تاریخچه"
+};
+
 function toDateInput(iso: string | null | undefined) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return iso.slice(0, 10);
+}
+
+function fileIcon(mime: string) {
+  const value = (mime || "").toLowerCase();
+  if (value.startsWith("image/")) return "fa-file-image";
+  if (value.includes("pdf")) return "fa-file-pdf";
+  if (value.includes("sheet") || value.includes("excel") || value.includes("csv"))
+    return "fa-file-excel";
+  if (value.includes("word") || value.includes("document")) return "fa-file-word";
+  if (value.includes("zip") || value.includes("compressed")) return "fa-file-zipper";
+  return "fa-file";
 }
 
 export function TaskDetailModal({
@@ -42,57 +79,178 @@ export function TaskDetailModal({
   onClose,
   onChanged
 }: Props) {
+  const [activeId, setActiveId] = useState(task?.id || "");
+  const [detail, setDetail] = useState<CrmTaskDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<TabKey>("details");
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
+  const [acceptance, setAcceptance] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [leadId, setLeadId] = useState("");
+  const [sprintId, setSprintId] = useState("");
+  const [parentId, setParentId] = useState("");
   const [dueAt, setDueAt] = useState("");
+  const [startAt, setStartAt] = useState("");
   const [status, setStatus] = useState("open");
+  const [itemType, setItemType] = useState("task");
+  const [priority, setPriority] = useState(2);
+  const [storyPoints, setStoryPoints] = useState("");
+  const [remainingWork, setRemainingWork] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [sprints, setSprints] = useState<CrmSprint[]>([]);
+  const [allTasks, setAllTasks] = useState<CrmTask[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
 
   useEffect(() => {
-    if (!open || !task) return;
-    setTitle(task.title || "");
-    setMessage(task.message || "");
-    setAssigneeId(task.assignee_id || "");
-    setLeadId(task.lead_id || "");
-    setDueAt(toDateInput(task.due_at));
-    setStatus(task.status || "open");
-  }, [open, task]);
+    if (!open) return;
+    setActiveId(task?.id || "");
+    setTab("details");
+    setDeleteOpen(false);
+    setCommentDraft("");
+  }, [open, task?.id]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const data = await api<CrmTaskDetail>(`/tasks/${id}`);
+      setDetail(data);
+      setTitle(data.title || "");
+      setMessage(data.message || "");
+      setAcceptance(data.acceptance || "");
+      setAssigneeId(data.assignee_id || "");
+      setLeadId(data.lead_id || "");
+      setSprintId(data.sprint_id || "");
+      setParentId(data.parent_id || "");
+      setDueAt(toDateInput(data.due_at));
+      setStartAt(toDateInput(data.start_at));
+      setStatus(data.status || "open");
+      setItemType(data.item_type || "task");
+      setPriority(data.priority || 2);
+      setStoryPoints(
+        data.story_points === null || data.story_points === undefined
+          ? ""
+          : String(data.story_points)
+      );
+      setRemainingWork(
+        data.remaining_work === null || data.remaining_work === undefined
+          ? ""
+          : String(data.remaining_work)
+      );
+      setTags(data.tags || []);
+    } catch (e) {
+      void e;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!open) setDeleteOpen(false);
+    if (!open || !activeId) return;
+    void loadDetail(activeId);
+  }, [open, activeId, loadDetail]);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    (async () => {
+      try {
+        const [sprintList, tasks] = await Promise.all([
+          api<CrmSprint[]>("/sprints"),
+          api<CrmTask[]>("/tasks")
+        ]);
+        if (!alive) return;
+        setSprints(sprintList);
+        setAllTasks(tasks);
+      } catch {
+        /* non-blocking */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
   }, [open]);
 
-  if (!task) return null;
+  const memberById = useMemo(() => {
+    const map = new Map<string, Member>();
+    for (const m of members) map.set(m.user_id, m);
+    return map;
+  }, [members]);
 
+  const taskById = useMemo(() => {
+    const map = new Map<string, CrmTask>();
+    for (const t of allTasks) map.set(t.id, t);
+    return map;
+  }, [allTasks]);
+
+  const current = detail || task;
   const canAct = status === "open" || status === "in_progress";
-  const linkedLead = leadId ? leads.find((l) => l.id === leadId) : undefined;
+  const parentOptions = allTasks.filter((t) => t.id !== activeId);
+  const children = detail?.children || [];
+
+  function actorName(id: string | null | undefined) {
+    if (!id) return "سیستم";
+    const m = memberById.get(id);
+    return m ? memberLabel(m) || "کاربر" : "کاربر";
+  }
+
+  function historyValue(field: string, value: string) {
+    if (!value) return "—";
+    if (field === "status") return TASK_STATUS_LABELS[value] || value;
+    if (field === "assignee") return actorName(value);
+    if (field === "parent") return taskById.get(value)?.title || value;
+    if (field === "sprint") return sprints.find((s) => s.id === value)?.title || value;
+    if (field === "due_at" || field === "start_at") return formatJalali(value);
+    if (field === "type") return workItemTypeMeta(value).label;
+    if (field === "priority") return priorityLabel(Number(value));
+    return value;
+  }
+
+  async function refreshAll() {
+    await onChanged();
+    if (activeId) await loadDetail(activeId);
+  }
 
   async function save() {
-    if (!title.trim()) return;
+    if (!title.trim() || !current) return;
     const ok = await run(
       () =>
-        api(`/tasks/${task!.id}`, {
+        api(`/tasks/${current.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             title: title.trim(),
             message,
+            acceptance,
             assignee_id: assigneeId || null,
             lead_id: leadId || null,
+            sprint_id: sprintId || null,
+            parent_id: parentId || null,
             due_at: dueAt || null,
-            status
+            start_at: startAt || null,
+            status,
+            item_type: itemType,
+            priority,
+            story_points: storyPoints ? Number(storyPoints) : null,
+            remaining_work: remainingWork ? Number(remainingWork) : null,
+            tags
           })
         }),
       { success: "وظیفه به‌روز شد" }
     );
-    if (ok) await onChanged();
+    if (ok) await refreshAll();
   }
 
   async function markDone() {
+    if (!current) return;
     const ok = await run(
-      () => api(`/tasks/${task!.id}/done`, { method: "POST" }),
+      () => api(`/tasks/${current.id}/done`, { method: "POST" }),
       { success: "وظیفه انجام شد" }
     );
     if (ok) {
@@ -102,8 +260,9 @@ export function TaskDetailModal({
   }
 
   async function markCancel() {
+    if (!current) return;
     const ok = await run(
-      () => api(`/tasks/${task!.id}/cancel`, { method: "POST" }),
+      () => api(`/tasks/${current.id}/cancel`, { method: "POST" }),
       { success: "وظیفه لغو شد" }
     );
     if (ok) {
@@ -113,8 +272,9 @@ export function TaskDetailModal({
   }
 
   async function removeTask() {
+    if (!current) return;
     const ok = await run(
-      () => api(`/tasks/${task!.id}`, { method: "DELETE" }),
+      () => api(`/tasks/${current.id}`, { method: "DELETE" }),
       { success: "وظیفه حذف شد" }
     );
     if (ok) {
@@ -124,160 +284,491 @@ export function TaskDetailModal({
     }
   }
 
+  async function postComment() {
+    if (!current || !commentDraft.trim()) return;
+    setPostingComment(true);
+    try {
+      await api(`/tasks/${current.id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ body: commentDraft.trim() })
+      });
+      setCommentDraft("");
+      await refreshAll();
+    } catch (e) {
+      void e;
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
+  async function deleteComment(commentId: string) {
+    if (!current) return;
+    try {
+      await api(`/tasks/${current.id}/comments/${commentId}`, { method: "DELETE" });
+      await refreshAll();
+    } catch (e) {
+      void e;
+    }
+  }
+
+  async function uploadFile(file: File | null | undefined) {
+    if (!current || !file) return;
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      window.alert("حجم فایل بیش از ۱۰ مگابایت است");
+      return;
+    }
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      await api(`/tasks/${current.id}/attachments`, { method: "POST", body });
+      await refreshAll();
+    } catch (e) {
+      void e;
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function deleteAttachment(item: TaskAttachment) {
+    if (!current) return;
+    try {
+      await api(`/tasks/${current.id}/attachments/${item.id}`, { method: "DELETE" });
+      await refreshAll();
+    } catch (e) {
+      void e;
+    }
+  }
+
+  async function downloadAttachment(item: TaskAttachment) {
+    setDownloadingId(item.id);
+    try {
+      const blob = await downloadFile(item.url);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = item.name || "attachment";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      void e;
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  if (!task) return null;
+
+  const counts = {
+    details: 0,
+    discussion: detail?.comments.length || 0,
+    attachments: detail?.attachments.length || 0,
+    history: detail?.history.length || 0
+  };
+
   return (
     <>
-    <Modal
-      open={open && !deleteOpen}
-      title={task.title || "جزئیات وظیفه"}
-      onClose={onClose}
-      presentation="auto"
-      panelClassName="lead-modal-panel"
-      headerActions={<span className="lead-modal-header-tag">وظیفه</span>}
-      footer={
-        <>
-          <Button loading={busy} onClick={save}>
-            <i className="fa-solid fa-floppy-disk" aria-hidden /> ذخیره
-          </Button>
-          {canAct ? (
-            <Button variant="secondary" loading={busy} onClick={markDone}>
-              انجام شد
+      <Modal
+        open={open && !deleteOpen}
+        title={current?.title || "جزئیات وظیفه"}
+        onClose={onClose}
+        presentation="auto"
+        panelClassName="lead-modal-panel work-item-modal"
+        headerActions={
+          <span className="lead-modal-header-tag">
+            <span dir="ltr">{taskKey(activeId)}</span> · {workItemTypeMeta(itemType).label}
+          </span>
+        }
+        footer={
+          <>
+            <Button loading={busy} onClick={save}>
+              <i className="fa-solid fa-floppy-disk" aria-hidden /> ذخیره
             </Button>
-          ) : null}
-          {canAct ? (
-            <Button variant="danger" loading={busy} onClick={markCancel}>
-              لغو وظیفه
+            {canAct ? (
+              <Button variant="secondary" loading={busy} onClick={markDone}>
+                انجام شد
+              </Button>
+            ) : null}
+            {canAct ? (
+              <Button variant="danger" loading={busy} onClick={markCancel}>
+                لغو وظیفه
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="task-delete-btn"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <i className="fa-solid fa-trash-can" aria-hidden /> حذف
             </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="task-delete-btn"
-            onClick={() => setDeleteOpen(true)}
+          </>
+        }
+      >
+        <div className="work-item-head">
+          <WorkItemTypeChip type={itemType} />
+          <PriorityChip priority={priority} />
+          <Badge
+            tone={
+              status === "done" ? "success" : status === "cancelled" ? "danger" : "accent"
+            }
           >
-            <i className="fa-solid fa-trash-can" aria-hidden /> حذف وظیفه
-          </Button>
-        </>
-      }
-    >
-      <div className="form-grid lead-modal-form">
-        <div className="lead-info-tiles" style={{ gridColumn: "1 / -1" }}>
-          <div className="lead-info-tile">
-            <span className="lead-info-tile-label">وضعیت فعلی</span>
-            <span className="lead-info-tile-value">
-              <Badge
-                tone={
-                  task.status === "done"
-                    ? "success"
-                    : task.status === "cancelled"
-                      ? "danger"
-                      : "accent"
-                }
-              >
-                {TASK_STATUS_LABELS[task.status] || task.status}
-              </Badge>
-            </span>
-          </div>
-          <div className="lead-info-tile">
-            <span className="lead-info-tile-label">منبع</span>
-            <span className="lead-info-tile-value">
-              {isSetupChannelTask(task)
-                ? "راه‌اندازی کانال"
-                : task.source === "ai"
-                  ? "هوش مصنوعی"
-                  : "دستی"}
-            </span>
-          </div>
-          <div className="lead-info-tile">
-            <span className="lead-info-tile-label">سررسید ثبت‌شده</span>
-            <span className="lead-info-tile-value">
-              {task.due_at ? formatJalali(task.due_at) : "تعیین نشده"}
-            </span>
-          </div>
-          <div className="lead-info-tile">
-            <span className="lead-info-tile-label">مخاطب</span>
-            <span className="lead-info-tile-value">
-              {linkedLead?.name || "بدون مخاطب"}
-            </span>
-          </div>
+            {TASK_STATUS_LABELS[status] || status}
+          </Badge>
+          {detail?.parent_id ? (
+            <button
+              type="button"
+              className="work-item-parent-link"
+              onClick={() => setActiveId(detail.parent_id || "")}
+            >
+              <i className="fa-solid fa-sitemap" aria-hidden /> والد:{" "}
+              {detail.parent_title || taskById.get(detail.parent_id)?.title || "—"}
+            </button>
+          ) : null}
         </div>
 
-        <label>
-          عنوان
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="عنوان وظیفه"
-            autoFocus
-          />
-        </label>
-        <label>
-          وضعیت
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            {TASK_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {TASK_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          ارجاع به
-          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-            <option value="">بدون ارجاع</option>
-            {members.map((m) => (
-              <option key={m.user_id} value={m.user_id}>
-                {memberLabel(m)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          مخاطب مرتبط
-          <select value={leadId} onChange={(e) => setLeadId(e.target.value)}>
-            <option value="">بدون مخاطب</option>
-            {leads.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <PersianDateField value={dueAt} onChange={setDueAt} />
-        <label className="full">
-          توضیح
-          <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
-        </label>
-      </div>
-    </Modal>
+        <div className="work-item-tabs" role="tablist">
+          {(Object.keys(TAB_LABELS) as TabKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              className={tab === key ? "active" : ""}
+              onClick={() => setTab(key)}
+            >
+              {TAB_LABELS[key]}
+              {counts[key] ? <span className="work-item-tab-count">{counts[key]}</span> : null}
+            </button>
+          ))}
+        </div>
 
-    <Modal
-      open={deleteOpen}
-      title="حذف وظیفه"
-      onClose={() => setDeleteOpen(false)}
-      presentation="auto"
-      panelClassName="lead-modal-panel"
-      footer={
-        <>
-          <Button variant="danger" loading={busy} onClick={removeTask}>
-            <i className="fa-solid fa-trash-can" aria-hidden /> حذف قطعی
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => setDeleteOpen(false)}
-          >
-            انصراف
-          </Button>
-        </>
-      }
-    >
-      <div className="delete-confirm-body">
-        <p className="delete-confirm-text">
-          «<strong>{task.title}</strong>» برای همیشه حذف می‌شود. این کار برگشت‌پذیر
-          نیست.
-        </p>
-      </div>
-    </Modal>
+        {loading && !detail ? (
+          <p className="hint">در حال بارگذاری…</p>
+        ) : tab === "details" ? (
+          <div className="form-grid work-item-form lead-modal-form">
+            <label className="full">
+              عنوان
+              <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+            </label>
+            <label>
+              وضعیت
+              <select value={status} onChange={(e) => setStatus(e.target.value)}>
+                {TASK_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {TASK_STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              نوع آیتم
+              <WorkItemTypeSelect value={itemType} onChange={setItemType} />
+            </label>
+            <label>
+              اولویت
+              <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+                {[1, 2, 3, 4].map((value) => (
+                  <option key={value} value={value}>
+                    {PRIORITY_LABELS[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              ارجاع به
+              <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+                <option value="">بدون ارجاع</option>
+                {members.map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {memberLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              مخاطب مرتبط
+              <select value={leadId} onChange={(e) => setLeadId(e.target.value)}>
+                <option value="">بدون مخاطب</option>
+                {leads.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              اسپرینت
+              <select value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
+                <option value="">بدون اسپرینت</option>
+                {sprints.map((sprint) => (
+                  <option key={sprint.id} value={sprint.id}>
+                    {sprint.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              والد
+              <select value={parentId} onChange={(e) => setParentId(e.target.value)}>
+                <option value="">بدون والد</option>
+                {parentOptions.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({taskKey(t.id)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PersianDateField value={startAt} onChange={setStartAt} label="تاریخ شروع" />
+            <PersianDateField value={dueAt} onChange={setDueAt} />
+            <label>
+              Story Points
+              <input
+                dir="ltr"
+                inputMode="decimal"
+                value={storyPoints}
+                onChange={(e) => setStoryPoints(e.target.value)}
+              />
+            </label>
+            <label>
+              کار باقی‌مانده (ساعت)
+              <input
+                dir="ltr"
+                inputMode="decimal"
+                value={remainingWork}
+                onChange={(e) => setRemainingWork(e.target.value)}
+              />
+            </label>
+            <label className="full">
+              برچسب‌ها
+              <TagInput value={tags} onChange={setTags} />
+            </label>
+            <label className="full">
+              توضیحات
+              <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
+            </label>
+            <label className="full">
+              معیار پذیرش
+              <textarea
+                rows={3}
+                value={acceptance}
+                onChange={(e) => setAcceptance(e.target.value)}
+                placeholder="چه شرایطی یعنی این کار تمام شده است؟"
+              />
+            </label>
+            {children.length ? (
+              <div className="full work-item-children">
+                <span className="work-item-section-title">زیرکارها ({children.length})</span>
+                <div className="work-item-child-list">
+                  {children.map((child) => (
+                    <button
+                      key={child.id}
+                      type="button"
+                      className="work-item-child"
+                      onClick={() => setActiveId(child.id)}
+                    >
+                      <WorkItemTypeChip type={child.item_type} />
+                      <span className="work-item-child-title">{child.title}</span>
+                      <span className="hint">{TASK_STATUS_LABELS[child.status] || child.status}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="full work-item-meta-tiles">
+              <div>
+                <span>منبع</span>
+                <strong>
+                  {isSetupChannelTask(current || {})
+                    ? "راه‌اندازی کانال"
+                    : current?.source === "ai"
+                      ? "هوش مصنوعی"
+                      : "دستی"}
+                </strong>
+              </div>
+              <div>
+                <span>ایجاد</span>
+                <strong>{detail?.created_at ? formatJalali(detail.created_at) : "—"}</strong>
+              </div>
+              <div>
+                <span>آخرین تغییر</span>
+                <strong>{detail?.updated_at ? formatJalali(detail.updated_at) : "—"}</strong>
+              </div>
+            </div>
+          </div>
+        ) : tab === "discussion" ? (
+          <div className="work-item-discussion">
+            {detail?.comments.length ? (
+              <div className="work-item-comments">
+                {detail.comments.map((comment) => (
+                  <article key={comment.id} className="work-item-comment">
+                    <div className="work-item-comment-head">
+                      <span className="avatar-sm">{actorName(comment.author_id).slice(0, 1)}</span>
+                      <strong>{actorName(comment.author_id)}</strong>
+                      <span className="hint">{formatJalali(comment.created_at)}</span>
+                      <button
+                        type="button"
+                        className="work-item-comment-delete"
+                        aria-label="حذف نظر"
+                        onClick={() => void deleteComment(comment.id)}
+                      >
+                        <i className="fa-solid fa-trash-can" aria-hidden />
+                      </button>
+                    </div>
+                    <p>{comment.body}</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="hint">هنوز نظری ثبت نشده است.</p>
+            )}
+            <div className="work-item-comment-composer">
+              <textarea
+                rows={3}
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                placeholder="نظر یا به‌روزرسانی بنویسید…"
+              />
+              <Button
+                size="sm"
+                loading={postingComment}
+                disabled={!commentDraft.trim()}
+                onClick={() => void postComment()}
+              >
+                <i className="fa-solid fa-paper-plane" aria-hidden /> ارسال
+              </Button>
+            </div>
+          </div>
+        ) : tab === "attachments" ? (
+          <div className="work-item-attachments">
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              onChange={(e) => void uploadFile(e.target.files?.[0])}
+            />
+            <div className="work-item-attach-head">
+              <span className="hint">حداکثر ۱۰ مگابایت برای هر فایل</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={uploading}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <i className="fa-solid fa-paperclip" aria-hidden /> افزودن پیوست
+              </Button>
+            </div>
+            {detail?.attachments.length ? (
+              <ul className="work-item-attach-list">
+                {detail.attachments.map((item) => (
+                  <li key={item.id}>
+                    <span className={`work-item-attach-icon ${item.mime || ""}`}>
+                      <i className={`fa-solid ${fileIcon(item.mime)}`} aria-hidden />
+                    </span>
+                    <div className="work-item-attach-info">
+                      <strong>{item.name}</strong>
+                      <span className="hint">
+                        {formatBytes(item.size)} · {actorName(item.uploaded_by_id)} ·{" "}
+                        {formatJalali(item.created_at)}
+                      </span>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="دانلود"
+                        disabled={downloadingId === item.id}
+                        onClick={() => void downloadAttachment(item)}
+                      >
+                        <i className="fa-solid fa-download" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn work-item-danger-icon"
+                        aria-label="حذف پیوست"
+                        onClick={() => void deleteAttachment(item)}
+                      >
+                        <i className="fa-solid fa-trash-can" aria-hidden />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hint">هنوز فایلی پیوست نشده است.</p>
+            )}
+          </div>
+        ) : (
+          <div className="work-item-history">
+            {detail?.history.length ? (
+              <ol>
+                {detail.history.map((entry) => (
+                  <li key={entry.id}>
+                    <span className="work-item-history-dot" />
+                    <div>
+                      <p>
+                        <strong>{actorName(entry.actor_id)}</strong>{" "}
+                        {entry.field === "created"
+                          ? "وظیفه را ایجاد کرد"
+                          : entry.field === "comment"
+                            ? "نظر داد"
+                            : entry.field === "attachment"
+                              ? "فایل پیوست کرد"
+                              : entry.field === "attachment_removed"
+                                ? "پیوست را حذف کرد"
+                                : `${TASK_HISTORY_LABELS[entry.field] || entry.field} را تغییر داد`}
+                      </p>
+                      {entry.field !== "created" &&
+                      (entry.from_value || entry.to_value) ? (
+                        <span className="work-item-history-values">
+                          {entry.from_value ? (
+                            <del>{historyValue(entry.field, entry.from_value)}</del>
+                          ) : null}
+                          {entry.from_value && entry.to_value ? " ← " : null}
+                          {entry.to_value ? (
+                            <ins>{historyValue(entry.field, entry.to_value)}</ins>
+                          ) : null}
+                        </span>
+                      ) : null}
+                      <span className="hint">{formatJalali(entry.created_at)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="hint">تاریخچه‌ای ثبت نشده است.</p>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        title="حذف وظیفه"
+        onClose={() => setDeleteOpen(false)}
+        presentation="auto"
+        panelClassName="lead-modal-panel"
+        footer={
+          <>
+            <Button variant="danger" loading={busy} onClick={removeTask}>
+              <i className="fa-solid fa-trash-can" aria-hidden /> حذف قطعی
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => setDeleteOpen(false)}>
+              انصراف
+            </Button>
+          </>
+        }
+      >
+        <div className="delete-confirm-body">
+          <p className="delete-confirm-text">
+            «<strong>{current?.title}</strong>» برای همیشه حذف می‌شود. کامنت‌ها و پیوست‌ها هم
+            پاک می‌شوند و این کار برگشت‌پذیر نیست.
+          </p>
+        </div>
+      </Modal>
     </>
   );
 }

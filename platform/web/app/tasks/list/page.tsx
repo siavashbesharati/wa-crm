@@ -27,6 +27,7 @@ import {
   type Lead,
   type Member
 } from "@/components/crm/shared";
+import { PriorityChip, WorkItemStats, WorkItemTypeChip } from "@/components/crm/workItems";
 
 export default function TasksListPage() {
   const router = useRouter();
@@ -44,6 +45,8 @@ export default function TasksListPage() {
   const [loading, setLoading] = useState(true);
   const [doneId, setDoneId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
+  const [typeFilter, setTypeFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
   const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
     sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
   );
@@ -128,6 +131,8 @@ export default function TasksListPage() {
   const visible = useMemo(() => {
     return tasks.filter((t) => {
       if (leadFilter && t.lead_id !== leadFilter) return false;
+      if (typeFilter && (t.item_type || "task") !== typeFilter) return false;
+      if (priorityFilter && String(t.priority || 2) !== priorityFilter) return false;
       if (tagFilter) {
         const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
         if (!lead || !(lead.tags || []).includes(tagFilter)) return false;
@@ -136,7 +141,7 @@ export default function TasksListPage() {
       if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       return true;
     });
-  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter]);
+  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, typeFilter, priorityFilter]);
 
   async function markDone(id: string) {
     setDoneId(id);
@@ -202,6 +207,27 @@ export default function TasksListPage() {
                     {tagLabel(t)}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label>
+              نوع
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                <option value="">همه انواع</option>
+                <option value="epic">اپیک</option>
+                <option value="feature">فیچر</option>
+                <option value="story">استوری</option>
+                <option value="task">تسک</option>
+                <option value="bug">باگ</option>
+              </select>
+            </label>
+            <label>
+              اولویت
+              <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+                <option value="">همه اولویت‌ها</option>
+                <option value="1">بحرانی</option>
+                <option value="2">بالا</option>
+                <option value="3">متوسط</option>
+                <option value="4">پایین</option>
               </select>
             </label>
             {tagFilter ? (
@@ -299,7 +325,22 @@ export default function TasksListPage() {
                             }}
                           >
                             <td>
-                              <strong>{t.title}</strong>
+                              <div className="work-item-title-cell">
+                                <WorkItemTypeChip type={t.item_type} />
+                                <strong>{t.title}</strong>
+                              </div>
+                              <div className="work-item-chip-row">
+                                <PriorityChip priority={t.priority} />
+                                {(t.tags || []).slice(0, 3).map((tag) => (
+                                  <span key={tag} className="tag-chip tag-chip--static">
+                                    {tag}
+                                  </span>
+                                ))}
+                                <WorkItemStats task={t} />
+                                {t.story_points ? (
+                                  <span className="work-item-sp">{t.story_points} SP</span>
+                                ) : null}
+                              </div>
                               {t.message ? <div className="hint">{t.message}</div> : null}
                             </td>
                             <td>
@@ -359,6 +400,10 @@ export default function TasksListPage() {
                         >
                           <div className="leads-card-top">
                             <div>
+                              <div className="work-item-card-top">
+                                <WorkItemTypeChip type={t.item_type} />
+                                <PriorityChip priority={t.priority} />
+                              </div>
                               <h3 className="leads-card-name">{t.title}</h3>
                               {t.message ? <div className="hint">{t.message}</div> : null}
                               <div className="leads-card-meta">
@@ -380,6 +425,17 @@ export default function TasksListPage() {
                                 >
                                   {TASK_STATUS_LABELS[t.status] || t.status}
                                 </Badge>
+                              </div>
+                              <div className="work-item-chip-row">
+                                {(t.tags || []).map((tag) => (
+                                  <span key={tag} className="tag-chip tag-chip--static">
+                                    {tag}
+                                  </span>
+                                ))}
+                                <WorkItemStats task={t} />
+                                {t.story_points ? (
+                                  <span className="work-item-sp">{t.story_points} SP</span>
+                                ) : null}
                               </div>
                             </div>
                             {t.status === "open" || t.status === "in_progress" ? (

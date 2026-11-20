@@ -83,6 +83,7 @@ services:
     volumes:
       - api_secrets:/app/.local
       - support_uploads:/app/data/support_uploads
+      - task_uploads:/app/data/task_attachments
     ports:
       - "127.0.0.1:8000:8000"
 
@@ -182,6 +183,7 @@ volumes:
   api_secrets:
   wa_auth:
   support_uploads:
+  task_uploads:
 
 networks:
   default:

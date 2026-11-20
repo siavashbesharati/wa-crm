@@ -310,6 +310,14 @@ class TaskIn(BaseModel):
     source: str = "manual"
     source_message_id: str = ""
     conversation_excerpt: str = ""
+    item_type: str = "task"
+    priority: int = 2
+    story_points: float | None = None
+    remaining_work: float | None = None
+    tags: list[str] = Field(default_factory=list)
+    acceptance: str = ""
+    start_at: datetime | None = None
+    parent_id: str | None = None
 
 
 class TaskPatchIn(BaseModel):
@@ -320,6 +328,47 @@ class TaskPatchIn(BaseModel):
     assignee_id: str | None = None
     due_at: datetime | None = None
     status: str | None = None
+    item_type: str | None = None
+    priority: int | None = None
+    story_points: float | None = None
+    remaining_work: float | None = None
+    tags: list[str] | None = None
+    acceptance: str | None = None
+    start_at: datetime | None = None
+    parent_id: str | None = None
+
+
+class TaskCommentIn(BaseModel):
+    body: str = Field(min_length=1)
+
+
+class TaskCommentOut(BaseModel):
+    id: str
+    task_id: str
+    author_id: str | None
+    body: str
+    created_at: datetime
+
+
+class TaskAttachmentOut(BaseModel):
+    id: str
+    task_id: str
+    name: str
+    mime: str
+    size: int
+    uploaded_by_id: str | None
+    created_at: datetime
+    url: str
+
+
+class TaskHistoryOut(BaseModel):
+    id: str
+    task_id: str
+    actor_id: str | None
+    field: str
+    from_value: str
+    to_value: str
+    created_at: datetime
 
 
 class ContactTaskIn(BaseModel):
@@ -347,6 +396,26 @@ class TaskOut(BaseModel):
     source: str = "manual"
     source_message_id: str = ""
     created_at: datetime
+    updated_at: datetime | None = None
+    item_type: str = "task"
+    priority: int = 2
+    story_points: float | None = None
+    remaining_work: float | None = None
+    tags: list[str] = Field(default_factory=list)
+    acceptance: str = ""
+    start_at: datetime | None = None
+    parent_id: str | None = None
+    comment_count: int = 0
+    attachment_count: int = 0
+    child_count: int = 0
+
+
+class TaskDetailOut(TaskOut):
+    comments: list[TaskCommentOut] = Field(default_factory=list)
+    attachments: list[TaskAttachmentOut] = Field(default_factory=list)
+    history: list[TaskHistoryOut] = Field(default_factory=list)
+    children: list[TaskOut] = Field(default_factory=list)
+    parent_title: str = ""
 
 
 class TaskBoardOrderItem(BaseModel):

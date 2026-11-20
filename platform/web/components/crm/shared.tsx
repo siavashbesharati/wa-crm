@@ -139,6 +139,107 @@ export type CrmTask = {
   board_order?: number;
   source?: string;
   source_message_id?: string;
+  item_type?: string;
+  priority?: number;
+  story_points?: number | null;
+  remaining_work?: number | null;
+  tags?: string[];
+  acceptance?: string;
+  start_at?: string | null;
+  parent_id?: string | null;
+  comment_count?: number;
+  attachment_count?: number;
+  child_count?: number;
+  created_at?: string;
+  updated_at?: string | null;
+};
+
+export type TaskComment = {
+  id: string;
+  task_id: string;
+  author_id: string | null;
+  body: string;
+  created_at: string;
+};
+
+export type TaskAttachment = {
+  id: string;
+  task_id: string;
+  name: string;
+  mime: string;
+  size: number;
+  uploaded_by_id: string | null;
+  created_at: string;
+  url: string;
+};
+
+export type TaskHistoryItem = {
+  id: string;
+  task_id: string;
+  actor_id: string | null;
+  field: string;
+  from_value: string;
+  to_value: string;
+  created_at: string;
+};
+
+export type CrmTaskDetail = CrmTask & {
+  comments: TaskComment[];
+  attachments: TaskAttachment[];
+  history: TaskHistoryItem[];
+  children: CrmTask[];
+  parent_title?: string;
+};
+
+export const WORK_ITEM_TYPES = ["epic", "feature", "story", "task", "bug"] as const;
+export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];
+
+export const WORK_ITEM_TYPE_META: Record<
+  string,
+  { label: string; icon: string; tone: string }
+> = {
+  epic: { label: "اپیک", icon: "fa-crown", tone: "epic" },
+  feature: { label: "فیچر", icon: "fa-trophy", tone: "feature" },
+  story: { label: "استوری", icon: "fa-bookmark", tone: "story" },
+  task: { label: "تسک", icon: "fa-list-check", tone: "task" },
+  bug: { label: "باگ", icon: "fa-bug", tone: "bug" }
+};
+
+export function workItemTypeMeta(type: string | undefined) {
+  return WORK_ITEM_TYPE_META[type || "task"] || WORK_ITEM_TYPE_META.task;
+}
+
+export const PRIORITY_LABELS: Record<number, string> = {
+  1: "بحرانی",
+  2: "بالا",
+  3: "متوسط",
+  4: "پایین"
+};
+
+export function priorityLabel(value: number | undefined) {
+  return PRIORITY_LABELS[value || 2] || PRIORITY_LABELS[2];
+}
+
+export function taskKey(id: string) {
+  return `#${(id || "").slice(0, 6).toUpperCase()}`;
+}
+
+export const TASK_HISTORY_LABELS: Record<string, string> = {
+  created: "ایجاد شد",
+  title: "عنوان",
+  description: "توضیحات",
+  status: "وضعیت",
+  assignee: "ارجاع",
+  sprint: "اسپرینت",
+  due_at: "سررسید",
+  start_at: "شروع",
+  type: "نوع",
+  priority: "اولویت",
+  tags: "برچسب‌ها",
+  parent: "والد",
+  comment: "نظر",
+  attachment: "پیوست",
+  attachment_removed: "حذف پیوست"
 };
 
 export type CrmSprint = {
