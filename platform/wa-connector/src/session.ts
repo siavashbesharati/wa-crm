@@ -295,11 +295,11 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
       if (type !== "notify" && type !== "append") return;
       for (const msg of messages) {
-        await processInbound(msg);
+        await processInbound(msg, type === "append");
       }
     });
 
-    async function processInbound(msg: WAMessage) {
+    async function processInbound(msg: WAMessage, suppressAutoReply = false) {
       try {
         const jid = msg.key.remoteJid || "";
         if (!jid || isJidBroadcast(jid)) return;
@@ -339,8 +339,9 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           transcribedBody: transcribed || undefined,
         });
         if (!payload) return;
+        if (suppressAutoReply) payload.suppress_auto_reply = true;
 
-        if (!fromMe && sock) {
+        if (!fromMe && !suppressAutoReply && sock) {
           // Mark inbound as read, then show typing while AI prepares a reply
           try {
             await sock.readMessages([msg.key]);
@@ -357,7 +358,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
 
         const ingestOut = await api.ingest(accountId, payload);
 
-        if (!fromMe) {
+        if (!fromMe && !suppressAutoReply) {
           const jobId = (ingestOut?.job_id || "").trim();
           // Keep composing only while a reply job exists; otherwise clear typing
           if (!jobId) {

@@ -214,6 +214,7 @@ def map_history_message(
         "external_message_id": message_external_id(peer_type, peer_id, rid),
         "sender_type": "agent" if from_me else "customer",
         "media_type": media_type,
+        "suppress_auto_reply": True,
     }
 
 

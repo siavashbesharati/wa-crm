@@ -537,6 +537,7 @@ class MessageIngestIn(BaseModel):
     trace_id: str = ""
     media_type: str = ""
     media_url: str = ""
+    suppress_auto_reply: bool = False
 
 
 class MessageOut(BaseModel):

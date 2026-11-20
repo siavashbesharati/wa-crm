@@ -253,6 +253,10 @@ def _dispatch_inbound_actions(
       1) stop/start/handoff → queue ack only (AI not run on the command itself)
       2) normal inbound → auto-reply if chat active (bot_paused=False)
     """
+    if body.direction == "inbound" and body.suppress_auto_reply:
+        trace_event(trace_id, "auto_reply_skipped", reason="history_sync")
+        return {"status": "skipped", "reason": "history_sync", "job_id": ""}
+
     chat_name = (body.chat_name or lead.name or "").strip()
     if bot_cmd and ack_text:
         ack_job_id = _queue_bot_command_ack(
@@ -293,7 +297,7 @@ def process_message_ingest(
       - stop/handoff → set lead.bot_paused=True, optional ack, no AI
       - start        → set lead.bot_paused=False, ack, no AI on this message
       - other        → if not paused, run AI auto-reply pipeline
-    Pause never rejects ingest — history keeps flowing for the next actions.
+    Historical sync messages are persisted but do not run bot commands or auto-replies.
     """
     trace_id = (body.trace_id or "").strip()
     trace_event(
@@ -306,9 +310,15 @@ def process_message_ingest(
     lead = _upsert_lead_from_ingest(db, org_id, body, acc)
     ext_msg_id = (body.external_message_id or body.wa_message_id or "").strip()
     body_text = (body.body or "").strip()
+    suppress_auto_reply = (
+        body.direction == "inbound" and body.suppress_auto_reply
+    )
     bot_cmd = (
         parse_bot_command(body_text)
-        if body.direction == "inbound" and body_text and body_text != "(sync)"
+        if body.direction == "inbound"
+        and body_text
+        and body_text != "(sync)"
+        and not suppress_auto_reply
         else None
     )
 

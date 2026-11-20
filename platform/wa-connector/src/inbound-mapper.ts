@@ -100,6 +100,7 @@ export type IngestPayload = {
   media_type: string;
   media_url: string;
   trace_id: string;
+  suppress_auto_reply?: boolean;
 };
 
 export function mapBaileysMessage(

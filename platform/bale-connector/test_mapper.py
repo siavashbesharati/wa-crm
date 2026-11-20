@@ -131,6 +131,7 @@ class TestBotDetection(unittest.TestCase):
         )
         assert payload is not None
         self.assertEqual(payload["chat_type"], "pv")
+        self.assertFalse(payload.get("suppress_auto_reply", False))
 
     def test_new_message_bot_username_is_bot(self):
         payload = map_new_message_event(
@@ -156,6 +157,7 @@ class TestBotDetection(unittest.TestCase):
         )
         assert payload is not None
         self.assertEqual(payload["chat_type"], "bot")
+        self.assertTrue(payload["suppress_auto_reply"])
 
     def test_history_message_title_handle_only_is_bot(self):
         payload = map_history_message(

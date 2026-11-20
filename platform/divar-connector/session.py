@@ -35,6 +35,7 @@ class SessionHandle:
         self._cursors: dict[str, str] = {}
         self._known_conversations: set[str] = set()
         self._lock = threading.Lock()
+        self._started_at: datetime | None = None
 
     def stop(self) -> None:
         self._stop.set()
@@ -59,6 +60,7 @@ class SessionHandle:
             log.error("[%s] cookie session invalid", self.account_id)
             api.put_pair_state(self.account_id, pairing_state="disconnected", status="offline")
             return
+        self._started_at = datetime.now(timezone.utc)
         self.client = client
         self.connected = True
         api.put_pair_state(self.account_id, pairing_state="connected", status="online")
@@ -143,6 +145,19 @@ class SessionHandle:
                 )
                 if not payload:
                     continue
+                sent_at = _parse_sent_at(msg.get("sent_at"))
+                if sent_at is None:
+                    payload["suppress_auto_reply"] = is_new
+                else:
+                    sent_at_utc = (
+                        sent_at.astimezone(timezone.utc)
+                        if sent_at.tzinfo
+                        else sent_at.replace(tzinfo=timezone.utc)
+                    )
+                    payload["suppress_auto_reply"] = (
+                        self._started_at is not None
+                        and sent_at_utc <= self._started_at
+                    )
                 try:
                     api.ingest(self.account_id, payload)
                 except Exception as exc:  # noqa: BLE001
