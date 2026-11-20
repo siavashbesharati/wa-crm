@@ -155,12 +155,16 @@ def task_to_out(
     comment_count: int = 0,
     attachment_count: int = 0,
     child_count: int = 0,
+    lead_name: str = "",
+    lead_tags: list[str] | None = None,
 ) -> TaskOut:
     return TaskOut(
         id=t.id,
         title=t.title,
         message=t.message,
         lead_id=t.lead_id,
+        lead_name=lead_name,
+        lead_tags=list(lead_tags or []),
         sprint_id=t.sprint_id,
         assignee_id=t.assignee_id,
         created_by_id=t.created_by_id,

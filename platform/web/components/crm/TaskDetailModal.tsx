@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionText, MentionTextarea, type MentionPerson } from "@/components/ui/MentionTextarea";
 import { SearchSelect } from "@/components/ui/SearchSelect";
+import { LeadSearchSelect } from "./LeadSearchSelect";
 import { api, downloadFile, mediaUrl } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
 import { useMutation } from "@/lib/useApi";
@@ -18,8 +19,6 @@ import {
   TASK_STATUS_LABELS,
   isSetupChannelTask,
   initials,
-  leadDisplayName,
-  leadPhone,
   MemberAvatar,
   memberLabel,
   priorityLabel,
@@ -27,7 +26,6 @@ import {
   type CrmSprint,
   type CrmTask,
   type CrmTaskDetail,
-  type Lead,
   type Member,
   type TaskAttachment
 } from "./shared";
@@ -37,7 +35,6 @@ type Props = {
   open: boolean;
   task: CrmTask | null;
   members: Member[];
-  leads: Lead[];
   onClose: () => void;
   onChanged: () => void | Promise<void>;
 };
@@ -75,7 +72,6 @@ export function TaskDetailModal({
   open,
   task,
   members,
-  leads,
   onClose,
   onChanged
 }: Props) {
@@ -229,16 +225,6 @@ export function TaskDetailModal({
       avatar: mediaUrl(m.avatar_url) || undefined,
       initial: initials(memberLabel(m)),
       hint: m.phone
-    };
-  }
-
-  function leadMeta(value: string) {
-    const lead = leads.find((item) => item.id === value);
-    if (!lead) return undefined;
-    return {
-      avatar: mediaUrl(lead.avatar_url) || undefined,
-      initial: initials(leadDisplayName(lead)),
-      hint: leadPhone(lead)
     };
   }
 
@@ -548,20 +534,17 @@ export function TaskDetailModal({
             </label>
             <label>
               مخاطب مرتبط
-              <SearchSelect
+              <LeadSearchSelect
                 value={leadId}
                 onChange={setLeadId}
+                selected={
+                  detail?.lead_id && detail.lead_name
+                    ? { id: detail.lead_id, name: detail.lead_name }
+                    : null
+                }
                 placeholder="بدون مخاطب"
                 ariaLabel="مخاطب مرتبط"
-                optionMeta={leadMeta}
-              >
-                <option value="">بدون مخاطب</option>
-                {leads.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {leadDisplayName(l)}
-                  </option>
-                ))}
-              </SearchSelect>
+              />
             </label>
             <label>
               اسپرینت

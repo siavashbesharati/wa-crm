@@ -43,6 +43,15 @@ type Props = {
   ariaLabel?: string;
   /** Per-value decoration (avatar, secondary hint, icon). */
   optionMeta?: (value: string) => SelectOptionMeta | undefined;
+  /** Remote mode: options come from the parent; typing reports the query. */
+  remote?: boolean;
+  /** Called with the search text on every keystroke (remote mode). */
+  onSearch?: (query: string) => void;
+  /** Shows a loading row and blocks the empty state. */
+  loading?: boolean;
+  /** Remote mode: minimum characters before showing the «type more» hint. */
+  minSearchChars?: number;
+  emptyText?: string;
   /** Compact trigger for table rows and toolbars. */
   size?: "default" | "sm";
 };
@@ -100,6 +109,11 @@ export function SearchSelect({
   searchPlaceholder = "جستجو…",
   ariaLabel,
   optionMeta,
+  remote = false,
+  onSearch,
+  loading = false,
+  minSearchChars = 0,
+  emptyText = "نتیجه‌ای پیدا نشد",
   size = "default"
 }: Props) {
   const options = useMemo(() => parseOptions(children), [children]);
@@ -114,7 +128,7 @@ export function SearchSelect({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return options;
+    if (!needle || remote) return options;
     return options.filter((option) => {
       const meta = optionMeta?.(option.value);
       return (
@@ -122,7 +136,10 @@ export function SearchSelect({
         (meta?.hint || "").toLowerCase().includes(needle)
       );
     });
-  }, [options, optionMeta, query]);
+  }, [options, optionMeta, query, remote]);
+
+  const needsMoreChars =
+    remote && minSearchChars > 0 && query.trim().length < minSearchChars;
 
   const close = useCallback(() => {
     setOpen(false);
@@ -141,6 +158,7 @@ export function SearchSelect({
     setRect(node.getBoundingClientRect());
     setOpen(true);
     setQuery("");
+    onSearch?.("");
     setActive(-1);
   }
 
@@ -259,6 +277,7 @@ export function SearchSelect({
                   aria-label={searchPlaceholder}
                   onChange={(event) => {
                     setQuery(event.target.value);
+                    onSearch?.(event.target.value);
                     setActive(-1);
                   }}
                   onKeyDown={onSearchKeyDown}
@@ -301,8 +320,19 @@ export function SearchSelect({
                     </button>
                   );
                 })}
-                {filtered.length === 0 ? (
-                  <div className="search-select-empty">نتیجه‌ای پیدا نشد</div>
+                {loading ? (
+                  <div className="search-select-empty search-select-loading">
+                    <i className="fa-solid fa-spinner fa-spin" aria-hidden />
+                    در حال جستجو…
+                  </div>
+                ) : null}
+                {!loading && needsMoreChars ? (
+                  <div className="search-select-empty">
+                    حداقل {minSearchChars} حرف برای جستجو تایپ کنید
+                  </div>
+                ) : null}
+                {!loading && !needsMoreChars && filtered.length === 0 ? (
+                  <div className="search-select-empty">{emptyText}</div>
                 ) : null}
               </div>
             </div>,

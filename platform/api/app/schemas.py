@@ -453,6 +453,8 @@ class TaskOut(BaseModel):
     title: str
     message: str
     lead_id: str | None
+    lead_name: str = ""
+    lead_tags: list[str] = Field(default_factory=list)
     sprint_id: str | None = None
     assignee_id: str | None
     created_by_id: str | None

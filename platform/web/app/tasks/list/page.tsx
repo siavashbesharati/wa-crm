@@ -9,7 +9,7 @@ import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
-import { LeadModal } from "@/components/crm/LeadModal";
+import { LeadSearchSelect } from "@/components/crm/LeadSearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
 import { useToast } from "@/components/ui/Toast";
@@ -27,30 +27,47 @@ import {
   leadHref,
   type CrmTask,
   type CrmSprint,
-  type Lead,
+  type LeadChoice,
   type Member
 } from "@/components/crm/shared";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { PriorityChip, WorkItemStats } from "@/components/crm/workItems";
+import { PersianDateField } from "@/components/ui/PersianDateField";
+
+function sameCalendarDay(a: string | null | undefined, b: string | null | undefined) {
+  if (!a || !b) return false;
+  const da = new Date(a);
+  const db = new Date(b);
+  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) return false;
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
 
 export default function TasksListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const leadFilter = searchParams.get("lead") || "";
   const tagFromUrl = searchParams.get("tag") || "";
+  const priorityFromUrl = searchParams.get("priority") || "";
+  const assigneeFromUrl = searchParams.get("assignee") || "";
+  const dueFromUrl = searchParams.get("due") || "";
   const sprintFromUrl = searchParams.get("sprint");
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
   const [sprints, setSprints] = useState<CrmSprint[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
-  const [detailLead, setDetailLead] = useState<Lead | null>(null);
+  const [contactFilter, setContactFilter] = useState(leadFilter);
+  const [contactLead, setContactLead] = useState<LeadChoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [doneId, setDoneId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState(priorityFromUrl);
+  const [dueFilter, setDueFilter] = useState(dueFromUrl);
+  const [assigneeFilter, setAssigneeFilter] = useState(assigneeFromUrl);
   const [meId, setMeId] = useState("");
   const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
     sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
@@ -60,16 +77,14 @@ export default function TasksListPage() {
   async function load() {
     setLoading(true);
     try {
-      const [t, m, l, sprintList, me] = await Promise.all([
+      const [t, m, sprintList, me] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
-        api<Lead[]>("/leads"),
         api<CrmSprint[]>("/sprints"),
         loadOrgMe()
       ]);
       setTasks(t);
       setMembers(m);
-      setLeads(l);
       setSprints(sprintList);
       setMeId(me.user.id || "");
       setSprintFilter((current) => {
@@ -95,11 +110,9 @@ export default function TasksListPage() {
     setTagFilter(tagFromUrl);
   }, [tagFromUrl]);
 
-  const leadById = useMemo(() => {
-    const map = new Map<string, Lead>();
-    for (const l of leads) map.set(l.id, l);
-    return map;
-  }, [leads]);
+  useEffect(() => {
+    setContactFilter(leadFilter);
+  }, [leadFilter]);
 
   useEffect(() => {
     setDetailTask((prev) => {
@@ -108,32 +121,24 @@ export default function TasksListPage() {
     });
   }, [tasks]);
 
-  useEffect(() => {
-    setDetailLead((prev) => {
-      if (!prev) return prev;
-      return leadById.get(prev.id) || prev;
-    });
-  }, [leadById]);
-
   function openTask(t: CrmTask) {
     const href = setupTaskHref(t);
     if (href) {
       router.push(href);
       return;
     }
-    setDetailLead(null);
     setDetailTask(t);
   }
 
   const tagOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const l of leads) {
-      for (const t of l.tags || []) {
-        if (t) set.add(t);
+    for (const t of tasks) {
+      for (const tag of t.lead_tags || []) {
+        if (tag) set.add(tag);
       }
     }
     return Array.from(set).sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "fa"));
-  }, [leads]);
+  }, [tasks]);
 
   function memberMeta(value: string) {
     const target = value === "__me__" ? meId : value;
@@ -148,7 +153,11 @@ export default function TasksListPage() {
 
   const visible = useMemo(() => {
     return tasks.filter((t) => {
-      if (leadFilter && t.lead_id !== leadFilter) return false;
+      if (contactFilter === "__none__") {
+        if (t.lead_id) return false;
+      } else if (contactFilter && t.lead_id !== contactFilter) {
+        return false;
+      }
       if (priorityFilter && String(t.priority || 2) !== priorityFilter) return false;
       if (assigneeFilter === "__me__") {
         if (!meId || t.assignee_id !== meId) return false;
@@ -157,15 +166,13 @@ export default function TasksListPage() {
       } else if (assigneeFilter && t.assignee_id !== assigneeFilter) {
         return false;
       }
-      if (tagFilter) {
-        const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
-        if (!lead || !(lead.tags || []).includes(tagFilter)) return false;
-      }
+      if (tagFilter && !(t.lead_tags || []).includes(tagFilter)) return false;
+      if (dueFilter && !sameCalendarDay(t.due_at, dueFilter)) return false;
       if (sprintFilter === "__none__" && t.sprint_id) return false;
       if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       return true;
     });
-  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, priorityFilter, assigneeFilter, meId]);
+  }, [tasks, contactFilter, tagFilter, sprintFilter, priorityFilter, assigneeFilter, meId, dueFilter]);
 
   async function markDone(id: string) {
     setDoneId(id);
@@ -180,7 +187,10 @@ export default function TasksListPage() {
     }
   }
 
-  const filterLead = leadFilter ? leadById.get(leadFilter) : undefined;
+  const selectedContact =
+    contactFilter && contactFilter !== "__none__" && contactLead?.id === contactFilter
+      ? contactLead
+      : undefined;
 
   return (
     <Shell
@@ -198,9 +208,12 @@ export default function TasksListPage() {
           </button>
           <TaskViewToggle
             mode="list"
-            leadId={leadFilter || null}
+            leadId={contactFilter || null}
             tag={tagFilter || null}
             sprintId={sprintFilter}
+            priority={priorityFilter || null}
+            assignee={assigneeFilter || null}
+            due={dueFilter || null}
           />
         </div>
       }
@@ -226,6 +239,18 @@ export default function TasksListPage() {
                   </option>
                 ))}
               </SearchSelect>
+            </label>
+            <PersianDateField value={dueFilter} onChange={setDueFilter} label="سررسید" />
+            <label>
+              مخاطب مرتبط
+              <LeadSearchSelect
+                value={contactFilter}
+                onChange={setContactFilter}
+                onSelected={setContactLead}
+                mode="filter"
+                placeholder="همه مخاطبین"
+                ariaLabel="مخاطب مرتبط"
+              />
             </label>
             <label>
               ارجاع به
@@ -286,15 +311,15 @@ export default function TasksListPage() {
             ) : null}
           </div>
 
-          {filterLead || tagFilter ? (
+          {selectedContact || tagFilter ? (
             <div className="task-lead-filter-bar">
               <span>
-                {filterLead ? (
+                {selectedContact ? (
                   <>
-                    فیلتر فهرست: وظایف «<strong>{filterLead.name}</strong>»
+                    فیلتر فهرست: وظایف «<strong>{selectedContact.name}</strong>»
                   </>
                 ) : null}
-                {filterLead && tagFilter ? " — " : null}
+                {selectedContact && tagFilter ? " — " : null}
                 {tagFilter ? (
                   <>
                     برچسب «<strong>{tagLabel(tagFilter)}</strong>»
@@ -302,8 +327,8 @@ export default function TasksListPage() {
                 ) : null}
               </span>
               <div className="row-actions">
-                {filterLead ? (
-                  <Link className="btn secondary sm" href={leadHref(filterLead.id)}>
+                {selectedContact ? (
+                  <Link className="btn secondary sm" href={leadHref(selectedContact.id)}>
                     کارت مخاطب
                   </Link>
                 ) : null}
@@ -316,8 +341,8 @@ export default function TasksListPage() {
 
           <Card
             title={
-              filterLead
-                ? `وظایف «${filterLead.name}»`
+              selectedContact
+                ? `وظایف «${selectedContact.name}»`
                 : tagFilter
                   ? `وظایف با برچسب «${tagLabel(tagFilter)}»`
                   : "فهرست وظایف"
@@ -329,7 +354,11 @@ export default function TasksListPage() {
             actions={
               <Link
                 className="btn secondary sm"
-                href={tasksBoardHref(leadFilter || null, tagFilter || null, sprintFilter)}
+                href={tasksBoardHref(contactFilter || null, tagFilter || null, sprintFilter, {
+                  priority: priorityFilter || null,
+                  assignee: assigneeFilter || null,
+                  due: dueFilter || null
+                })}
               >
                 نمایش برد
               </Link>
@@ -357,7 +386,6 @@ export default function TasksListPage() {
                     </thead>
                     <tbody>
                       {visible.map((t) => {
-                        const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
                         const who = members.find((m) => m.user_id === t.assignee_id);
                         return (
                           <tr
@@ -392,7 +420,11 @@ export default function TasksListPage() {
                               {t.message ? <div className="hint">{t.message}</div> : null}
                             </td>
                             <td>
-                              {lead ? lead.name : <span className="hint">بدون مخاطب</span>}
+                              {t.lead_name ? (
+                                t.lead_name
+                              ) : (
+                                <span className="hint">بدون مخاطب</span>
+                              )}
                             </td>
                             <td>
                               {who ? (
@@ -439,7 +471,6 @@ export default function TasksListPage() {
                 <div className="leads-mobile-only">
                   <div className="leads-card-list">
                     {visible.map((t) => {
-                      const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
                       const who = members.find((m) => m.user_id === t.assignee_id);
                       return (
                         <article

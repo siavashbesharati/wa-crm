@@ -45,6 +45,15 @@ export type Lead = {
   bot_paused?: boolean;
 };
 
+/** Minimal lead shape used by lazy contact pickers. */
+export type LeadChoice = {
+  id: string;
+  name: string;
+  phone?: string;
+  avatar_url?: string;
+  source_channel?: string;
+};
+
 export const TAG_LABELS_FA: Record<string, string> = {
   new_lead: "لید جدید",
   high_intent: "قصد خرید بالا",
@@ -110,7 +119,8 @@ export function LeadAvatar({
   );
 }
 
-export function leadPhone(l: Lead) {  const p = (l.phone || "").trim();
+export function leadPhone(l: { phone?: string }) {
+  const p = (l.phone || "").trim();
   if (!p) return "";
   // Never treat WhatsApp contact ids or Bale peer keys as phone in the UI
   if (p.includes("@lid") || p.includes("@c.us") || p.includes("@s.whatsapp.net")) return "";
@@ -129,7 +139,11 @@ export function leadContactId(l: Lead) {
   return "";
 }
 
-export function leadDisplayName(l: Lead) {
+export function leadDisplayName(l: {
+  name?: string;
+  phone?: string;
+  source_channel?: string;
+}) {
   const n = (l.name || "").trim();
   const opaque =
     !n ||
@@ -176,6 +190,8 @@ export type CrmTask = {
   message: string;
   status: string;
   lead_id: string | null;
+  lead_name?: string;
+  lead_tags?: string[];
   sprint_id?: string | null;
   assignee_id: string | null;
   due_at: string | null;

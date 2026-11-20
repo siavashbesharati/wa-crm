@@ -225,6 +225,7 @@ def list_leads(
     chat_type: str | None = None,
     source_channel: str | None = None,
     unassigned: bool | None = None,
+    limit: int = Query(default=500, ge=1, le=500),
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
@@ -260,7 +261,7 @@ def list_leads(
             | (Lead.external_chat_id.ilike(like))
             | (Lead.wa_lid.ilike(like))
         )
-    rows = query.limit(500).all()
+    rows = query.limit(limit).all()
     stage_rank = {s: i for i, s in enumerate(STAGES)}
 
     def sort_key(lead: Lead) -> tuple:
@@ -641,6 +642,23 @@ def delete_lead(
     return {"ok": True, "id": lead_id}
 
 
+@router.get("/{lead_id}", response_model=LeadOut)
+def get_lead(
+    lead_id: str,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Single contact — used by lazy contact pickers to resolve a stored id."""
+    lead = (
+        db.query(Lead)
+        .filter(Lead.id == lead_id, Lead.org_id == auth.org.id)
+        .first()
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail="مخاطب یافت نشد")
+    return _to_out(lead)
+
+
 @router.get("/{lead_id}/avatar")
 def get_lead_avatar(lead_id: str, db: Session = Depends(get_db)):
     """Public like user avatars — safe to use directly in ``<img>`` tags."""
@@ -732,14 +750,17 @@ def list_contact_tasks(
 ):
     from app.services.contact_tasks import get_org_lead, task_to_out
 
-    get_org_lead(db, auth.org.id, lead_id)
+    lead = get_org_lead(db, auth.org.id, lead_id)
     rows = (
         db.query(Task)
         .filter(Task.org_id == auth.org.id, Task.lead_id == lead_id)
         .all()
     )
     rows.sort(key=lambda t: (int(getattr(t, "board_order", 0) or 0), t.created_at or datetime.min))
-    return [task_to_out(r) for r in rows]
+    return [
+        task_to_out(r, lead_name=lead.name, lead_tags=list(lead.tags or []))
+        for r in rows
+    ]
 
 
 @router.post("/{lead_id}/tasks", response_model=TaskOut)
@@ -752,7 +773,7 @@ def create_contact_task(
     """Create a follow-up task for this contact. UI and AI agent both use this."""
     if auth.role == MemberRole.viewer:
         raise HTTPException(status_code=403, detail="دسترسی کافی نیست")
-    from app.services.contact_tasks import create_task_for_contact, task_to_out
+    from app.services.contact_tasks import create_task_for_contact, get_org_lead, task_to_out
 
     task = create_task_for_contact(
         db,
@@ -768,4 +789,5 @@ def create_contact_task(
         source_message_id=body.source_message_id,
         conversation_excerpt=body.conversation_excerpt,
     )
-    return task_to_out(task)
+    lead = get_org_lead(db, auth.org.id, lead_id)
+    return task_to_out(task, lead_name=lead.name, lead_tags=list(lead.tags or []))

@@ -7,18 +7,16 @@ import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionTextarea } from "@/components/ui/MentionTextarea";
 import { useToast } from "@/components/ui/Toast";
 import { SearchSelect } from "@/components/ui/SearchSelect";
+import { LeadSearchSelect } from "./LeadSearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import {
   PRIORITY_LABELS,
   initials,
-  leadDisplayName,
-  leadPhone,
   memberLabel,
   taskKey,
   type CrmSprint,
   type CrmTask,
-  type Lead,
   type Member
 } from "./shared";
 import { TagInput, formatBytes } from "./workItems";
@@ -28,7 +26,6 @@ type Props = {
   onClose: () => void;
   onCreated: () => void | Promise<void>;
   members: Member[];
-  leads: Lead[];
   sprints?: CrmSprint[];
   defaultLeadId?: string;
   defaultSprintId?: string;
@@ -42,7 +39,6 @@ export function TaskCreateModal({
   onClose,
   onCreated,
   members,
-  leads,
   sprints = [],
   defaultLeadId = "",
   defaultSprintId = "",
@@ -83,16 +79,6 @@ export function TaskCreateModal({
       avatar: mediaUrl(m.avatar_url) || undefined,
       initial: initials(memberLabel(m)),
       hint: m.phone
-    };
-  }
-
-  function leadMeta(value: string) {
-    const lead = leads.find((item) => item.id === value);
-    if (!lead) return undefined;
-    return {
-      avatar: mediaUrl(lead.avatar_url) || undefined,
-      initial: initials(leadDisplayName(lead)),
-      hint: leadPhone(lead)
     };
   }
 
@@ -286,21 +272,13 @@ export function TaskCreateModal({
         </label>
         <label>
           مخاطب مرتبط
-          <SearchSelect
+          <LeadSearchSelect
             value={leadId}
             onChange={setLeadId}
             disabled={!!defaultLeadId}
             placeholder="بدون مخاطب"
             ariaLabel="مخاطب مرتبط"
-            optionMeta={leadMeta}
-          >
-            <option value="">بدون مخاطب</option>
-            {leads.map((l) => (
-              <option key={l.id} value={l.id}>
-                {leadDisplayName(l)}
-              </option>
-            ))}
-          </SearchSelect>
+          />
         </label>
         <label>
           اسپرینت

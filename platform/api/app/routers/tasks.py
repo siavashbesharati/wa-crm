@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import AuthContext, get_auth, require_roles
 from app.models import (
+    Lead,
     MemberRole,
     Sprint,
     Task,
@@ -147,13 +148,23 @@ def _counts(
     return result
 
 
-def _task_out(db: Session, task: Task) -> TaskOut:
+def _lead_by_id(db: Session, task: Task) -> Lead | None:
+    if not task.lead_id:
+        return None
+    return db.query(Lead).filter(Lead.id == task.lead_id).first()
+
+
+def _task_out(db: Session, task: Task, lead: Lead | None = None) -> TaskOut:
     counts = _counts(db, task.org_id, [task.id]).get(task.id, {})
+    if lead is None:
+        lead = _lead_by_id(db, task)
     return task_to_out(
         task,
         comment_count=counts.get("comments", 0),
         attachment_count=counts.get("attachments", 0),
         child_count=counts.get("children", 0),
+        lead_name=lead.name if lead else "",
+        lead_tags=list(lead.tags or []) if lead else [],
     )
 
 
@@ -228,12 +239,25 @@ def list_tasks(
         )
     )
     counts = _counts(db, auth.org.id, [r.id for r in rows], auth)
+    lead_ids = {r.lead_id for r in rows if r.lead_id}
+    leads_by_id = (
+        {
+            lead.id: lead
+            for lead in db.query(Lead)
+            .filter(Lead.org_id == auth.org.id, Lead.id.in_(lead_ids))
+            .all()
+        }
+        if lead_ids
+        else {}
+    )
     return [
         task_to_out(
             r,
             comment_count=counts[r.id]["comments"],
             attachment_count=counts[r.id]["attachments"],
             child_count=counts[r.id]["children"],
+            lead_name=leads_by_id[r.lead_id].name if r.lead_id in leads_by_id else "",
+            lead_tags=list(leads_by_id[r.lead_id].tags or []) if r.lead_id in leads_by_id else [],
         )
         for r in rows
     ]
@@ -409,11 +433,25 @@ def get_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = 
     ]
     child_counts = _counts(db, auth.org.id, [c.id for c in children], auth)
     counts = _counts(db, auth.org.id, [task.id], auth).get(task.id, {})
+    current_lead = _lead_by_id(db, task)
+    child_lead_ids = {c.lead_id for c in children if c.lead_id}
+    child_leads = (
+        {
+            lead.id: lead
+            for lead in db.query(Lead)
+            .filter(Lead.org_id == auth.org.id, Lead.id.in_(child_lead_ids))
+            .all()
+        }
+        if child_lead_ids
+        else {}
+    )
     base = task_to_out(
         task,
         comment_count=counts.get("comments", 0),
         attachment_count=counts.get("attachments", 0),
         child_count=counts.get("children", 0),
+        lead_name=current_lead.name if current_lead else "",
+        lead_tags=list(current_lead.tags or []) if current_lead else [],
     )
     parent_title = ""
     if task.parent_id:
@@ -430,6 +468,10 @@ def get_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = 
                 comment_count=child_counts[c.id]["comments"],
                 attachment_count=child_counts[c.id]["attachments"],
                 child_count=child_counts[c.id]["children"],
+                lead_name=child_leads[c.lead_id].name if c.lead_id in child_leads else "",
+                lead_tags=(
+                    list(child_leads[c.lead_id].tags or []) if c.lead_id in child_leads else []
+                ),
             )
             for c in children
         ],
