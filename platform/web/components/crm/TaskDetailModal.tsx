@@ -108,6 +108,7 @@ export function TaskDetailModal({
   const [canDelete, setCanDelete] = useState(false);
   const [sprints, setSprints] = useState<CrmSprint[]>([]);
   const [allTasks, setAllTasks] = useState<CrmTask[]>([]);
+  const [memberOptions, setMemberOptions] = useState<Member[]>(members);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
 
@@ -176,17 +177,24 @@ export function TaskDetailModal({
   }, [open, activeId, loadDetail]);
 
   useEffect(() => {
+    setMemberOptions(members);
+  }, [members]);
+
+  useEffect(() => {
     if (!open) return;
     let alive = true;
     (async () => {
       try {
-        const [sprintList, tasks] = await Promise.all([
+        const [sprintList, tasks, memberList] = await Promise.all([
           api<CrmSprint[]>("/sprints"),
-          api<CrmTask[]>("/tasks")
+          api<CrmTask[]>("/tasks"),
+          api<Member[]>("/orgs/members")
         ]);
         if (!alive) return;
         setSprints(sprintList);
         setAllTasks(tasks);
+        // Refresh so teammate display-name changes show up without a page reload.
+        setMemberOptions(memberList);
       } catch {
         /* non-blocking */
       }
@@ -198,18 +206,18 @@ export function TaskDetailModal({
 
   const memberById = useMemo(() => {
     const map = new Map<string, Member>();
-    for (const m of members) map.set(m.user_id, m);
+    for (const m of memberOptions) map.set(m.user_id, m);
     return map;
-  }, [members]);
+  }, [memberOptions]);
 
   const mentionPeople = useMemo<MentionPerson[]>(
     () =>
-      members.map((m) => ({
+      memberOptions.map((m) => ({
         id: m.user_id,
         label: memberLabel(m) || m.phone,
         hint: m.display_name ? m.phone : ""
       })),
-    [members]
+    [memberOptions]
   );
 
   const taskById = useMemo(() => {
@@ -512,7 +520,7 @@ export function TaskDetailModal({
               ارجاع به
               <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
                 <option value="">بدون ارجاع</option>
-                {members.map((m) => (
+                {memberOptions.map((m) => (
                   <option key={m.user_id} value={m.user_id}>
                     {memberLabel(m)}
                   </option>

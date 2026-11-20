@@ -64,14 +64,19 @@ export function TaskCreateModal({
   const [files, setFiles] = useState<File[]>([]);
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [sprintOptions, setSprintOptions] = useState<CrmSprint[]>(sprints);
+  const [memberOptions, setMemberOptions] = useState<Member[]>(members);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
   const toast = useToast();
-  const mentionPeople = members.map((m) => ({
+  const mentionPeople = memberOptions.map((m) => ({
     id: m.user_id,
     label: memberLabel(m) || m.phone,
     hint: m.display_name ? m.phone : ""
   }));
+
+  useEffect(() => {
+    setMemberOptions(members);
+  }, [members]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,13 +102,16 @@ export function TaskCreateModal({
     let alive = true;
     (async () => {
       try {
-        const [list, sprintList] = await Promise.all([
+        const [list, sprintList, memberList] = await Promise.all([
           api<CrmTask[]>("/tasks"),
-          sprints.length ? Promise.resolve(sprints) : api<CrmSprint[]>("/sprints")
+          sprints.length ? Promise.resolve(sprints) : api<CrmSprint[]>("/sprints"),
+          api<Member[]>("/orgs/members")
         ]);
         if (!alive) return;
         setTasks(list);
         setSprintOptions(sprintList);
+        // Refresh so teammate display-name changes show up without a page reload.
+        setMemberOptions(memberList);
       } catch {
         /* filters stay usable with what the parent page already passed */
       }
@@ -233,7 +241,7 @@ export function TaskCreateModal({
           ارجاع به
           <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
             <option value="">خودم</option>
-            {members.map((m) => (
+            {memberOptions.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {memberLabel(m)}
               </option>

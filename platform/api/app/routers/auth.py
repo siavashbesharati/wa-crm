@@ -364,7 +364,8 @@ def update_me(
         user.bio = str(data["bio"] or "").strip()[:1000]
 
     explicit = str(data.get("display_name") or "").strip()
-    if explicit:
+    phone = (user.phone or "").strip()
+    if explicit and explicit != phone:
         user.display_name = explicit[:120]
     elif "first_name" in data or "last_name" in data:
         combo = f"{user.first_name} {user.last_name}".strip()

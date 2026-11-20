@@ -20,7 +20,7 @@ from app.schemas import (
     OrgOut,
     PlanUpdateIn,
 )
-from app.services.user_profile import avatar_url
+from app.services.user_profile import avatar_url, user_display_name
 
 router = APIRouter(prefix="/orgs", tags=["orgs"])
 
@@ -354,7 +354,7 @@ def list_members(auth: AuthContext = Depends(get_auth), db: Session = Depends(ge
             id=m.id,
             user_id=u.id,
             phone=u.phone,
-            display_name=u.display_name,
+            display_name=user_display_name(u),
             role=m.role.value,
             avatar_url=avatar_url(u),
         )
@@ -381,7 +381,8 @@ def invite_member(
 
     user = db.query(User).filter(User.phone == phone).first()
     if not user:
-        user = User(phone=phone, display_name=body.display_name or phone)
+        # Don't seed the display name with the phone; the member sets it in preferences.
+        user = User(phone=phone, display_name=(body.display_name or "").strip())
         db.add(user)
         db.flush()
 
@@ -401,7 +402,7 @@ def invite_member(
         id=membership.id,
         user_id=user.id,
         phone=user.phone,
-        display_name=user.display_name,
+        display_name=user_display_name(user),
         role=membership.role.value,
     )
 
