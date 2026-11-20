@@ -3,7 +3,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { mediaUrl } from "@/lib/api";
-import { normalizeIrMobile } from "@/components/channels/shared";
 
 export type Lead = {
   id: string;
@@ -127,11 +126,6 @@ export function leadPhone(l: { phone?: string }) {
   if (p.includes("@lid") || p.includes("@c.us") || p.includes("@s.whatsapp.net")) return "";
   if (p.startsWith("bale:")) return "";
   return p;
-}
-
-export function baleChatHrefForPhone(phone: string): string | null {
-  const mobile = normalizeIrMobile(phone);
-  return mobile ? `https://ble.ir/${mobile.slice(1)}` : null;
 }
 
 export function leadContactId(l: Lead) {
