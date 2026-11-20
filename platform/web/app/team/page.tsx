@@ -66,7 +66,7 @@ export default function TeamPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function invite() {
+  async function addMember() {
     if (!phone.trim()) {
       toast.push("شماره موبایل را وارد کنید", "err");
       return;
@@ -77,7 +77,7 @@ export default function TeamPage() {
           method: "POST",
           body: JSON.stringify({ phone: phone.trim(), role })
         }),
-      { success: "عضو دعوت شد" }
+      { success: "عضو به تیم اضافه شد" }
     );
     if (ok) {
       setPhone("");
@@ -113,7 +113,7 @@ export default function TeamPage() {
             aria-label="افزودن عضو"
             onSubmit={(e) => {
               e.preventDefault();
-              void invite();
+              void addMember();
             }}
           >
             <div className="team-invite-row">
@@ -136,7 +136,7 @@ export default function TeamPage() {
                 <option value="viewer">بازدیدکننده</option>
               </select>
               <Button type="submit" loading={busy}>
-                دعوت
+                افزودن به تیم
               </Button>
             </div>
           </form>

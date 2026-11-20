@@ -4,12 +4,13 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import AuthContext, get_auth
+from app.deps import AuthContext, get_auth, require_roles
 from app.models import (
+    MemberRole,
     Sprint,
     Task,
     TaskAttachment,
@@ -48,8 +49,32 @@ TASK_STATUSES = [s.value for s in TaskStatus]
 STATUS_RANK = {s: i for i, s in enumerate(TASK_STATUSES)}
 
 
+TASK_ADMIN_ROLES = {MemberRole.owner, MemberRole.admin}
+
+
+def _sees_all_tasks(auth: AuthContext) -> bool:
+    return auth.role in TASK_ADMIN_ROLES
+
+
+def _can_view_task(auth: AuthContext, task: Task) -> bool:
+    if _sees_all_tasks(auth):
+        return True
+    return task.assignee_id == auth.user.id or task.created_by_id == auth.user.id
+
+
+def _visible_task_filter(auth: AuthContext):
+    return or_(Task.assignee_id == auth.user.id, Task.created_by_id == auth.user.id)
+
+
+def _task_query(db: Session, auth: AuthContext):
+    q = db.query(Task).filter(Task.org_id == auth.org.id)
+    if not _sees_all_tasks(auth):
+        q = q.filter(_visible_task_filter(auth))
+    return q
+
+
 def _get_task(db: Session, auth: AuthContext, task_id: str) -> Task:
-    task = db.query(Task).filter(Task.id == task_id, Task.org_id == auth.org.id).first()
+    task = _task_query(db, auth).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="وظیفه یافت نشد")
     return task
@@ -90,7 +115,12 @@ def _history_out(item: TaskHistory) -> TaskHistoryOut:
     )
 
 
-def _counts(db: Session, org_id: str, task_ids: list[str]) -> dict[str, dict[str, int]]:
+def _counts(
+    db: Session,
+    org_id: str,
+    task_ids: list[str],
+    auth: AuthContext | None = None,
+) -> dict[str, dict[str, int]]:
     result = {tid: {"comments": 0, "attachments": 0, "children": 0} for tid in task_ids}
     if not task_ids:
         return result
@@ -107,13 +137,12 @@ def _counts(db: Session, org_id: str, task_ids: list[str]) -> dict[str, dict[str
         for task_id, count in rows:
             if task_id in result:
                 result[task_id][key] = int(count or 0)
-    rows = (
-        db.query(Task.parent_id, func.count(Task.id))
-        .filter(Task.org_id == org_id, Task.parent_id.in_(task_ids))
-        .group_by(Task.parent_id)
-        .all()
+    child_q = db.query(Task.parent_id, func.count(Task.id)).filter(
+        Task.org_id == org_id, Task.parent_id.in_(task_ids)
     )
-    for parent_id, count in rows:
+    if auth is not None and not _sees_all_tasks(auth):
+        child_q = child_q.filter(_visible_task_filter(auth))
+    for parent_id, count in child_q.group_by(Task.parent_id).all():
         if parent_id in result:
             result[parent_id]["children"] = int(count or 0)
     return result
@@ -150,7 +179,7 @@ def _validate_parent(db: Session, auth: AuthContext, task_id: str | None, parent
         return None
     if task_id and parent_id == task_id:
         raise HTTPException(status_code=400, detail="وظیفه نمی‌تواند والد خودش باشد")
-    parent = db.query(Task).filter(Task.id == parent_id, Task.org_id == auth.org.id).first()
+    parent = _task_query(db, auth).filter(Task.id == parent_id).first()
     if not parent:
         raise HTTPException(status_code=404, detail="وظیفه والد یافت نشد")
     # Prevent simple parent cycles
@@ -160,11 +189,7 @@ def _validate_parent(db: Session, auth: AuthContext, task_id: str | None, parent
         seen.add(cursor.parent_id)
         if task_id and cursor.parent_id == task_id:
             raise HTTPException(status_code=400, detail="چرخه در سلسله‌مراتب وظایف")
-        cursor = (
-            db.query(Task)
-            .filter(Task.id == cursor.parent_id, Task.org_id == auth.org.id)
-            .first()
-        )
+        cursor = _task_query(db, auth).filter(Task.id == cursor.parent_id).first()
     return parent
 
 
@@ -179,7 +204,7 @@ def list_tasks(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Task).filter(Task.org_id == auth.org.id)
+    q = _task_query(db, auth)
     if status:
         q = q.filter(Task.status == parse_task_status(status))
     if lead_id:
@@ -206,7 +231,7 @@ def list_tasks(
             t.created_at or datetime.min,
         )
     )
-    counts = _counts(db, auth.org.id, [r.id for r in rows])
+    counts = _counts(db, auth.org.id, [r.id for r in rows], auth)
     return [
         task_to_out(
             r,
@@ -298,7 +323,7 @@ def update_board_order(
     if not body.updates:
         return {"ok": True}
     ids = [u.id for u in body.updates]
-    rows = db.query(Task).filter(Task.org_id == auth.org.id, Task.id.in_(ids)).all()
+    rows = _task_query(db, auth).filter(Task.id.in_(ids)).all()
     by_id = {r.id: r for r in rows}
     now = datetime.utcnow()
     for item in body.updates:
@@ -380,14 +405,16 @@ def get_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = 
         .limit(200)
         .all()
     )
-    children = (
-        db.query(Task)
+    children = [
+        child
+        for child in db.query(Task)
         .filter(Task.org_id == auth.org.id, Task.parent_id == task.id)
         .order_by(Task.created_at.asc())
         .all()
-    )
-    child_counts = _counts(db, auth.org.id, [c.id for c in children])
-    counts = _counts(db, auth.org.id, [task.id]).get(task.id, {})
+        if _can_view_task(auth, child)
+    ]
+    child_counts = _counts(db, auth.org.id, [c.id for c in children], auth)
+    counts = _counts(db, auth.org.id, [task.id], auth).get(task.id, {})
     base = task_to_out(
         task,
         comment_count=counts.get("comments", 0),
@@ -396,11 +423,7 @@ def get_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = 
     )
     parent_title = ""
     if task.parent_id:
-        parent = (
-            db.query(Task)
-            .filter(Task.id == task.parent_id, Task.org_id == auth.org.id)
-            .first()
-        )
+        parent = _task_query(db, auth).filter(Task.id == task.parent_id).first()
         parent_title = parent.title if parent else ""
     return TaskDetailOut(
         **base.model_dump(),
@@ -513,7 +536,7 @@ def patch_task(
 @router.delete("/{task_id}")
 def delete_task(
     task_id: str,
-    auth: AuthContext = Depends(get_auth),
+    auth: AuthContext = Depends(require_roles(MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
     task = _get_task(db, auth, task_id)

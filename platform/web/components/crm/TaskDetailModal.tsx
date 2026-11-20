@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionText, MentionTextarea, type MentionPerson } from "@/components/ui/MentionTextarea";
 import { api, downloadFile } from "@/lib/api";
+import { loadOrgMe } from "@/lib/me-cache";
 import { useMutation } from "@/lib/useApi";
 import { formatJalali } from "@/lib/jalali";
 import {
@@ -104,6 +105,7 @@ export function TaskDetailModal({
   const [uploading, setUploading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [canDelete, setCanDelete] = useState(false);
   const [sprints, setSprints] = useState<CrmSprint[]>([]);
   const [allTasks, setAllTasks] = useState<CrmTask[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +118,21 @@ export function TaskDetailModal({
     setDeleteOpen(false);
     setCommentDraft("");
   }, [open, task?.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    loadOrgMe()
+      .then((me) => {
+        if (alive) setCanDelete(me.role === "owner" || me.role === "admin");
+      })
+      .catch(() => {
+        /* non-blocking */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   const loadDetail = useCallback(async (id: string) => {
     if (!id) return;
@@ -408,14 +425,16 @@ export function TaskDetailModal({
                 لغو وظیفه
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="task-delete-btn"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <i className="fa-solid fa-trash-can" aria-hidden /> حذف
-            </Button>
+            {canDelete ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="task-delete-btn"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <i className="fa-solid fa-trash-can" aria-hidden /> حذف
+              </Button>
+            ) : null}
           </>
         }
       >
