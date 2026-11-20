@@ -1300,9 +1300,14 @@ def inbox(
 @router.get("/threads")
 def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     """Aggregated inbox threads across all channel accounts in the org."""
+    has_conversation = (
+        db.query(Message.id)
+        .filter(Message.org_id == auth.org.id, Message.lead_id == Lead.id)
+        .exists()
+    )
     leads = (
         db.query(Lead)
-        .filter(Lead.org_id == auth.org.id)
+        .filter(Lead.org_id == auth.org.id, has_conversation)
         .order_by(Lead.updated_at.desc())
         .limit(200)
         .all()
