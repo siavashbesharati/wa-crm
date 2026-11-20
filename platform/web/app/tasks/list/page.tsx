@@ -17,6 +17,7 @@ import {
   TaskViewToggle,
   TASK_STATUS_LABELS,
   memberLabel,
+  MemberAvatar,
   tagLabel,
   tasksBoardHref,
   activeSprintId,
@@ -27,6 +28,7 @@ import {
   type Lead,
   type Member
 } from "@/components/crm/shared";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { PriorityChip, WorkItemStats } from "@/components/crm/workItems";
 
 export default function TasksListPage() {
@@ -186,7 +188,12 @@ export default function TasksListPage() {
           <div className="task-list-filters">
             <label>
               اسپرینت
-              <select value={sprintFilter || ""} onChange={(event) => setSprintFilter(event.target.value)}>
+              <SearchSelect
+                value={sprintFilter || ""}
+                onChange={setSprintFilter}
+                placeholder="همه اسپرینت‌ها"
+                ariaLabel="اسپرینت"
+              >
                 <option value="">همه اسپرینت‌ها</option>
                 <option value="__none__">بدون اسپرینت</option>
                 {sprints.map((sprint) => (
@@ -194,28 +201,38 @@ export default function TasksListPage() {
                     {sprint.title}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               برچسب
-              <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
+              <SearchSelect
+                value={tagFilter}
+                onChange={setTagFilter}
+                placeholder="همه برچسب‌ها"
+                ariaLabel="برچسب"
+              >
                 <option value="">همه برچسب‌ها</option>
                 {tagOptions.map((t) => (
                   <option key={t} value={t}>
                     {tagLabel(t)}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               اولویت
-              <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+              <SearchSelect
+                value={priorityFilter}
+                onChange={setPriorityFilter}
+                placeholder="همه اولویت‌ها"
+                ariaLabel="اولویت"
+              >
                 <option value="">همه اولویت‌ها</option>
                 <option value="1">بحرانی</option>
                 <option value="2">بالا</option>
                 <option value="3">متوسط</option>
                 <option value="4">پایین</option>
-              </select>
+              </SearchSelect>
             </label>
             {tagFilter ? (
               <button type="button" className="btn secondary sm" onClick={() => setTagFilter("")}>
@@ -332,7 +349,16 @@ export default function TasksListPage() {
                             <td>
                               {lead ? lead.name : <span className="hint">بدون مخاطب</span>}
                             </td>
-                            <td>{who ? memberLabel(who) : "—"}</td>
+                            <td>
+                              {who ? (
+                                <span className="member-cell">
+                                  <MemberAvatar member={who} />
+                                  {memberLabel(who)}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
                             <td>{t.due_at ? formatJalali(t.due_at) : "—"}</td>
                             <td>
                               <Badge
@@ -397,7 +423,10 @@ export default function TasksListPage() {
                                 ) : (
                                   <span className="hint">بدون مخاطب</span>
                                 )}
-                                <span>{who ? memberLabel(who) : "—"}</span>
+                                <span className="member-cell">
+                                  {who ? <MemberAvatar member={who} /> : null}
+                                  {who ? memberLabel(who) : "—"}
+                                </span>
                                 <span>{t.due_at ? formatJalali(t.due_at) : "—"}</span>
                                 <Badge
                                   tone={

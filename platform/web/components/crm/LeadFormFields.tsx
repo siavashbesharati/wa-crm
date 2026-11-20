@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Switch } from "@/components/ui/Switch";
 import { PersianDateField } from "@/components/ui/PersianDateField";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { useToast } from "@/components/ui/Toast";
 import { mediaUrl } from "@/lib/api";
 import {
@@ -60,6 +61,16 @@ export function LeadFormFields({
 
   function set<K extends keyof EditForm>(key: K, value: EditForm[K]) {
     onChange({ ...form, [key]: value });
+  }
+
+  function memberMeta(value: string) {
+    const m = members.find((item) => item.user_id === value);
+    if (!m) return undefined;
+    return {
+      avatar: mediaUrl(m.avatar_url) || undefined,
+      initial: initials(memberLabel(m)),
+      hint: m.phone
+    };
   }
 
   const tags = form.tags
@@ -211,9 +222,11 @@ export function LeadFormFields({
       <Section>جزئیات مخاطب</Section>
       <label>
         منبع
-        <select
+        <SearchSelect
           value={form.source_channel}
-          onChange={(e) => set("source_channel", e.target.value)}
+          onChange={(value) => set("source_channel", value)}
+          placeholder="بدون منبع"
+          ariaLabel="منبع"
         >
           <option value="">بدون منبع</option>
           {Object.entries(LEAD_SOURCE_LABELS).map(([value, label]) => (
@@ -221,17 +234,21 @@ export function LeadFormFields({
               {label}
             </option>
           ))}
-        </select>
+        </SearchSelect>
       </label>
       <label>
         مرحله
-        <select value={form.stage} onChange={(e) => set("stage", e.target.value)}>
+        <SearchSelect
+          value={form.stage}
+          onChange={(value) => set("stage", value)}
+          ariaLabel="مرحله"
+        >
           {STAGES.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
           ))}
-        </select>
+        </SearchSelect>
       </label>
       <label>
         شهر
@@ -245,9 +262,12 @@ export function LeadFormFields({
       </label>
       <label>
         مسئول
-        <select
+        <SearchSelect
           value={form.assignee_id}
-          onChange={(e) => set("assignee_id", e.target.value)}
+          onChange={(value) => set("assignee_id", value)}
+          placeholder="بدون ارجاع"
+          ariaLabel="مسئول"
+          optionMeta={memberMeta}
         >
           <option value="">بدون ارجاع</option>
           {members.map((m) => (
@@ -255,7 +275,7 @@ export function LeadFormFields({
               {memberLabel(m)}
             </option>
           ))}
-        </select>
+        </SearchSelect>
       </label>
 
       <label className="full">
@@ -330,14 +350,15 @@ export function LeadFormFields({
           <div className="form-grid">
             <label>
               نوع چت
-              <select
+              <SearchSelect
                 value={form.chat_type}
-                onChange={(e) => set("chat_type", e.target.value)}
+                onChange={(value) => set("chat_type", value)}
+                ariaLabel="نوع چت"
               >
                 <option value="pv">خصوصی (PV)</option>
                 <option value="group">گروه</option>
                 <option value="bot">ربات</option>
-              </select>
+              </SearchSelect>
             </label>
             {form.chat_type === "group" ? (
               <label>

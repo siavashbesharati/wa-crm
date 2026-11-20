@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { useToast } from "@/components/ui/Toast";
 
 type AiDefaults = {
@@ -188,14 +189,19 @@ export default function SuperAiPlaygroundPage() {
             <div className="form-grid">
               <label className="full">
                 کسب‌وکار (اختیاری — برای دانش سازمانی)
-                <select value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+                <SearchSelect
+                  value={orgId}
+                  onChange={setOrgId}
+                  placeholder="بدون سازمان — فقط پلتفرم"
+                  ariaLabel="کسب‌وکار"
+                >
                   <option value="">بدون سازمان — فقط پلتفرم</option>
                   {businesses.map((b) => (
                     <option key={b.org_id} value={b.org_id}>
                       {b.name} ({b.plan})
                     </option>
                   ))}
-                </select>
+                </SearchSelect>
               </label>
               <label>
                 نام لید تست
@@ -203,13 +209,13 @@ export default function SuperAiPlaygroundPage() {
               </label>
               <label>
                 مرحله  قیف 
-                <select value={leadStage} onChange={(e) => setLeadStage(e.target.value)}>
+                <SearchSelect value={leadStage} onChange={setLeadStage} ariaLabel="مرحله قیف">
                   {STAGES.map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
                   ))}
-                </select>
+                </SearchSelect>
               </label>
               <label>
                 نقش عامل (اختیاری)

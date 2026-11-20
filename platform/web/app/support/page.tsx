@@ -6,6 +6,7 @@ import { Badge, EmptyState } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import {
   IconBack,
   IconClose,
@@ -557,29 +558,31 @@ export default function SupportPage() {
           </label>
           <label className="ticket-form-field">
             <span>دسته</span>
-            <select
+            <SearchSelect
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={setCategory}
               disabled={busy}
+              ariaLabel="دسته"
             >
               {Object.entries(CAT_FA).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
               ))}
-            </select>
+            </SearchSelect>
           </label>
           <label className="ticket-form-field">
             <span>اولویت</span>
-            <select
+            <SearchSelect
               value={priority}
-              onChange={(e) => setPriority(e.target.value)}
+              onChange={setPriority}
               disabled={busy}
+              ariaLabel="اولویت"
             >
               <option value="low">کم</option>
               <option value="normal">عادی</option>
               <option value="high">فوری</option>
-            </select>
+            </SearchSelect>
           </label>
           <label className="ticket-form-field full">
             <span>شرح</span>

@@ -404,6 +404,7 @@ def invite_member(
         phone=user.phone,
         display_name=user_display_name(user),
         role=membership.role.value,
+        avatar_url=avatar_url(user),
     )
 
 

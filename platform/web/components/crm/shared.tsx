@@ -163,7 +163,12 @@ export function LtrText({
   );
 }
 
-export type Member = { user_id: string; display_name: string; phone: string };
+export type Member = {
+  user_id: string;
+  display_name: string;
+  phone: string;
+  avatar_url?: string;
+};
 
 export type CrmTask = {
   id: string;
@@ -372,6 +377,27 @@ export const STAGE_DOT: Record<string, string> = {
 export function memberLabel(m: Member | undefined) {
   if (!m) return "";
   return m.display_name || m.phone || "";
+}
+
+/** Circular team-member picture with an initial fallback. */
+export function MemberAvatar({
+  member,
+  className = "avatar-sm"
+}: {
+  member: Member | undefined;
+  className?: string;
+}) {
+  const src = mediaUrl(member?.avatar_url);
+  return (
+    <span className={`avatar-sm member-avatar ${className}`.trim()} aria-hidden>
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" />
+      ) : (
+        initials(memberLabel(member))
+      )}
+    </span>
+  );
 }
 
 export function initials(text: string) {

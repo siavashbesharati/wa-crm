@@ -7,6 +7,7 @@ import { api, saveSession } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { useToast } from "@/components/ui/Toast";
 
 type Business = {
@@ -175,11 +176,12 @@ export default function SuperBusinessesPage() {
                         </td>
                         <td>{b.owner_phone}</td>
                         <td>
-                          <select
+                          <SearchSelect
                             value={b.plan}
                             disabled={busy}
-                            onChange={(e) => changePlan(b.org_id, e.target.value)}
-                            style={{ minWidth: 110 }}
+                            onChange={(value) => changePlan(b.org_id, value)}
+                            size="sm"
+                            ariaLabel="پلن"
                           >
                             {[
                               ...planOpts,
@@ -191,7 +193,7 @@ export default function SuperBusinessesPage() {
                                 {p.label}
                               </option>
                             ))}
-                          </select>
+                          </SearchSelect>
                         </td>
                         <td>
                           <Badge tone={b.status === "active" ? "accent" : "danger"}>
@@ -249,10 +251,11 @@ export default function SuperBusinessesPage() {
                       </div>
                       <label>
                         پلن
-                        <select
+                        <SearchSelect
                           value={b.plan}
                           disabled={busy}
-                          onChange={(e) => changePlan(b.org_id, e.target.value)}
+                          onChange={(value) => changePlan(b.org_id, value)}
+                          ariaLabel="پلن"
                         >
                           {[
                             ...planOpts,
@@ -264,7 +267,7 @@ export default function SuperBusinessesPage() {
                               {p.label}
                             </option>
                           ))}
-                        </select>
+                        </SearchSelect>
                       </label>
                       <div className="row-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         <Button

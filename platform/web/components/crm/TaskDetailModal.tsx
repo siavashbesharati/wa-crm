@@ -6,7 +6,8 @@ import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionText, MentionTextarea, type MentionPerson } from "@/components/ui/MentionTextarea";
-import { api, downloadFile } from "@/lib/api";
+import { SearchSelect } from "@/components/ui/SearchSelect";
+import { api, downloadFile, mediaUrl } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
 import { useMutation } from "@/lib/useApi";
 import { formatJalali } from "@/lib/jalali";
@@ -16,6 +17,10 @@ import {
   TASK_STATUSES,
   TASK_STATUS_LABELS,
   isSetupChannelTask,
+  initials,
+  leadDisplayName,
+  leadPhone,
+  MemberAvatar,
   memberLabel,
   priorityLabel,
   taskKey,
@@ -216,6 +221,26 @@ export function TaskDetailModal({
     for (const t of allTasks) map.set(t.id, t);
     return map;
   }, [allTasks]);
+
+  function memberMeta(value: string) {
+    const m = memberById.get(value);
+    if (!m) return undefined;
+    return {
+      avatar: mediaUrl(m.avatar_url) || undefined,
+      initial: initials(memberLabel(m)),
+      hint: m.phone
+    };
+  }
+
+  function leadMeta(value: string) {
+    const lead = leads.find((item) => item.id === value);
+    if (!lead) return undefined;
+    return {
+      avatar: mediaUrl(lead.avatar_url) || undefined,
+      initial: initials(leadDisplayName(lead)),
+      hint: leadPhone(lead)
+    };
+  }
 
   const current = detail || task;
   const canAct = status === "open" || status === "in_progress";
@@ -482,67 +507,93 @@ export function TaskDetailModal({
             </label>
             <label>
               وضعیت
-              <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <SearchSelect value={status} onChange={setStatus} ariaLabel="وضعیت">
                 {TASK_STATUSES.map((s) => (
                   <option key={s} value={s}>
                     {TASK_STATUS_LABELS[s]}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               اولویت
-              <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+              <SearchSelect
+                value={priority}
+                onChange={(value) => setPriority(Number(value))}
+                ariaLabel="اولویت"
+              >
                 {[1, 2, 3, 4].map((value) => (
                   <option key={value} value={value}>
                     {PRIORITY_LABELS[value]}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               ارجاع به
-              <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+              <SearchSelect
+                value={assigneeId}
+                onChange={setAssigneeId}
+                placeholder="بدون ارجاع"
+                ariaLabel="ارجاع به"
+                optionMeta={memberMeta}
+              >
                 <option value="">بدون ارجاع</option>
                 {memberOptions.map((m) => (
                   <option key={m.user_id} value={m.user_id}>
                     {memberLabel(m)}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               مخاطب مرتبط
-              <select value={leadId} onChange={(e) => setLeadId(e.target.value)}>
+              <SearchSelect
+                value={leadId}
+                onChange={setLeadId}
+                placeholder="بدون مخاطب"
+                ariaLabel="مخاطب مرتبط"
+                optionMeta={leadMeta}
+              >
                 <option value="">بدون مخاطب</option>
                 {leads.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.name}
+                    {leadDisplayName(l)}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               اسپرینت
-              <select value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
+              <SearchSelect
+                value={sprintId}
+                onChange={setSprintId}
+                placeholder="بدون اسپرینت"
+                ariaLabel="اسپرینت"
+              >
                 <option value="">بدون اسپرینت</option>
                 {sprints.map((sprint) => (
                   <option key={sprint.id} value={sprint.id}>
                     {sprint.title}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               والد
-              <select value={parentId} onChange={(e) => setParentId(e.target.value)}>
+              <SearchSelect
+                value={parentId}
+                onChange={setParentId}
+                placeholder="بدون والد"
+                ariaLabel="والد"
+              >
                 <option value="">بدون والد</option>
                 {parentOptions.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.title} ({taskKey(t.id)})
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <PersianDateField value={startAt} onChange={setStartAt} label="تاریخ شروع" />
             <PersianDateField value={dueAt} onChange={setDueAt} />
@@ -633,7 +684,7 @@ export function TaskDetailModal({
                 {detail.comments.map((comment) => (
                   <article key={comment.id} className="work-item-comment">
                     <div className="work-item-comment-head">
-                      <span className="avatar-sm">{actorName(comment.author_id).slice(0, 1)}</span>
+                      <MemberAvatar member={memberById.get(comment.author_id || "")} />
                       <strong>{actorName(comment.author_id)}</strong>
                       <span className="hint">{formatJalali(comment.created_at)}</span>
                       <button

@@ -9,7 +9,8 @@ import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { ActionSheet } from "@/components/ui/ActionSheet";
 import { PageLoading } from "@/components/ui/Spinner";
-import { api } from "@/lib/api";
+import { SearchSelect } from "@/components/ui/SearchSelect";
+import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { LeadModal } from "@/components/crm/LeadModal";
@@ -33,7 +34,8 @@ import {
   type CrmTask,
   type Lead,
   type Member,
-  memberLabel
+  memberLabel,
+  initials
 } from "@/components/crm/shared";
 
 export default function LeadsPage() {
@@ -138,6 +140,16 @@ export default function LeadsPage() {
     }
     return Array.from(set).sort();
   }, [leads]);
+
+  function memberMeta(value: string) {
+    const m = members.find((item) => item.user_id === value);
+    if (!m) return undefined;
+    return {
+      avatar: mediaUrl(m.avatar_url) || undefined,
+      initial: initials(memberLabel(m)),
+      hint: m.phone
+    };
+  }
 
   const hasActiveFilters = !!(
     nameFilter.trim() ||
@@ -405,23 +417,25 @@ export default function LeadsPage() {
                 <div className="leads-toolbar">
                   <label className="leads-toolbar-field">
                     <span>نوع</span>
-                    <select
+                    <SearchSelect
                       value={typeFilter}
-                      onChange={(e) => setTypeFilter(e.target.value)}
-                      aria-label="فیلتر نوع"
+                      onChange={setTypeFilter}
+                      placeholder="همه"
+                      ariaLabel="فیلتر نوع"
                     >
                       <option value="">همه</option>
                       <option value="pv">مخاطب</option>
                       <option value="group">گروه</option>
                       <option value="bot">ربات</option>
-                    </select>
+                    </SearchSelect>
                   </label>
                   <label className="leads-toolbar-field">
                     <span>کانال</span>
-                    <select
+                    <SearchSelect
                       value={channelFilter}
-                      onChange={(e) => setChannelFilter(e.target.value)}
-                      aria-label="فیلتر کانال"
+                      onChange={setChannelFilter}
+                      placeholder="همه"
+                      ariaLabel="فیلتر کانال"
                     >
                       <option value="">همه</option>
                       <option value="__none__">بدون کانال</option>
@@ -430,14 +444,15 @@ export default function LeadsPage() {
                           {CHANNEL_LABELS[ch] || LEAD_SOURCE_LABELS[ch] || ch}
                         </option>
                       ))}
-                    </select>
+                    </SearchSelect>
                   </label>
                   <label className="leads-toolbar-field">
                     <span>مرحله</span>
-                    <select
+                    <SearchSelect
                       value={stageFilter}
-                      onChange={(e) => setStageFilter(e.target.value)}
-                      aria-label="فیلتر مرحله"
+                      onChange={setStageFilter}
+                      placeholder="همه"
+                      ariaLabel="فیلتر مرحله"
                     >
                       <option value="">همه</option>
                       {STAGES.map((s) => (
@@ -445,14 +460,16 @@ export default function LeadsPage() {
                           {s}
                         </option>
                       ))}
-                    </select>
+                    </SearchSelect>
                   </label>
                   <label className="leads-toolbar-field">
                     <span>ارجاع</span>
-                    <select
+                    <SearchSelect
                       value={assigneeFilter}
-                      onChange={(e) => setAssigneeFilter(e.target.value)}
-                      aria-label="فیلتر ارجاع"
+                      onChange={setAssigneeFilter}
+                      placeholder="همه"
+                      ariaLabel="فیلتر ارجاع"
+                      optionMeta={memberMeta}
                     >
                       <option value="">همه</option>
                       <option value="__none__">بدون ارجاع</option>
@@ -461,7 +478,7 @@ export default function LeadsPage() {
                           {memberLabel(m)}
                         </option>
                       ))}
-                    </select>
+                    </SearchSelect>
                   </label>
                   <label className="leads-toolbar-field leads-toolbar-grow">
                     <span>تلفن / شناسه</span>
@@ -605,23 +622,28 @@ export default function LeadsPage() {
                               <td>
                                 <div className="row-actions">
                                   <span className={`stage-dot ${STAGE_DOT[l.stage] || "new"}`} />
-                                  <select
+                                  <SearchSelect
                                     value={l.stage}
-                                    onChange={(e) => setStage(l.id, e.target.value)}
-                                    style={{ width: "auto", minWidth: 96 }}
+                                    onChange={(value) => setStage(l.id, value)}
+                                    size="sm"
+                                    ariaLabel="مرحله"
                                   >
                                     {STAGES.map((s) => (
                                       <option key={s} value={s}>
                                         {s}
                                       </option>
                                     ))}
-                                  </select>
+                                  </SearchSelect>
                                 </div>
                               </td>
                               <td>
-                                <select
+                                <SearchSelect
                                   value={l.assignee_id || ""}
-                                  onChange={(e) => assign(l.id, e.target.value)}
+                                  onChange={(value) => assign(l.id, value)}
+                                  placeholder="بدون ارجاع"
+                                  ariaLabel="ارجاع"
+                                  optionMeta={memberMeta}
+                                  size="sm"
                                 >
                                   <option value="">بدون ارجاع</option>
                                   {members.map((m) => (
@@ -629,7 +651,7 @@ export default function LeadsPage() {
                                       {memberLabel(m)}
                                     </option>
                                   ))}
-                                </select>
+                                </SearchSelect>
                               </td>
                               <td className="leads-actions-cell">
                                 <Button

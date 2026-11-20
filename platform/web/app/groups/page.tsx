@@ -6,6 +6,7 @@ import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -182,19 +183,20 @@ export default function GroupsPage() {
               <div className="groups-toolbar">
                 <label>
                   اکانت
-                  <select
+                  <SearchSelect
                     value={groupsAccountId}
-                    onChange={(e) => {
-                      setGroupsAccountId(e.target.value);
+                    onChange={(value) => {
+                      setGroupsAccountId(value);
                       setGroups([]);
                     }}
+                    ariaLabel="اکانت"
                   >
                     {baileysOnline.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.label || accountIdentity(a)}
                       </option>
                     ))}
-                  </select>
+                  </SearchSelect>
                 </label>
                 <Button loading={groupsLoading} disabled={!groupsAccountId} onClick={() => void loadGroups()}>
                   دریافت لیست گروه‌ها

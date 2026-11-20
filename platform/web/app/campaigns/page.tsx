@@ -8,6 +8,7 @@ import { Modal } from "@/components/ui/Modal";
 import { ActionSheet } from "@/components/ui/ActionSheet";
 import { Switch } from "@/components/ui/Switch";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { IconPlus } from "@/components/ui/Icons";
 import { STAGES, TAG_LABELS_FA, tagLabel } from "@/components/crm/shared";
 import { CampaignReportModal } from "@/components/campaigns/CampaignReportModal";
@@ -358,14 +359,19 @@ export default function CampaignsPage() {
           </label>
           <label className="full">
             اکانت کانال
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            <SearchSelect
+              value={accountId}
+              onChange={setAccountId}
+              placeholder="انتخاب کنید"
+              ariaLabel="اکانت کانال"
+            >
               <option value="">انتخاب کنید</option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {accountLabel[a.id]}
                 </option>
               ))}
-            </select>
+            </SearchSelect>
           </label>
         </div>
       </section>

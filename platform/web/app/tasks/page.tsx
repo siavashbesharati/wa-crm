@@ -11,7 +11,8 @@ import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { LeadModal } from "@/components/crm/LeadModal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { PageLoading } from "@/components/ui/Spinner";
-import { api } from "@/lib/api";
+import { SearchSelect } from "@/components/ui/SearchSelect";
+import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
@@ -25,9 +26,13 @@ import {
   TASK_STATUSES,
   TASK_STATUS_DOT,
   TASK_STATUS_LABELS,
+  MemberAvatar,
   memberLabel,
-  initials,
+  taskKey,
   tagLabel,
+  leadDisplayName,
+  leadPhone,
+  initials,
   activeSprintId,
   setupTaskHref,
   isSetupChannelTask,
@@ -207,6 +212,16 @@ export default function TasksBoardPage() {
     return Array.from(set).sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "fa"));
   }, [leads]);
 
+  function leadMeta(value: string) {
+    const lead = leads.find((item) => item.id === value);
+    if (!lead) return undefined;
+    return {
+      avatar: mediaUrl(lead.avatar_url) || undefined,
+      initial: initials(leadDisplayName(lead)),
+      hint: leadPhone(lead)
+    };
+  }
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return tasks.filter((t) => {
@@ -328,7 +343,12 @@ export default function TasksBoardPage() {
           <div className="task-board-filters">
             <label>
               اسپرینت
-              <select value={sprintFilter || ""} onChange={(event) => setSprintFilter(event.target.value)}>
+              <SearchSelect
+                value={sprintFilter || ""}
+                onChange={setSprintFilter}
+                placeholder="همه اسپرینت‌ها"
+                ariaLabel="اسپرینت"
+              >
                 <option value="">همه اسپرینت‌ها</option>
                 <option value="__none__">بدون اسپرینت</option>
                 {sprints.map((sprint) => (
@@ -336,41 +356,57 @@ export default function TasksBoardPage() {
                     {sprint.title}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <PersianDateField value={dueFilter} onChange={setDueFilter} />
             <label>
               مخاطب مرتبط
-              <select value={contactFilter} onChange={(e) => setContactFilter(e.target.value)}>
+              <SearchSelect
+                value={contactFilter}
+                onChange={setContactFilter}
+                placeholder="همه مخاطبین"
+                ariaLabel="مخاطب مرتبط"
+                optionMeta={leadMeta}
+              >
                 <option value="">همه مخاطبین</option>
                 <option value="__none__">بدون مخاطب</option>
                 {leads.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.name}
+                    {leadDisplayName(l)}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               برچسب
-              <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
+              <SearchSelect
+                value={tagFilter}
+                onChange={setTagFilter}
+                placeholder="همه برچسب‌ها"
+                ariaLabel="برچسب"
+              >
                 <option value="">همه برچسب‌ها</option>
                 {tagOptions.map((t) => (
                   <option key={t} value={t}>
                     {tagLabel(t)}
                   </option>
                 ))}
-              </select>
+              </SearchSelect>
             </label>
             <label>
               اولویت
-              <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+              <SearchSelect
+                value={priorityFilter}
+                onChange={setPriorityFilter}
+                placeholder="همه اولویت‌ها"
+                ariaLabel="اولویت"
+              >
                 <option value="">همه اولویت‌ها</option>
                 <option value="1">بحرانی</option>
                 <option value="2">بالا</option>
                 <option value="3">متوسط</option>
                 <option value="4">پایین</option>
-              </select>
+              </SearchSelect>
             </label>
             {selectedContact ? (
               <Link className="btn secondary sm" href={leadHref(selectedContact.id)}>
@@ -507,9 +543,7 @@ export default function TasksBoardPage() {
                           </div>
                           <div className="card-foot">
                             {assignee ? (
-                              <span className="avatar-sm" title={memberLabel(assignee)}>
-                                {initials(memberLabel(assignee))}
-                              </span>
+                              <MemberAvatar member={assignee} />
                             ) : (
                               <span className="hint" style={{ fontSize: 11 }}>
                                 بدون ارجاع

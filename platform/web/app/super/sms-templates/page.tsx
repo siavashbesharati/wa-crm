@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { Switch } from "@/components/ui/Switch";
 import { useToast } from "@/components/ui/Toast";
 
@@ -242,13 +243,14 @@ export default function SuperSmsTemplatesPage() {
               </label>
               <label>
                 کاربرد
-                <select
+                <SearchSelect
                   value={form.purpose}
-                  onChange={(e) => setForm((f) => ({ ...f, purpose: e.target.value }))}
+                  onChange={(value) => setForm((f) => ({ ...f, purpose: value }))}
+                  ariaLabel="کاربرد"
                 >
                   <option value="otp">OTP / کد تأیید</option>
                   <option value="custom">سایر</option>
-                </select>
+                </SearchSelect>
               </label>
               <Switch
                 full
@@ -289,17 +291,18 @@ export default function SuperSmsTemplatesPage() {
                     </label>
                     <label>
                       منبع مقدار
-                      <select
+                      <SearchSelect
                         value={p.source}
-                        onChange={(e) =>
+                        onChange={(value) =>
                           setParam(i, {
-                            source: e.target.value === "static" ? "static" : "otp"
+                            source: value === "static" ? "static" : "otp"
                           })
                         }
+                        ariaLabel="منبع مقدار"
                       >
                         <option value="otp">کد OTP</option>
                         <option value="static">مقدار ثابت</option>
-                      </select>
+                      </SearchSelect>
                     </label>
                     {p.source === "static" ? (
                       <label>

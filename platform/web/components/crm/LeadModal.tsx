@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionTextarea } from "@/components/ui/MentionTextarea";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -355,6 +356,16 @@ function LeadTasksSection({
     hint: m.display_name ? m.phone : ""
   }));
 
+  function memberMeta(value: string) {
+    const m = members.find((item) => item.user_id === value);
+    if (!m) return undefined;
+    return {
+      avatar: mediaUrl(m.avatar_url) || undefined,
+      initial: initials(memberLabel(m)),
+      hint: m.phone
+    };
+  }
+
   async function loadTasks() {
     try {
       const rows = await api<CrmTask[]>(`/leads/${encodeURIComponent(lead.id)}/tasks`);
@@ -432,14 +443,20 @@ function LeadTasksSection({
             placeholder="مثلاً پیگیری پیشنهاد"
             autoFocus
           />
-          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+          <SearchSelect
+            value={assigneeId}
+            onChange={setAssigneeId}
+            placeholder="بدون ارجاع"
+            ariaLabel="ارجاع وظیفه"
+            optionMeta={memberMeta}
+          >
             <option value="">بدون ارجاع</option>
             {members.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {memberLabel(m)}
               </option>
             ))}
-          </select>
+          </SearchSelect>
           <PersianDateField value={dueAt} onChange={setDueAt} />
           <MentionTextarea
             rows={2}

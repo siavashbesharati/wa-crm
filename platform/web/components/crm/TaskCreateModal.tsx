@@ -6,10 +6,14 @@ import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { MentionTextarea } from "@/components/ui/MentionTextarea";
 import { useToast } from "@/components/ui/Toast";
-import { api } from "@/lib/api";
+import { SearchSelect } from "@/components/ui/SearchSelect";
+import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import {
   PRIORITY_LABELS,
+  initials,
+  leadDisplayName,
+  leadPhone,
   memberLabel,
   taskKey,
   type CrmSprint,
@@ -71,6 +75,26 @@ export function TaskCreateModal({
     label: memberLabel(m) || m.phone,
     hint: m.display_name ? m.phone : ""
   }));
+
+  function memberMeta(value: string) {
+    const m = memberOptions.find((item) => item.user_id === value);
+    if (!m) return undefined;
+    return {
+      avatar: mediaUrl(m.avatar_url) || undefined,
+      initial: initials(memberLabel(m)),
+      hint: m.phone
+    };
+  }
+
+  function leadMeta(value: string) {
+    const lead = leads.find((item) => item.id === value);
+    if (!lead) return undefined;
+    return {
+      avatar: mediaUrl(lead.avatar_url) || undefined,
+      initial: initials(leadDisplayName(lead)),
+      hint: leadPhone(lead)
+    };
+  }
 
   useEffect(() => {
     setMemberOptions(members);
@@ -231,43 +255,61 @@ export function TaskCreateModal({
         </label>
         <label>
           ارجاع به
-          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+          <SearchSelect
+            value={assigneeId}
+            onChange={setAssigneeId}
+            placeholder="خودم"
+            ariaLabel="ارجاع به"
+            optionMeta={memberMeta}
+          >
             <option value="">خودم</option>
             {memberOptions.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {memberLabel(m)}
               </option>
             ))}
-          </select>
+          </SearchSelect>
         </label>
         <label>
           اولویت
-          <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+          <SearchSelect
+            value={priority}
+            onChange={(value) => setPriority(Number(value))}
+            ariaLabel="اولویت"
+          >
             {[1, 2, 3, 4].map((value) => (
               <option key={value} value={value}>
                 {PRIORITY_LABELS[value]}
               </option>
             ))}
-          </select>
+          </SearchSelect>
         </label>
         <label>
           مخاطب مرتبط
-          <select
+          <SearchSelect
             value={leadId}
-            onChange={(e) => setLeadId(e.target.value)}
+            onChange={setLeadId}
             disabled={!!defaultLeadId}
+            placeholder="بدون مخاطب"
+            ariaLabel="مخاطب مرتبط"
+            optionMeta={leadMeta}
           >
             <option value="">بدون مخاطب</option>
             {leads.map((l) => (
               <option key={l.id} value={l.id}>
-                {l.name}
+                {leadDisplayName(l)}
               </option>
             ))}
-          </select>
+          </SearchSelect>
         </label>
         <label>
           اسپرینت
-          <select value={sprintId} onChange={(event) => setSprintId(event.target.value)}>
+          <SearchSelect
+            value={sprintId}
+            onChange={setSprintId}
+            placeholder="بدون اسپرینت"
+            ariaLabel="اسپرینت"
+          >
             <option value="">بدون اسپرینت</option>
             {sprintOptions.map((sprint) => (
               <option key={sprint.id} value={sprint.id}>
@@ -278,11 +320,16 @@ export function TaskCreateModal({
             !sprintOptions.some((sprint) => sprint.id === defaultSprintId) ? (
               <option value={defaultSprintId}>{defaultSprintTitle || "اسپرینت"}</option>
             ) : null}
-          </select>
+          </SearchSelect>
         </label>
         <label>
           والد
-          <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+          <SearchSelect
+            value={parentId}
+            onChange={setParentId}
+            placeholder="بدون والد"
+            ariaLabel="والد"
+          >
             <option value="">بدون والد</option>
             {parentOptions.map((task) => (
               <option key={task.id} value={task.id}>
@@ -292,7 +339,7 @@ export function TaskCreateModal({
             {defaultParentId && !tasks.some((task) => task.id === defaultParentId) ? (
               <option value={defaultParentId}>{defaultParentTitle || "والد"}</option>
             ) : null}
-          </select>
+          </SearchSelect>
         </label>
         <PersianDateField value={startAt} onChange={setStartAt} label="تاریخ شروع" />
         <PersianDateField value={dueAt} onChange={setDueAt} />

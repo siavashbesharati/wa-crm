@@ -7,6 +7,7 @@ import { api, clearSession, getSession } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { Switch } from "@/components/ui/Switch";
 import { useToast } from "@/components/ui/Toast";
 
@@ -504,16 +505,17 @@ function OnboardingPageInner() {
               <div className="form-grid">
                 <label>
                   پلن
-                  <select
+                  <SearchSelect
                     value={selectedPlan}
-                    onChange={(e) => setSelectedPlan(e.target.value)}
+                    onChange={setSelectedPlan}
+                    ariaLabel="پلن"
                   >
                     {plans.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label} — {p.price_label}
                       </option>
                     ))}
-                  </select>
+                  </SearchSelect>
                 </label>
                 {payProvider === "mock" && (selectedMeta?.price_irr || 0) > 0 ? (
                   <label>

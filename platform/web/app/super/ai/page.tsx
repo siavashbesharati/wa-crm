@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { Switch } from "@/components/ui/Switch";
 import { useToast } from "@/components/ui/Toast";
 
@@ -168,20 +169,21 @@ export default function SuperAiPage() {
             <div className="form-grid">
               <label className="full">
                 نوع اتصال
-                <select
+                <SearchSelect
                   value={form.provider}
-                  onChange={(e) =>
+                  onChange={(value) =>
                     setForm({
                       ...form,
-                      provider: e.target.value === "gemini" ? "gemini" : "openai_compatible"
+                      provider: value === "gemini" ? "gemini" : "openai_compatible"
                     })
                   }
+                  ariaLabel="نوع اتصال"
                 >
                   <option value="openai_compatible">
                     OpenAI-compatible (Groq / OpenAI / xAI / …)
                   </option>
                   <option value="gemini">Google Gemini</option>
-                </select>
+                </SearchSelect>
               </label>
               {form.provider === "openai_compatible" ? (
                 <div className="full" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -292,17 +294,17 @@ export default function SuperAiPage() {
                 </label>
                 <label>
                   Reasoning effort (اختیاری)
-                  <select
+                  <SearchSelect
                     value={form.reasoning_effort || ""}
-                    onChange={(e) =>
-                      setForm({ ...form, reasoning_effort: e.target.value })
-                    }
+                    onChange={(value) => setForm({ ...form, reasoning_effort: value })}
+                    placeholder="خاموش"
+                    ariaLabel="Reasoning effort"
                   >
                     <option value="">خاموش</option>
                     <option value="low">low</option>
                     <option value="medium">medium</option>
                     <option value="high">high</option>
-                  </select>
+                  </SearchSelect>
                 </label>
               </div>
             </Card>

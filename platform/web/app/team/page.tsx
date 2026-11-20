@@ -5,6 +5,7 @@ import Link from "next/link";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -126,15 +127,11 @@ export default function TeamPage() {
                 placeholder="شماره موبایل عضو جدید"
                 aria-label="شماره موبایل عضو جدید"
               />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                aria-label="نقش عضو جدید"
-              >
+              <SearchSelect value={role} onChange={setRole} ariaLabel="نقش عضو جدید">
                 <option value="agent">اپراتور</option>
                 <option value="admin">مدیر</option>
                 <option value="viewer">بازدیدکننده</option>
-              </select>
+              </SearchSelect>
               <Button type="submit" loading={busy}>
                 افزودن به تیم
               </Button>
