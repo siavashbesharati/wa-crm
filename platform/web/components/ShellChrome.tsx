@@ -27,6 +27,17 @@ import {
 
 const DEMO_BANNER_KEY = "demo_banner_dismissed";
 
+/** Utility pages whose main content is centered at 70% width on desktop. */
+const CENTERED_CONTENT_PATHS = new Set([
+  "/sprints",
+  "/campaigns",
+  "/groups",
+  "/leads",
+  "/ai-settings",
+  "/team",
+  "/preferences"
+]);
+
 const NAV_GROUPS: {
   label: string;
   items: { href: string; label: string; Icon: typeof IconHome }[];
@@ -251,13 +262,15 @@ export default function ShellChrome({
   }
 
   const tabHidden = hideTabBar;
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   const shellClass = [
     "app-shell",
     "has-tabbar",
     collapsed ? "collapsed" : "",
     tabHidden ? "tabbar-hidden" : "",
     fullBleed ? "full-bleed" : "",
-    hideTopBar ? "topbar-hidden" : ""
+    hideTopBar ? "topbar-hidden" : "",
+    CENTERED_CONTENT_PATHS.has(normalizedPath) ? "centered-content" : ""
   ]
     .filter(Boolean)
     .join(" ");

@@ -575,6 +575,14 @@ button, input, select, textarea {
   padding: 18px 40px 40px;
   padding-bottom: calc(40px + var(--safe-bottom));
 }
+/* Utility pages (sprints, campaigns, groups, leads, ai-settings, team, preferences):
+   center the page content at 70% of the content area on desktop. */
+@media (min-width: 900px) {
+  .app-shell.centered-content .main {
+    width: 70%;
+    margin-inline: auto;
+  }
+}
 .main:has(.chat-app),
 .main.main-full-bleed {
   padding: 0;
