@@ -922,7 +922,7 @@ button, input, select, textarea {
 }
 /* ——— Jalali date picker (flat theme) ——— */
 html body jdp-container {
-  --jdp-day-size: 36px;
+  --jdp-day-size: 41px;
   --jdp-color-0: var(--surface-solid);
   --jdp-color-1: var(--surface-2);
   --jdp-color-2: var(--fill);
@@ -972,7 +972,10 @@ html body jdp-container .jdp-months {
   font-weight: 600;
   color: var(--text);
   fill: var(--text);
+  margin: 0 2%;
 }
+html body jdp-container .jdp-years { width: 46%; }
+html body jdp-container .jdp-months { width: 46%; }
 html body jdp-container .jdp-year,
 html body jdp-container .jdp-month,
 html body jdp-container .jdp-year select,
