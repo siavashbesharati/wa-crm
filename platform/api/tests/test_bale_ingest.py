@@ -41,27 +41,32 @@ class TestBaleIngest(unittest.TestCase):
         self.assertEqual(result, {"ok": True, "skipped": True, "reason": "missing_phone"})
         process.assert_not_called()
 
-    def test_group_without_phone_is_still_ingested(self):
-        body = MessageIngestIn(
-            account_id="account-1",
-            chat_name="Group",
-            body="Hello",
-            external_chat_id="bale:group:12345",
-            chat_type="group",
-        )
+    def test_groups_and_bots_are_skipped(self):
         account = SimpleNamespace(org_id="org-1")
-        expected = {"ok": True}
-        with (
-            patch("app.routers.bale_connector._bale_account", return_value=account),
-            patch(
-                "app.services.ingest_service.process_message_ingest",
-                return_value=expected,
-            ) as process,
-        ):
-            result = ingest("account-1", body, None, self.db)
+        for chat_type in ("group", "bot"):
+            with self.subTest(chat_type=chat_type):
+                body = MessageIngestIn(
+                    account_id="account-1",
+                    chat_name="Ignored chat",
+                    body="Hello",
+                    external_chat_id=f"bale:{chat_type}:12345",
+                    chat_type=chat_type,
+                )
+                with (
+                    patch("app.routers.bale_connector._bale_account", return_value=account),
+                    patch("app.services.ingest_service.process_message_ingest") as process,
+                ):
+                    result = ingest("account-1", body, None, self.db)
 
-        self.assertEqual(result, expected)
-        process.assert_called_once()
+                self.assertEqual(
+                    result,
+                    {
+                        "ok": True,
+                        "skipped": True,
+                        "reason": f"unsupported_chat_type:{chat_type}",
+                    },
+                )
+                process.assert_not_called()
 
     def test_existing_leads_with_the_same_bale_phone_are_merged(self):
         first = Lead(

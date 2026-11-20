@@ -241,10 +241,10 @@ def ingest(
     if body.account_id and body.account_id != account_id:
         raise HTTPException(status_code=400, detail="account_id mismatch")
     body.account_id = account_id
-    if (
-        (body.chat_type or "").strip().lower() == "pv"
-        and not try_normalize_ir_mobile(body.phone or "")
-    ):
+    chat_type = (body.chat_type or "").strip().lower()
+    if chat_type in ("group", "bot"):
+        return {"ok": True, "skipped": True, "reason": f"unsupported_chat_type:{chat_type}"}
+    if chat_type == "pv" and not try_normalize_ir_mobile(body.phone or ""):
         return {"ok": True, "skipped": True, "reason": "missing_phone"}
 
     from app.services.ingest_service import process_message_ingest
