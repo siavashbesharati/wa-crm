@@ -279,7 +279,7 @@ class LeadIn(BaseModel):
     city: str = ""
     address: str = ""
     group_id: str = ""
-    external_chat_id: str = ""
+    external_chat_id: str | None = ""
     wa_lid: str = ""
     post_token: str = ""
     source_channel: str = ""

@@ -43,7 +43,9 @@ export function LeadFormFields({
 }: Props) {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
 
   useEffect(() => {
     const file = avatarChange?.file;
@@ -58,6 +60,29 @@ export function LeadFormFields({
 
   function set<K extends keyof EditForm>(key: K, value: EditForm[K]) {
     onChange({ ...form, [key]: value });
+  }
+
+  const tags = form.tags
+    .split(/[,،]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  function commitTags(raw: string) {
+    const parts = raw
+      .split(/[,،]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (!parts.length) {
+      setTagDraft("");
+      return;
+    }
+    const merged = Array.from(new Set([...tags, ...parts]));
+    set("tags", merged.join(", "));
+    setTagDraft("");
+  }
+
+  function removeTag(tag: string) {
+    set("tags", tags.filter((t) => t !== tag).join(", "));
   }
 
   const removed = !!avatarChange?.remove;
@@ -243,14 +268,44 @@ export function LeadFormFields({
           placeholder="آدرس (اختیاری)"
         />
       </label>
-      <label className="full">
-        برچسب‌ها (با ویرگول)
-        <input
-          value={form.tags}
-          onChange={(e) => set("tags", e.target.value)}
-          placeholder="مثلاً فوری، مشتری وفادار"
-        />
-      </label>
+      <div className="full tag-field">
+        <span className="tag-field-label">برچسب‌ها</span>
+        <div className="tag-editor" onClick={() => tagInputRef.current?.focus()}>
+          {tags.map((t) => (
+            <span className="tag-chip" key={t}>
+              {t}
+              <button
+                type="button"
+                aria-label={`حذف برچسب ${t}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeTag(t);
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <input
+            ref={tagInputRef}
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === "," || e.key === "،") {
+                e.preventDefault();
+                commitTags(tagDraft);
+              } else if (e.key === "Backspace" && !tagDraft && tags.length) {
+                removeTag(tags[tags.length - 1]);
+              }
+            }}
+            onBlur={() => commitTags(tagDraft)}
+            placeholder={tags.length ? "" : "مثلاً فوری، مشتری وفادار"}
+          />
+        </div>
+        <span className="field-hint">
+          Enter یا ویرگول بزنید تا برچسب به شکل نشان دربیاید
+        </span>
+      </div>
       <label className="full">
         یادداشت
         <textarea

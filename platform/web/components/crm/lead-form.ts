@@ -114,7 +114,7 @@ export function formToPayload(form: EditForm) {
     assignee_id: form.assignee_id || null,
     bot_paused: form.bot_paused,
     wa_lid: isGroup ? "" : contactId,
-    external_chat_id: isGroup ? null : contactId || null
+    external_chat_id: isGroup ? "" : contactId
   };
 }
 
