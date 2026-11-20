@@ -4772,7 +4772,7 @@ a.btn.wizard-btn:hover {
   min-height: 48px;
   border-radius: 10px !important;
   font-weight: 700 !important;
-  background: var(--accent) !important;
+  background: var(----primary) !important;
   border-color: transparent !important;
   color: #fff !important;
   box-shadow: none !important;
