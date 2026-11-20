@@ -3,7 +3,30 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _coerce_exact_date(value: Any) -> Any:
+    """Accept ``YYYY-MM-DD`` or an ISO datetime and keep only the date part.
+
+    The Jalali picker emits ``2026-11-20T12:00:00`` (noon avoids timezone
+    drift), but a plain ``date`` field rejects any non-zero time, so trim it.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        text_value = value.strip()
+        if not text_value:
+            return None
+        try:
+            return datetime.fromisoformat(text_value.replace("Z", "+00:00")).date()
+        except ValueError:
+            return date.fromisoformat(text_value)
+    return value
 
 
 class OtpRequestIn(BaseModel):
@@ -94,6 +117,11 @@ class UserProfileIn(BaseModel):
     birthdate: date | None = None
     job_title: str | None = None
     bio: str | None = None
+
+    @field_validator("birthdate", mode="before")
+    @classmethod
+    def _exact_birthdate(cls, value: Any) -> Any:
+        return _coerce_exact_date(value)
 
 
 class InviteIn(BaseModel):
@@ -242,8 +270,14 @@ class HeartbeatIn(BaseModel):
 
 
 class LeadIn(BaseModel):
-    name: str
+    name: str = ""
     phone: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    email: str = ""
+    birthdate: date | None = None
+    city: str = ""
+    address: str = ""
     group_id: str = ""
     external_chat_id: str = ""
     wa_lid: str = ""
@@ -258,11 +292,23 @@ class LeadIn(BaseModel):
     account_id: str | None = None
     chat_name: str = ""
 
+    @field_validator("birthdate", mode="before")
+    @classmethod
+    def _exact_birthdate(cls, value: Any) -> Any:
+        return _coerce_exact_date(value)
+
 
 class LeadOut(BaseModel):
     id: str
     name: str
     phone: str
+    first_name: str = ""
+    last_name: str = ""
+    email: str = ""
+    birthdate: date | None = None
+    avatar_url: str = ""
+    city: str = ""
+    address: str = ""
     group_id: str
     external_chat_id: str | None = None
     wa_lid: str = ""
@@ -285,6 +331,12 @@ class LeadOut(BaseModel):
 class LeadPatchIn(BaseModel):
     name: str | None = None
     phone: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+    birthdate: date | None = None
+    city: str | None = None
+    address: str | None = None
     group_id: str | None = None
     external_chat_id: str | None = None
     wa_lid: str | None = None
@@ -298,6 +350,11 @@ class LeadPatchIn(BaseModel):
     assignee_id: str | None = None
     bot_paused: bool | None = None
     board_order: int | None = None
+
+    @field_validator("birthdate", mode="before")
+    @classmethod
+    def _exact_birthdate(cls, value: Any) -> Any:
+        return _coerce_exact_date(value)
 
 
 class LeadBoardOrderItem(BaseModel):

@@ -149,6 +149,26 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN ai_meta JSON"))
             if "wa_lid" not in cols:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN wa_lid VARCHAR(120) DEFAULT ''"))
+            if "first_name" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN first_name VARCHAR(80) DEFAULT ''"))
+            if "last_name" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN last_name VARCHAR(80) DEFAULT ''"))
+            if "email" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN email VARCHAR(200) DEFAULT ''"))
+            if "lead_type" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN lead_type VARCHAR(30) DEFAULT ''"))
+            if "property_type" not in cols:
+                conn.execute(
+                    text("ALTER TABLE leads ADD COLUMN property_type VARCHAR(40) DEFAULT ''")
+                )
+            if "city" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN city VARCHAR(80) DEFAULT ''"))
+            if "region" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN region VARCHAR(120) DEFAULT ''"))
+            if "address" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN address TEXT DEFAULT ''"))
+            if "budget" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN budget BIGINT"))
     if "ai_policies" in tables:
         cols = {c["name"] for c in insp.get_columns("ai_policies")}
         with engine.begin() as conn:

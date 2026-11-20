@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
-import { Switch } from "@/components/ui/Switch";
 import { PersianDateField } from "@/components/ui/PersianDateField";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
@@ -13,11 +12,14 @@ import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
-  STAGES,
   STAGE_DOT,
   leadPhone,
   leadContactId,
   leadDisplayName,
+  leadTypeLabel,
+  propertyTypeLabel,
+  formatBudget,
+  LEAD_SOURCE_LABELS,
   LtrText,
   initials,
   memberLabel,
@@ -29,7 +31,8 @@ import {
   type Lead,
   type Member
 } from "./shared";
-import { toEditForm, type EditForm } from "./lead-form";
+import { toEditForm, formToPayload, validateLeadForm, type EditForm } from "./lead-form";
+import { LeadFormFields } from "./LeadFormFields";
 import { IconEdit } from "@/components/ui/Icons";
 
 type LeadModalProps = {
@@ -61,6 +64,21 @@ function LeadDetailView({
   const phone = leadPhone(lead);
   const contactId = leadContactId(lead);
   const isGroup = lead.chat_type === "group";
+  const email = (lead.email || "").trim();
+  const budgetLabel = formatBudget(lead.budget);
+  const location = [lead.city, lead.region].filter(Boolean).join(" · ");
+  const sourceLabel = lead.source_channel
+    ? LEAD_SOURCE_LABELS[lead.source_channel] || lead.source_channel
+    : "";
+  const hasLeadProfile = !!(
+    lead.lead_type ||
+    lead.property_type ||
+    sourceLabel ||
+    email ||
+    location ||
+    budgetLabel ||
+    lead.address
+  );
   const score = typeof lead.lead_score === "number" ? lead.lead_score : 0;
   const meta = lead.ai_meta || {};
   const suggested = (meta.suggested_stage || "").trim();
@@ -168,6 +186,58 @@ function LeadDetailView({
           </div>
         </dl>
       </section>
+
+      {hasLeadProfile ? (
+        <section className="lead-modal-section" aria-label="مشخصات سرنخ">
+          <span className="lead-modal-section-label">مشخصات سرنخ</span>
+          <dl className="lead-fact-list">
+            {lead.lead_type ? (
+              <div className="lead-fact">
+                <dt>نوع سرنخ</dt>
+                <dd>{leadTypeLabel(lead.lead_type)}</dd>
+              </div>
+            ) : null}
+            {lead.property_type ? (
+              <div className="lead-fact">
+                <dt>نوع ملک</dt>
+                <dd>{propertyTypeLabel(lead.property_type)}</dd>
+              </div>
+            ) : null}
+            {sourceLabel ? (
+              <div className="lead-fact">
+                <dt>منبع</dt>
+                <dd>{sourceLabel}</dd>
+              </div>
+            ) : null}
+            {email ? (
+              <div className="lead-fact">
+                <dt>ایمیل</dt>
+                <dd>
+                  <LtrText className="lead-fact-ltr">{email}</LtrText>
+                </dd>
+              </div>
+            ) : null}
+            {location ? (
+              <div className="lead-fact">
+                <dt>موقعیت</dt>
+                <dd>{location}</dd>
+              </div>
+            ) : null}
+            {budgetLabel ? (
+              <div className="lead-fact">
+                <dt>بودجه</dt>
+                <dd>{budgetLabel}</dd>
+              </div>
+            ) : null}
+            {lead.address ? (
+              <div className="lead-fact lead-fact-wide">
+                <dt>آدرس</dt>
+                <dd>{lead.address}</dd>
+              </div>
+            ) : null}
+          </dl>
+        </section>
+      ) : null}
 
       {(memorySummary || sentiment || suggested || followPlan?.status) && (
         <section className="lead-modal-section" aria-label="بینش هوش مصنوعی">
@@ -471,34 +541,16 @@ export function LeadModal({
 
   async function saveForm() {
     if (!lead || !editForm) return;
-    if (!editForm.name.trim()) {
-      toast.push("نام لید لازم است", "err");
+    const problem = validateLeadForm(editForm);
+    if (problem) {
+      toast.push(problem, "err");
       return;
     }
-    const tags = editForm.tags
-      .split(/[,،]/)
-      .map((t) => t.trim())
-      .filter(Boolean);
     const ok = await run(
       () =>
         api(`/leads/${lead.id}`, {
           method: "PATCH",
-          body: JSON.stringify({
-            name: editForm.name.trim(),
-            phone: editForm.chat_type === "group" ? "" : editForm.phone.trim(),
-            wa_lid: editForm.chat_type === "group" ? "" : editForm.contact_id.trim(),
-            external_chat_id:
-              editForm.chat_type === "group"
-                ? null
-                : editForm.contact_id.trim() || null,
-            group_id: editForm.chat_type === "group" ? editForm.group_id.trim() : "",
-            chat_type: editForm.chat_type,
-            stage: editForm.stage,
-            notes: editForm.notes,
-            tags,
-            bot_paused: editForm.bot_paused,
-            assignee_id: editForm.assignee_id || null
-          })
+          body: JSON.stringify(formToPayload(editForm))
         }),
       { success: "لید ویرایش شد" }
     );
@@ -619,106 +671,11 @@ export function LeadModal({
           </div>
         ) : editForm ? (
           <div className="form-grid lead-modal-form">
-            <label>
-              نام
-              <input
-                value={editForm.name}
-                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                autoFocus
-              />
-            </label>
-            <label>
-              نوع چت
-              <select
-                value={editForm.chat_type}
-                onChange={(e) => setEditForm({ ...editForm, chat_type: e.target.value })}
-              >
-                <option value="pv">خصوصی (PV)</option>
-                <option value="group">گروه</option>
-              </select>
-            </label>
-            {editForm.chat_type === "group" ? (
-              <label>
-                شناسه گروه
-                <input
-                  className="ltr-text"
-                  dir="ltr"
-                  value={editForm.group_id}
-                  onChange={(e) => setEditForm({ ...editForm, group_id: e.target.value })}
-                />
-              </label>
-            ) : (
-              <>
-                <label>
-                  تلفن
-                  <input
-                    className="ltr-text"
-                    dir="ltr"
-                    value={editForm.phone}
-                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                    placeholder="+989..."
-                  />
-                </label>
-                <label>
-                  شناسه مخاطب
-                  <input
-                    className="ltr-text"
-                    dir="ltr"
-                    value={editForm.contact_id}
-                    onChange={(e) => setEditForm({ ...editForm, contact_id: e.target.value })}
-                    placeholder="…@lid یا شناسه چت"
-                  />
-                </label>
-              </>
-            )}
-            <label>
-              مرحله
-              <select
-                value={editForm.stage}
-                onChange={(e) => setEditForm({ ...editForm, stage: e.target.value })}
-              >
-                {STAGES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              ارجاع
-              <select
-                value={editForm.assignee_id}
-                onChange={(e) => setEditForm({ ...editForm, assignee_id: e.target.value })}
-              >
-                <option value="">بدون ارجاع</option>
-                {members.map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {memberLabel(m)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="full">
-              برچسب‌ها (با ویرگول)
-              <input
-                value={editForm.tags}
-                onChange={(e) => setEditForm({ ...editForm, tags: e.target.value })}
-              />
-            </label>
-            <label className="full">
-              یادداشت
-              <textarea
-                rows={3}
-                value={editForm.notes}
-                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-              />
-            </label>
-            <Switch
-              full
-              label="ربات فعال برای این چت"
-              hint="وقتی خاموش باشد، پاسخ خودکار برای این مخاطب/گروه متوقف می‌شود."
-              checked={!editForm.bot_paused}
-              onChange={(active) => setEditForm({ ...editForm, bot_paused: !active })}
+            <LeadFormFields
+              form={editForm}
+              onChange={setEditForm}
+              members={members}
+              showChannelIds
             />
           </div>
         ) : null}

@@ -327,6 +327,17 @@ class Lead(Base):
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    # Standard contact profile — empty on leads that arrive from chat channels
+    first_name: Mapped[str] = mapped_column(String(80), default="")
+    last_name: Mapped[str] = mapped_column(String(80), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    birthdate: Mapped[date | None] = mapped_column(Date, nullable=True)
+    avatar_mime: Mapped[str] = mapped_column(String(120), default="")
+    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # General location — no industry-specific request data on leads
+    city: Mapped[str] = mapped_column(String(80), default="")
+    address: Mapped[str] = mapped_column(Text, default="")
     group_id: Mapped[str] = mapped_column(String(80), default="", index=True)
     external_chat_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     # WhatsApp Linked ID (…@lid) — kept even when external_chat_id is upgraded to PN

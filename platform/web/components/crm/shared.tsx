@@ -7,6 +7,15 @@ export type Lead = {
   id: string;
   name: string;
   phone: string;
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  lead_type?: string;
+  property_type?: string;
+  city?: string;
+  region?: string;
+  address?: string;
+  budget?: number | null;
   group_id: string;
   external_chat_id?: string | null;
   wa_lid?: string;
@@ -70,6 +79,46 @@ export const CHANNEL_LABELS: Record<string, string> = {
   divar: "دیوار",
   bale: "بله"
 };
+
+export const LEAD_TYPE_LABELS: Record<string, string> = {
+  buyer: "خریدار",
+  seller: "فروشنده",
+  tenant: "مستاجر",
+  landlord: "مالک",
+  investor: "سرمایه‌گذار"
+};
+
+export const PROPERTY_TYPE_LABELS: Record<string, string> = {
+  apartment: "آپارتمان",
+  villa: "ویلا",
+  land: "زمین",
+  office: "اداری",
+  commercial: "تجاری",
+  old_building: "کلنگی"
+};
+
+export const LEAD_SOURCE_LABELS: Record<string, string> = {
+  manual: "ثبت دستی",
+  whatsapp: "واتساپ",
+  divar: "دیوار",
+  bale: "بله",
+  instagram: "اینستاگرام",
+  phone: "تماس تلفنی",
+  referral: "معرفی"
+};
+
+export function leadTypeLabel(value?: string) {
+  return value ? LEAD_TYPE_LABELS[value] || value : "";
+}
+
+export function propertyTypeLabel(value?: string) {
+  return value ? PROPERTY_TYPE_LABELS[value] || value : "";
+}
+
+export function formatBudget(value?: number | null) {
+  if (value == null || Number.isNaN(Number(value))) return "";
+  return `${Number(value).toLocaleString("fa-IR")} تومان`;
+}
 
 export function leadPhone(l: Lead) {
   const p = (l.phone || "").trim();

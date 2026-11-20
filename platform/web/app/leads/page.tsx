@@ -8,18 +8,22 @@ import { Button } from "@/components/ui/Button";
 import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { ActionSheet } from "@/components/ui/ActionSheet";
-import { Switch } from "@/components/ui/Switch";
 import { PageLoading } from "@/components/ui/Spinner";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { LeadModal } from "@/components/crm/LeadModal";
+import { LeadFormFields } from "@/components/crm/LeadFormFields";
+import { emptyForm, formToPayload, validateLeadForm, type EditForm } from "@/components/crm/lead-form";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
   STAGES,
   STAGE_DOT,
   CHANNEL_LABELS,
+  LEAD_TYPE_LABELS,
+  LEAD_SOURCE_LABELS,
+  leadTypeLabel,
   leadPhone,
   leadContactId,
   leadDisplayName,
@@ -32,45 +36,6 @@ import {
   type Member,
   memberLabel
 } from "@/components/crm/shared";
-type EditForm = {
-  name: string;
-  phone: string;
-  group_id: string;
-  chat_type: string;
-  stage: string;
-  notes: string;
-  tags: string;
-  bot_paused: boolean;
-  assignee_id: string;
-};
-
-function emptyForm(): EditForm {
-  return {
-    name: "",
-    phone: "",
-    group_id: "",
-    chat_type: "pv",
-    stage: STAGES[0],
-    notes: "",
-    tags: "",
-    bot_paused: false,
-    assignee_id: ""
-  };
-}
-
-function toEditForm(l: Lead): EditForm {
-  return {
-    name: l.name || "",
-    phone: l.phone || "",
-    group_id: l.group_id || "",
-    chat_type: l.chat_type === "group" ? "group" : "pv",
-    stage: l.stage || STAGES[0],
-    notes: l.notes || "",
-    tags: (l.tags || []).join(", "),
-    bot_paused: !!l.bot_paused,
-    assignee_id: l.assignee_id || ""
-  };
-}
 
 export default function LeadsPage() {
   const router = useRouter();
@@ -81,6 +46,7 @@ export default function LeadsPage() {
   const [nameFilter, setNameFilter] = useState("");
   const [identityFilter, setIdentityFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [leadTypeFilter, setLeadTypeFilter] = useState("");
   const [stageFilter, setStageFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
@@ -174,6 +140,7 @@ export default function LeadsPage() {
   const hasActiveFilters = !!(
     nameFilter.trim() ||
     typeFilter ||
+    leadTypeFilter ||
     stageFilter ||
     assigneeFilter ||
     channelFilter ||
@@ -187,6 +154,7 @@ export default function LeadsPage() {
       if (typeFilter === "pv" && (l.chat_type === "group" || l.chat_type === "bot"))
         return false;
       if (stageFilter && l.stage !== stageFilter) return false;
+      if (leadTypeFilter && l.lead_type !== leadTypeFilter) return false;
       if (assigneeFilter === "__none__" && l.assignee_id) return false;
       if (
         assigneeFilter &&
@@ -216,11 +184,12 @@ export default function LeadsPage() {
       if (nameNeedle && !l.name.toLowerCase().includes(nameNeedle)) return false;
       return true;
     });
-  }, [leads, nameFilter, typeFilter, stageFilter, assigneeFilter, channelFilter, identityFilter]);
+  }, [leads, nameFilter, typeFilter, leadTypeFilter, stageFilter, assigneeFilter, channelFilter, identityFilter]);
 
   function clearFilters() {
     setNameFilter("");
     setTypeFilter("");
+    setLeadTypeFilter("");
     setStageFilter("");
     setAssigneeFilter("");
     setChannelFilter("");
@@ -252,25 +221,12 @@ export default function LeadsPage() {
 
   async function saveForm() {
     if (!editForm) return;
-    if (!editForm.name.trim()) {
-      toast.push("نام لید لازم است", "err");
+    const problem = validateLeadForm(editForm);
+    if (problem) {
+      toast.push(problem, "err");
       return;
     }
-    const tags = editForm.tags
-      .split(/[,،]/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const payload = {
-      name: editForm.name.trim(),
-      phone: editForm.chat_type === "group" ? "" : editForm.phone.trim(),
-      group_id: editForm.chat_type === "group" ? editForm.group_id.trim() : "",
-      chat_type: editForm.chat_type,
-      stage: editForm.stage,
-      notes: editForm.notes,
-      tags,
-      bot_paused: editForm.bot_paused,
-      assignee_id: editForm.assignee_id || null
-    };
+    const payload = formToPayload(editForm);
     const ok = editingLead
       ? await run(
           () =>
@@ -450,6 +406,21 @@ export default function LeadsPage() {
                     </select>
                   </label>
                   <label className="leads-toolbar-field">
+                    <span>نوع سرنخ</span>
+                    <select
+                      value={leadTypeFilter}
+                      onChange={(e) => setLeadTypeFilter(e.target.value)}
+                      aria-label="فیلتر نوع سرنخ"
+                    >
+                      <option value="">همه</option>
+                      {Object.entries(LEAD_TYPE_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="leads-toolbar-field">
                     <span>کانال</span>
                     <select
                       value={channelFilter}
@@ -460,7 +431,7 @@ export default function LeadsPage() {
                       <option value="__none__">بدون کانال</option>
                       {channelOptions.map((ch) => (
                         <option key={ch} value={ch}>
-                          {CHANNEL_LABELS[ch] || ch}
+                          {CHANNEL_LABELS[ch] || LEAD_SOURCE_LABELS[ch] || ch}
                         </option>
                       ))}
                     </select>
@@ -599,7 +570,9 @@ export default function LeadsPage() {
                                 </div>
                               </td>
                               <td>
-                                {l.chat_type === "group" ? (
+                                {l.lead_type ? (
+                                  <Badge tone="accent">{leadTypeLabel(l.lead_type)}</Badge>
+                                ) : l.chat_type === "group" ? (
                                   <Badge tone="accent">گروه</Badge>
                                 ) : l.chat_type === "bot" ? (
                                   <Badge tone="accent">ربات</Badge>
@@ -619,7 +592,13 @@ export default function LeadsPage() {
                               </td>
                               <td>
                                 {l.source_channel ? (
-                                  <ChannelBadge channel={l.source_channel} />
+                                  CHANNEL_LABELS[l.source_channel] ? (
+                                    <ChannelBadge channel={l.source_channel} />
+                                  ) : (
+                                    <span className="muted-cell">
+                                      {LEAD_SOURCE_LABELS[l.source_channel] || l.source_channel}
+                                    </span>
+                                  )
                                 ) : (
                                   <span className="muted-cell">—</span>
                                 )}
@@ -707,7 +686,14 @@ export default function LeadsPage() {
                                 </button>
                                 <div className="leads-card-meta">
                                   {l.source_channel ? (
-                                    <ChannelBadge channel={l.source_channel} />
+                                    CHANNEL_LABELS[l.source_channel] ? (
+                                      <ChannelBadge channel={l.source_channel} />
+                                    ) : (
+                                      <span>{LEAD_SOURCE_LABELS[l.source_channel] || l.source_channel}</span>
+                                    )
+                                  ) : null}
+                                  {l.lead_type ? (
+                                    <Badge tone="accent">{leadTypeLabel(l.lead_type)}</Badge>
                                   ) : null}
                                   <span className={`stage-dot ${STAGE_DOT[l.stage] || "new"}`} />
                                   <span>{l.stage}</span>
@@ -841,104 +827,11 @@ export default function LeadsPage() {
           >
             {editForm ? (
               <div className="form-grid">
-                <label>
-                  نام
-                  <input
-                    value={editForm.name}
-                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    autoFocus
-                  />
-                </label>
-                <label>
-                  نوع چت
-                  <select
-                    value={editForm.chat_type}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, chat_type: e.target.value })
-                    }
-                  >
-                    <option value="pv">خصوصی (PV)</option>
-                    <option value="group">گروه</option>
-                  </select>
-                </label>
-                {editForm.chat_type === "group" ? (
-                  <label>
-                    شناسه گروه
-                    <input
-                      className="ltr-text"
-                      dir="ltr"
-                      value={editForm.group_id}
-                      onChange={(e) =>
-                        setEditForm({ ...editForm, group_id: e.target.value })
-                      }
-                    />
-                  </label>
-                ) : (
-                  <label>
-                    تلفن
-                    <input
-                      className="ltr-text"
-                      dir="ltr"
-                      value={editForm.phone}
-                      onChange={(e) =>
-                        setEditForm({ ...editForm, phone: e.target.value })
-                      }
-                      placeholder="+989..."
-                    />
-                  </label>
-                )}
-                <label>
-                  مرحله
-                  <select
-                    value={editForm.stage}
-                    onChange={(e) => setEditForm({ ...editForm, stage: e.target.value })}
-                  >
-                    {STAGES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  ارجاع
-                  <select
-                    value={editForm.assignee_id}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, assignee_id: e.target.value })
-                    }
-                  >
-                    <option value="">بدون ارجاع</option>
-                    {members.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {memberLabel(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="full">
-                  برچسب‌ها (با ویرگول)
-                  <input
-                    value={editForm.tags}
-                    onChange={(e) => setEditForm({ ...editForm, tags: e.target.value })}
-                  />
-                </label>
-                <label className="full">
-                  یادداشت
-                  <textarea
-                    rows={3}
-                    value={editForm.notes}
-                    onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                  />
-                </label>
-                <Switch
-                  full
-                  label="ربات فعال برای این چت"
-                  hint="وقتی خاموش باشد، پاسخ خودکار برای این مخاطب/گروه متوقف می‌شود."
-                  checked={!editForm.bot_paused}
-                  onChange={(active) =>
-                    setEditForm({ ...editForm, bot_paused: !active })
-                  }
+                <LeadFormFields
+                  form={editForm}
+                  onChange={setEditForm}
+                  members={members}
+                  showChannelIds={isEditing}
                 />
               </div>
             ) : null}

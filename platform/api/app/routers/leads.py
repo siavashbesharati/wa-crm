@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -30,6 +30,17 @@ router = APIRouter(prefix="/leads", tags=["leads"])
 
 STAGES = ["جدید", "پیگیری", "پیشنهاد", "خرید", "بسته"]
 _PHONE_RE = re.compile(r"^\+?\d{8,15}$")
+LEAD_AVATAR_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+MAX_LEAD_AVATAR_BYTES = 2 * 1024 * 1024
+
+
+def _lead_avatar_url(lead: Lead) -> str:
+    if not getattr(lead, "avatar_data", None):
+        return ""
+    version = (
+        int(lead.avatar_updated_at.timestamp()) if lead.avatar_updated_at else 0
+    )
+    return f"/leads/{lead.id}/avatar?v={version}"
 
 
 def _sanitize_phone(value: str | None, *, chat_type: str = "pv") -> str:
@@ -95,6 +106,13 @@ def _to_out(lead: Lead) -> LeadOut:
         id=lead.id,
         name=lead.name,
         phone=lead.phone or "",
+        first_name=getattr(lead, "first_name", "") or "",
+        last_name=getattr(lead, "last_name", "") or "",
+        email=getattr(lead, "email", "") or "",
+        birthdate=getattr(lead, "birthdate", None),
+        avatar_url=_lead_avatar_url(lead),
+        city=getattr(lead, "city", "") or "",
+        address=getattr(lead, "address", "") or "",
         group_id=lead.group_id or "",
         external_chat_id=lead.external_chat_id,
         wa_lid=getattr(lead, "wa_lid", None) or "",
@@ -234,6 +252,10 @@ def list_leads(
         query = query.filter(
             (Lead.name.ilike(like))
             | (Lead.phone.ilike(like))
+            | (Lead.first_name.ilike(like))
+            | (Lead.last_name.ilike(like))
+            | (Lead.email.ilike(like))
+            | (Lead.city.ilike(like))
             | (Lead.notes.ilike(like))
             | (Lead.external_chat_id.ilike(like))
             | (Lead.wa_lid.ilike(like))
@@ -276,7 +298,9 @@ def merge_wa_duplicates(
 
 @router.post("", response_model=LeadOut)
 def create_lead(body: LeadIn, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
-    name = body.name.strip()
+    first_name = (body.first_name or "").strip()[:80]
+    last_name = (body.last_name or "").strip()[:80]
+    name = body.name.strip()[:200] or f"{first_name} {last_name}".strip()[:200]
     external_chat_id = (body.external_chat_id or "").strip() or None
     chat_type = (body.chat_type or "pv").strip().lower() or "pv"
     if chat_type not in ("group", "bot"):
@@ -322,6 +346,22 @@ def create_lead(body: LeadIn, auth: AuthContext = Depends(get_auth), db: Session
 
     if lead:
         lead.name = name or lead.name
+        if first_name:
+            lead.first_name = first_name
+        if last_name:
+            lead.last_name = last_name
+        for attr, limit in (
+            ("email", 200),
+            ("city", 80),
+        ):
+            value = str(getattr(body, attr, "") or "").strip()
+            if value:
+                setattr(lead, attr, value[:limit])
+        address = str(body.address or "").strip()
+        if address:
+            lead.address = address[:1000]
+        if body.birthdate is not None:
+            lead.birthdate = body.birthdate
         if phone:
             lead.phone = phone
         elif chat_type == "group":
@@ -334,7 +374,9 @@ def create_lead(body: LeadIn, auth: AuthContext = Depends(get_auth), db: Session
             lead.wa_lid = wa_lid
         if body.post_token:
             lead.post_token = body.post_token
-        if body.source_channel:
+        if body.source_channel and (
+            body.source_channel != "manual" or not lead.source_channel
+        ):
             lead.source_channel = body.source_channel
         lead.chat_type = chat_type or lead.chat_type
         if body.stage:
@@ -355,6 +397,12 @@ def create_lead(body: LeadIn, auth: AuthContext = Depends(get_auth), db: Session
             org_id=auth.org.id,
             name=name,
             phone=phone,
+            first_name=first_name,
+            last_name=last_name,
+            email=(body.email or "").strip()[:200],
+            birthdate=body.birthdate,
+            city=(body.city or "").strip()[:80],
+            address=(body.address or "").strip()[:1000],
             group_id=body.group_id,
             external_chat_id=external_chat_id,
             wa_lid=wa_lid or "",
@@ -465,6 +513,24 @@ def patch_lead(
     data = body.model_dump(exclude_unset=True)
     if "name" in data and data["name"] is not None:
         data["name"] = str(data["name"]).strip() or lead.name
+    # Standard profile fields — trim, and keep the display name in sync.
+    for key, limit in (
+        ("first_name", 80),
+        ("last_name", 80),
+        ("email", 200),
+        ("city", 80),
+    ):
+        if key in data and data[key] is not None:
+            data[key] = str(data[key]).strip()[:limit]
+    if "address" in data and data["address"] is not None:
+        data["address"] = str(data["address"]).strip()[:1000]
+    if ("first_name" in data or "last_name" in data) and "name" not in data:
+        combo = " ".join(
+            str(data.get(key, getattr(lead, key)) or "").strip()
+            for key in ("first_name", "last_name")
+        ).strip()
+        if combo:
+            data["name"] = combo[:200]
     if "chat_type" in data and data["chat_type"] is not None:
         ct = str(data["chat_type"]).strip().lower() or "pv"
         data["chat_type"] = ct if ct in ("group", "bot") else "pv"
@@ -573,6 +639,69 @@ def delete_lead(
             detail="حذف این مخاطب ممکن نشد. چند ثانیه بعد دوباره تلاش کنید.",
         ) from exc
     return {"ok": True, "id": lead_id}
+
+
+@router.get("/{lead_id}/avatar")
+def get_lead_avatar(lead_id: str, db: Session = Depends(get_db)):
+    """Public like user avatars — safe to use directly in ``<img>`` tags."""
+    lead = db.get(Lead, lead_id)
+    if not lead or not lead.avatar_data:
+        raise HTTPException(status_code=404, detail="تصویر یافت نشد")
+    return Response(
+        content=bytes(lead.avatar_data),
+        media_type=lead.avatar_mime or "image/png",
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/{lead_id}/avatar", response_model=LeadOut)
+async def upload_lead_avatar(
+    lead_id: str,
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin, MemberRole.agent)),
+    db: Session = Depends(get_db),
+):
+    lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == auth.org.id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="لید یافت نشد")
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    if mime not in LEAD_AVATAR_MIMES:
+        raise HTTPException(status_code=400, detail="فقط تصویر PNG، JPG، WebP یا GIF مجاز است")
+    content = await file.read(MAX_LEAD_AVATAR_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="فایل خالی است")
+    if len(content) > MAX_LEAD_AVATAR_BYTES:
+        raise HTTPException(status_code=413, detail="حجم تصویر بیش از ۲ مگابایت است")
+    lead.avatar_data = content
+    lead.avatar_mime = mime
+    lead.avatar_updated_at = datetime.utcnow()
+    lead.updated_at = datetime.utcnow()
+    db.add(lead)
+    db.commit()
+    db.refresh(lead)
+    return _to_out(lead)
+
+
+@router.delete("/{lead_id}/avatar", response_model=LeadOut)
+def delete_lead_avatar(
+    lead_id: str,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin, MemberRole.agent)),
+    db: Session = Depends(get_db),
+):
+    lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == auth.org.id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="لید یافت نشد")
+    lead.avatar_data = None
+    lead.avatar_mime = ""
+    lead.avatar_updated_at = None
+    lead.updated_at = datetime.utcnow()
+    db.add(lead)
+    db.commit()
+    db.refresh(lead)
+    return _to_out(lead)
 
 
 @router.post("/{lead_id}/assign", response_model=LeadOut)
