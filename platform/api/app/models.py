@@ -574,6 +574,10 @@ class SupportMessage(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     sender_side: Mapped[str] = mapped_column(String(20), default="business")  # business|platform
     body: Mapped[str] = mapped_column(Text, default="")
+    attachment_name: Mapped[str] = mapped_column(String(255), default="")
+    attachment_mime: Mapped[str] = mapped_column(String(120), default="")
+    attachment_size: Mapped[int] = mapped_column(Integer, default=0)
+    attachment_path: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     ticket = relationship("SupportTicket", back_populates="messages")

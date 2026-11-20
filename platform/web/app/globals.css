@@ -8609,3 +8609,219 @@ a.btn.wizard-btn.secondary:hover {
 @media (max-width: 480px) {
   .wiki-new-label { display: none; }
 }
+
+/* ——— Support: direct contact, compose modal, attachments ——— */
+.tickets-support-direct {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-solid);
+}
+
+.tickets-support-direct-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tickets-support-direct-kicker {
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  color: var(--label-secondary);
+}
+
+.tickets-support-direct-info strong {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.tickets-support-direct-number {
+  font-size: 0.82rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.tickets-support-direct-number:hover {
+  text-decoration: underline;
+}
+
+.tickets-support-direct-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ticket-compose-modal {
+  width: min(620px, 100%);
+  max-height: min(90dvh, 760px);
+}
+
+.ticket-compose-modal .modal-footer {
+  justify-content: flex-end;
+}
+
+.ticket-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.ticket-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: var(--label-secondary);
+}
+
+.ticket-form-field.full {
+  grid-column: 1 / -1;
+}
+
+.ticket-form-field textarea {
+  resize: vertical;
+  min-height: 120px;
+}
+
+.ticket-attach {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ticket-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: 0.78rem;
+  color: var(--label);
+}
+
+.ticket-attach-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket-attach-size {
+  font-size: 0.7rem;
+  color: var(--label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-attach-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--label-secondary);
+  cursor: pointer;
+}
+
+.ticket-attach-remove:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.ticket-attach-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ticket-attach-hint {
+  font-size: 0.7rem;
+  color: var(--label-secondary);
+}
+
+.tickets-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-solid);
+  color: var(--label);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.tickets-attachment:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.tickets-attachment:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.tickets-attachment-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tickets-attachment-size {
+  color: var(--label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tickets-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tickets-composer-actions .ticket-attach {
+  margin-inline-end: auto;
+}
+
+@media (max-width: 960px) {
+  .tickets-page--detail .tickets-support-direct {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ticket-form {
+    grid-template-columns: 1fr;
+  }
+
+  .ticket-form-field.full {
+    grid-column: auto;
+  }
+
+  .tickets-support-direct {
+    padding: 12px;
+  }
+
+  .tickets-support-direct-actions .btn {
+    flex: 1 1 auto;
+  }
+}

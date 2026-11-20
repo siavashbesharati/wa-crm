@@ -294,7 +294,9 @@ export async function api<T = unknown>(
   } = {}
 ): Promise<T> {
   const headers = new Headers(options.headers || {});
-  headers.set("Content-Type", "application/json");
+  if (!(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
   const platform = !!options.platform;
 
   if (options.auth !== false) {
@@ -343,4 +345,48 @@ export async function api<T = unknown>(
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return data as T;
+}
+
+/** Authenticated binary download (attachments). Returns the file as a Blob. */
+export async function downloadFile(
+  path: string,
+  options: { platform?: boolean; _retried?: boolean } = {}
+): Promise<Blob> {
+  const platform = !!options.platform;
+  const headers = new Headers();
+  if (platform) {
+    const session = loadPlatformSession();
+    if (session?.access_token) {
+      headers.set("Authorization", `Bearer ${session.access_token}`);
+    }
+  } else {
+    const session = loadSession();
+    if (session?.access_token) {
+      headers.set("Authorization", `Bearer ${session.access_token}`);
+      headers.set("X-Org-Id", session.org_id);
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${resolveApiBaseUrl()}${path}`, { headers });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "ارتباط با سرور برقرار نشد";
+    throw new Error(
+      isNetworkErrorMessage(msg) ? "ارتباط با سرور برقرار نشد — بعداً دوباره تلاش کنید" : msg
+    );
+  }
+
+  if (res.status === 401 && !options._retried) {
+    const refreshed = platform ? await refreshPlatformSession() : await refreshOrgSession();
+    if (refreshed) {
+      return downloadFile(path, { ...options, _retried: true });
+    }
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { detail?: unknown; message?: unknown };
+    const detail = data.detail || data.message || "دریافت فایل ناموفق بود";
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return res.blob();
 }

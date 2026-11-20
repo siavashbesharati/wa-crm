@@ -113,3 +113,19 @@ export function IconLogout(p: IconProps) {
 export function IconPlus(p: IconProps) {
   return <FaIcon icon="plus" {...p} />;
 }
+
+export function IconPaperclip(p: IconProps) {
+  return <FaIcon icon="paperclip" {...p} />;
+}
+
+export function IconDownload(p: IconProps) {
+  return <FaIcon icon="download" {...p} />;
+}
+
+export function IconPhone(p: IconProps) {
+  return <FaIcon icon="phone" {...p} />;
+}
+
+export function IconWhatsApp(p: IconProps) {
+  return <FaIcon icon="whatsapp" family="brands" {...p} />;
+}

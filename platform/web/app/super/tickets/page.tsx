@@ -6,10 +6,17 @@ import SuperShell from "@/components/SuperShell";
 import { Badge, EmptyState } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
-import { IconBack } from "@/components/ui/Icons";
-import { api } from "@/lib/api";
+import { IconBack, IconDownload, IconPaperclip } from "@/components/ui/Icons";
+import { api, downloadFile } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
+
+type TicketAttachment = {
+  name: string;
+  mime: string;
+  size: number;
+  url: string;
+};
 
 type TicketRow = {
   id: string;
@@ -30,6 +37,7 @@ type TicketMessage = {
   body: string;
   user_name: string;
   created_at: string | null;
+  attachment?: TicketAttachment | null;
 };
 
 type TicketDetail = TicketRow & { messages: TicketMessage[] };
@@ -61,6 +69,21 @@ function statusTone(s: string): "accent" | "danger" | "success" | "default" {
   return "default";
 }
 
+function formatBytes(size: number): string {
+  if (!size) return "۰ بایت";
+  const units = ["بایت", "کیلوبایت", "مگابایت"];
+  let value = size;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = new Intl.NumberFormat("fa-IR", {
+    maximumFractionDigits: unit === 0 ? 0 : 1
+  }).format(value);
+  return `${digits} ${units[unit]}`;
+}
+
 export default function SuperTicketsPage() {
   return (
     <Suspense
@@ -87,6 +110,7 @@ function SuperTicketsInner() {
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -166,6 +190,25 @@ function SuperTicketsInner() {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function downloadAttachment(attachment: TicketAttachment) {
+    setDownloading(attachment.url);
+    try {
+      const blob = await downloadFile(attachment.url, { platform: true });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = attachment.name || "attachment";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 5000);
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "دریافت فایل ناموفق بود", "err");
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -293,6 +336,23 @@ function SuperTicketsInner() {
                       <div className="tickets-bubble-body" dir="auto">
                         {m.body}
                       </div>
+                      {m.attachment ? (
+                        <button
+                          type="button"
+                          className="tickets-attachment"
+                          onClick={() => void downloadAttachment(m.attachment!)}
+                          disabled={downloading === m.attachment.url}
+                        >
+                          <IconPaperclip size={13} />
+                          <span className="tickets-attachment-name" dir="auto">
+                            {m.attachment.name}
+                          </span>
+                          <span className="tickets-attachment-size">
+                            {formatBytes(m.attachment.size)}
+                          </span>
+                          <IconDownload size={13} />
+                        </button>
+                      ) : null}
                     </div>
                   ))}
                 </div>

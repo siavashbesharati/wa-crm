@@ -1219,10 +1219,52 @@ def admin_get_ticket(
                     else "—"
                 ),
                 "created_at": m.created_at.isoformat() if m.created_at else None,
+                "attachment": (
+                    {
+                        "name": m.attachment_name or "attachment",
+                        "mime": m.attachment_mime or "application/octet-stream",
+                        "size": int(m.attachment_size or 0),
+                        "url": f"/admin/tickets/{ticket.id}/messages/{m.id}/attachment",
+                    }
+                    if m.attachment_path
+                    else None
+                ),
             }
             for m in (ticket.messages or [])
         ],
     }
+
+
+@router.get("/tickets/{ticket_id}/messages/{message_id}/attachment")
+def admin_ticket_attachment(
+    ticket_id: str,
+    message_id: str,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from fastapi.responses import FileResponse
+
+    from app.models import SupportMessage, SupportTicket
+    from app.services.support_files import download_media_type, resolve_attachment
+
+    ticket = db.get(SupportTicket, ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=404, detail="تیکت یافت نشد")
+    message = db.get(SupportMessage, message_id)
+    if not message or message.ticket_id != ticket.id:
+        raise HTTPException(status_code=404, detail="پیام یافت نشد")
+    path = resolve_attachment(message.attachment_path)
+    if not path:
+        raise HTTPException(status_code=404, detail="پیوست یافت نشد")
+    return FileResponse(
+        path,
+        media_type=download_media_type(message.attachment_mime),
+        filename=message.attachment_name or path.name,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 class AdminTicketPatchIn(BaseModel):

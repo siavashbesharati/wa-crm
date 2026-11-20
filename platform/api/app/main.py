@@ -213,6 +213,31 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE messages ADD COLUMN delivery_status VARCHAR(20) DEFAULT ''")
                 )
+    if "support_messages" in tables:
+        cols = {c["name"] for c in insp.get_columns("support_messages")}
+        with engine.begin() as conn:
+            if "attachment_name" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE support_messages ADD COLUMN attachment_name VARCHAR(255) DEFAULT ''"
+                    )
+                )
+            if "attachment_mime" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE support_messages ADD COLUMN attachment_mime VARCHAR(120) DEFAULT ''"
+                    )
+                )
+            if "attachment_size" not in cols:
+                conn.execute(
+                    text("ALTER TABLE support_messages ADD COLUMN attachment_size INTEGER DEFAULT 0")
+                )
+            if "attachment_path" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE support_messages ADD COLUMN attachment_path VARCHAR(500) DEFAULT ''"
+                    )
+                )
     if "coach_messages" in tables:
         cols = {c["name"] for c in insp.get_columns("coach_messages")}
         with engine.begin() as conn:
