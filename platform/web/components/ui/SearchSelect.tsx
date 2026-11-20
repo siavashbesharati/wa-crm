@@ -58,29 +58,33 @@ function textOf(node: ReactNode): string {
 }
 
 function parseOptions(children: ReactNode, out: Option[] = []): Option[] {
-  for (const child of Array.isArray(children) ? children : [children]) {
-    if (!child || typeof child !== "object") continue;
-    const el = child as ReactElement<{
-      value?: string | number;
-      disabled?: boolean;
-      children?: ReactNode;
-    }>;
-    if (el.type === Fragment) {
-      parseOptions(el.props.children, out);
-      continue;
-    }
-    if (el.type === "option") {
-      const label = textOf(el.props.children).trim();
-      out.push({
-        value: el.props.value !== undefined ? String(el.props.value) : label,
-        label,
-        disabled: el.props.disabled
-      });
-      continue;
-    }
-    if (el.type === "optgroup") {
-      parseOptions(el.props.children, out);
-    }
+  // Children rendered from `{items.map(...)}` arrive as nested arrays; flatten
+  // them so dynamically generated options are listed too.
+  if (Array.isArray(children)) {
+    for (const child of children) parseOptions(child, out);
+    return out;
+  }
+  if (!children || typeof children !== "object") return out;
+  const el = children as ReactElement<{
+    value?: string | number;
+    disabled?: boolean;
+    children?: ReactNode;
+  }>;
+  if (el.type === Fragment) {
+    parseOptions(el.props.children, out);
+    return out;
+  }
+  if (el.type === "option") {
+    const label = textOf(el.props.children).trim();
+    out.push({
+      value: el.props.value !== undefined ? String(el.props.value) : label,
+      label,
+      disabled: el.props.disabled
+    });
+    return out;
+  }
+  if (el.type === "optgroup") {
+    parseOptions(el.props.children, out);
   }
   return out;
 }
