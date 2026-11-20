@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -17,7 +17,14 @@ from app.models import (
     User,
 )
 from app.plans import plan_limits
-from app.schemas import LogoutIn, OtpRequestIn, OtpVerifyIn, TokenOut, TokenRefreshIn
+from app.schemas import (
+    LogoutIn,
+    OtpRequestIn,
+    OtpVerifyIn,
+    TokenOut,
+    TokenRefreshIn,
+    UserProfileIn,
+)
 from app.services.otp import consume_otp, issue_otp
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 from app.services.security import (
@@ -27,11 +34,20 @@ from app.services.security import (
     revoke_refresh_token,
     verify_refresh_token,
 )
+from app.services.user_profile import user_payload
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 settings = get_settings()
 
 AI_DEFAULTS_KEY = "ai_defaults"
+
+AVATAR_MIMES = {
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+}
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
 
 
 def _normalize_phone(phone: str) -> str:
@@ -298,11 +314,7 @@ def me(auth: AuthContext = Depends(get_auth)):
 
     exp = getattr(auth.org, "plan_expires_at", None)
     return {
-        "user": {
-            "id": auth.user.id,
-            "phone": auth.user.phone,
-            "display_name": auth.user.display_name,
-        },
+        "user": user_payload(auth.user),
         "org": {
             "id": auth.org.id,
             "name": auth.org.name,
@@ -322,3 +334,84 @@ def me(auth: AuthContext = Depends(get_auth)):
         "needs_onboarding": _org_step(auth.org) != "done"
         and auth.role == MemberRole.owner,
     }
+
+
+@router.patch("/me")
+def update_me(
+    body: UserProfileIn,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    user = auth.user
+    data = body.model_dump(exclude_unset=True)
+
+    if "first_name" in data:
+        user.first_name = str(data["first_name"] or "").strip()[:80]
+    if "last_name" in data:
+        user.last_name = str(data["last_name"] or "").strip()[:80]
+    if "email" in data:
+        email = str(data["email"] or "").strip()[:200]
+        if email:
+            local, _, domain = email.partition("@")
+            if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+                raise HTTPException(status_code=400, detail="ایمیل نامعتبر است")
+        user.email = email
+    if "birthdate" in data:
+        user.birthdate = data["birthdate"]
+    if "job_title" in data:
+        user.job_title = str(data["job_title"] or "").strip()[:120]
+    if "bio" in data:
+        user.bio = str(data["bio"] or "").strip()[:1000]
+
+    explicit = str(data.get("display_name") or "").strip()
+    if explicit:
+        user.display_name = explicit[:120]
+    elif "first_name" in data or "last_name" in data:
+        combo = f"{user.first_name} {user.last_name}".strip()
+        if combo:
+            user.display_name = combo[:120]
+
+    user.updated_at = datetime.utcnow()
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {"user": user_payload(user)}
+
+
+@router.post("/me/avatar")
+async def upload_avatar(
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    if mime not in AVATAR_MIMES:
+        raise HTTPException(status_code=400, detail="فقط تصویر PNG، JPG، WebP یا GIF مجاز است")
+    content = await file.read(MAX_AVATAR_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="فایل خالی است")
+    if len(content) > MAX_AVATAR_BYTES:
+        raise HTTPException(status_code=413, detail="حجم تصویر بیش از ۲ مگابایت است")
+
+    user = auth.user
+    user.avatar_data = content
+    user.avatar_mime = mime
+    user.avatar_updated_at = datetime.utcnow()
+    user.updated_at = datetime.utcnow()
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {"user": user_payload(user)}
+
+
+@router.delete("/me/avatar")
+def delete_avatar(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    user = auth.user
+    user.avatar_data = None
+    user.avatar_mime = ""
+    user.avatar_updated_at = None
+    user.updated_at = datetime.utcnow()
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {"user": user_payload(user)}

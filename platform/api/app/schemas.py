@@ -83,6 +83,17 @@ class MemberOut(BaseModel):
     phone: str
     display_name: str
     role: str
+    avatar_url: str = ""
+
+
+class UserProfileIn(BaseModel):
+    first_name: str | None = None
+    last_name: str | None = None
+    display_name: str | None = None
+    email: str | None = None
+    birthdate: date | None = None
+    job_title: str | None = None
+    bio: str | None = None
 
 
 class InviteIn(BaseModel):

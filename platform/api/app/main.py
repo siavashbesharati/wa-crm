@@ -15,6 +15,7 @@ from app.routers import (
     admin,
     ai,
     auth,
+    avatars,
     campaigns,
     channels,
     dashboard,
@@ -68,6 +69,7 @@ app.add_middleware(
 ROUTERS = [
     admin.router,
     auth.router,
+    avatars.router,
     orgs.router,
     leads.router,
     tasks.router,
@@ -111,6 +113,31 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE organizations ADD COLUMN crm_index_enabled BOOLEAN DEFAULT TRUE")
                 )
+    if "users" in tables:
+        cols = {c["name"] for c in insp.get_columns("users")}
+        avatar_type = "BYTEA" if engine.dialect.name == "postgresql" else "BLOB"
+        stamp_type = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
+        with engine.begin() as conn:
+            if "first_name" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN first_name VARCHAR(80) DEFAULT ''"))
+            if "last_name" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN last_name VARCHAR(80) DEFAULT ''"))
+            if "email" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(200) DEFAULT ''"))
+            if "birthdate" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN birthdate DATE"))
+            if "job_title" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN job_title VARCHAR(120) DEFAULT ''"))
+            if "bio" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''"))
+            if "avatar_mime" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN avatar_mime VARCHAR(120) DEFAULT ''"))
+            if "avatar_data" not in cols:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN avatar_data {avatar_type}"))
+            if "avatar_updated_at" not in cols:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN avatar_updated_at {stamp_type}"))
+            if "updated_at" not in cols:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN updated_at {stamp_type}"))
     if "leads" in tables:
         cols = {c["name"] for c in insp.get_columns("leads")}
         with engine.begin() as conn:

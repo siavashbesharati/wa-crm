@@ -390,3 +390,16 @@ export async function downloadFile(
   }
   return res.blob();
 }
+
+/** Absolute URL for public media paths returned by the API (e.g. avatars). */
+export function mediaUrl(path: string | null | undefined): string {
+  if (!path) return "";
+  if (
+    /^https?:\/\//i.test(path) ||
+    path.startsWith("data:") ||
+    path.startsWith("blob:")
+  ) {
+    return path;
+  }
+  return `${resolveApiBaseUrl()}${path.startsWith("/") ? "" : "/"}${path}`;
+}

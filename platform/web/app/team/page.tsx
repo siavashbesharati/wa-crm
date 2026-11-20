@@ -5,7 +5,7 @@ import Link from "next/link";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
-import { api } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 
@@ -15,6 +15,7 @@ type Member = {
   phone: string;
   display_name: string;
   role: string;
+  avatar_url?: string;
 };
 type Org = {
   id: string;
@@ -152,7 +153,14 @@ export default function TeamPage() {
               members.map((m) => (
                 <div className="team-row" role="row" key={m.id}>
                   <span className="team-name" role="cell">
-                    {m.display_name || "بدون نام"}
+                    <span className="team-avatar" aria-hidden>
+                      {m.avatar_url ? (
+                        <img src={mediaUrl(m.avatar_url)} alt="" />
+                      ) : (
+                        (m.display_name || "؟").trim().slice(0, 1)
+                      )}
+                    </span>
+                    <span className="team-name-text">{m.display_name || "بدون نام"}</span>
                   </span>
                   <span className="team-phone" role="cell" dir="ltr">
                     {m.phone}

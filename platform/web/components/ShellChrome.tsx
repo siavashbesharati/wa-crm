@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { clearSession, getSession, logoutOrg, ORG_KEY, isNetworkErrorMessage } from "@/lib/api";
+import { clearSession, getSession, logoutOrg, ORG_KEY, isNetworkErrorMessage, mediaUrl } from "@/lib/api";
 import { getCachedOrgMe, loadOrgMe } from "@/lib/me-cache";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageLoading } from "@/components/ui/Spinner";
@@ -61,6 +61,7 @@ const NAV_GROUPS: {
     label: "سازمان",
     items: [
       { href: "/team", label: "تیم", Icon: IconTeam },
+      { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
       { href: "/support", label: "پشتیبانی", Icon: IconSupport }
     ]
   }
@@ -76,6 +77,7 @@ function profileFromMe(me: Awaited<ReturnType<typeof loadOrgMe>> | null) {
     return {
       orgName: "",
       userLabel: "",
+      avatarUrl: "",
       planId: "",
       planName: "",
       daysRemaining: null as number | null
@@ -85,6 +87,7 @@ function profileFromMe(me: Awaited<ReturnType<typeof loadOrgMe>> | null) {
   return {
     orgName: me.org?.name || "",
     userLabel: me.user?.display_name || me.user?.phone || "",
+    avatarUrl: mediaUrl(me.user?.avatar_url),
     planId: id,
     planName: me.org?.plan_label || me.org?.limits?.label || id || "—",
     daysRemaining:
@@ -124,6 +127,7 @@ export default function ShellChrome({
   const [collapsed, setCollapsed] = useState(false);
   const [orgName, setOrgName] = useState(initial.orgName);
   const [userLabel, setUserLabel] = useState(initial.userLabel);
+  const [avatarUrl, setAvatarUrl] = useState(initial.avatarUrl);
   const [planId, setPlanId] = useState(initial.planId);
   const [planName, setPlanName] = useState(initial.planName);
   const [daysRemaining, setDaysRemaining] = useState<number | null>(
@@ -156,6 +160,7 @@ export default function ShellChrome({
         const next = profileFromMe(me);
         setOrgName(next.orgName);
         setUserLabel(next.userLabel);
+        setAvatarUrl(next.avatarUrl);
         setPlanId(next.planId);
         setPlanName(next.planName);
         setDaysRemaining(next.daysRemaining);
@@ -168,6 +173,7 @@ export default function ShellChrome({
           const cachedProfile = profileFromMe(getCachedOrgMe());
           setOrgName(cachedProfile.orgName);
           setUserLabel(cachedProfile.userLabel);
+          setAvatarUrl(cachedProfile.avatarUrl);
           setPlanId(cachedProfile.planId);
           setPlanName(cachedProfile.planName);
           setDaysRemaining(cachedProfile.daysRemaining);
@@ -194,6 +200,26 @@ export default function ShellChrome({
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [router]);
+
+  useEffect(() => {
+    function onProfileUpdated() {
+      loadOrgMe(true)
+        .then((me) => {
+          const next = profileFromMe(me);
+          setOrgName(next.orgName);
+          setUserLabel(next.userLabel);
+          setAvatarUrl(next.avatarUrl);
+          setPlanId(next.planId);
+          setPlanName(next.planName);
+          setDaysRemaining(next.daysRemaining);
+        })
+        .catch(() => {
+          /* keep the last known profile */
+        });
+    }
+    window.addEventListener("org-profile-updated", onProfileUpdated);
+    return () => window.removeEventListener("org-profile-updated", onProfileUpdated);
+  }, []);
 
   if (!ready) {
     return (
@@ -254,13 +280,25 @@ export default function ShellChrome({
           </button>
         </div>
 
-        <div className="user-chip">
-          <div className="user-avatar">{initials}</div>
+        <Link
+          href="/preferences"
+          prefetch
+          className="user-chip"
+          title="ترجیحات حساب"
+          onClick={() => navTo("/preferences")}
+        >
+          <div className="user-avatar">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="" />
+            ) : (
+              initials
+            )}
+          </div>
           <div className="user-meta">
             <strong>{userLabel || "کاربر"}</strong>
             <span>{orgName || "سازمان"}</span>
           </div>
-        </div>
+        </Link>
 
         <nav className="nav">
           {NAV_GROUPS.map((group) => (

@@ -8,7 +8,19 @@ export type OrgMe = {
     limits?: { label?: string };
     days_remaining?: number | null;
   };
-  user: { display_name: string; phone: string };
+  user: {
+    id?: string;
+    display_name: string;
+    phone: string;
+    first_name?: string;
+    last_name?: string;
+    email?: string;
+    birthdate?: string | null;
+    job_title?: string;
+    bio?: string;
+    avatar_url?: string;
+  };
+  role?: string;
   needs_onboarding?: boolean;
   onboarding_step?: string;
 };

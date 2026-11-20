@@ -42,6 +42,7 @@ export const MORE_LINKS = [
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
   { href: "/team", label: "تیم", Icon: IconTeam },
+  { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
   { href: "/knowledge", label: "ویکی", Icon: IconWiki },
   { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/support", label: "پشتیبانی", Icon: IconSupport },

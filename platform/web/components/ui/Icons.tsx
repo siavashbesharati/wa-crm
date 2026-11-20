@@ -126,6 +126,14 @@ export function IconPhone(p: IconProps) {
   return <FaIcon icon="phone" {...p} />;
 }
 
+export function IconCamera(p: IconProps) {
+  return <FaIcon icon="camera" {...p} />;
+}
+
+export function IconTrash(p: IconProps) {
+  return <FaIcon icon="trash-can" {...p} />;
+}
+
 export function IconWhatsApp(p: IconProps) {
   return <FaIcon icon="whatsapp" family="brands" {...p} />;
 }

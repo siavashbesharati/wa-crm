@@ -20,6 +20,7 @@ from app.schemas import (
     OrgOut,
     PlanUpdateIn,
 )
+from app.services.user_profile import avatar_url
 
 router = APIRouter(prefix="/orgs", tags=["orgs"])
 
@@ -355,6 +356,7 @@ def list_members(auth: AuthContext = Depends(get_auth), db: Session = Depends(ge
             phone=u.phone,
             display_name=u.display_name,
             role=m.role.value,
+            avatar_url=avatar_url(u),
         )
         for m, u in rows
     ]
