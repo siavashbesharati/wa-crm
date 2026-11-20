@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
+import { MentionText, MentionTextarea, type MentionPerson } from "@/components/ui/MentionTextarea";
 import { api, downloadFile } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { formatJalali } from "@/lib/jalali";
@@ -183,6 +184,16 @@ export function TaskDetailModal({
     for (const m of members) map.set(m.user_id, m);
     return map;
   }, [members]);
+
+  const mentionPeople = useMemo<MentionPerson[]>(
+    () =>
+      members.map((m) => ({
+        id: m.user_id,
+        label: memberLabel(m) || m.phone,
+        hint: m.display_name ? m.phone : ""
+      })),
+    [members]
+  );
 
   const taskById = useMemo(() => {
     const map = new Map<string, CrmTask>();
@@ -548,7 +559,13 @@ export function TaskDetailModal({
             </label>
             <label className="full">
               توضیحات
-              <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
+              <MentionTextarea
+                rows={4}
+                value={message}
+                onChange={setMessage}
+                people={mentionPeople}
+                placeholder="توضیحات کار — با @ هم‌تیمی را منشن کنید"
+              />
             </label>
             <label className="full">
               معیار پذیرش
@@ -618,7 +635,9 @@ export function TaskDetailModal({
                         <i className="fa-solid fa-trash-can" aria-hidden />
                       </button>
                     </div>
-                    <p>{comment.body}</p>
+                    <p>
+                      <MentionText text={comment.body} people={mentionPeople} />
+                    </p>
                   </article>
                 ))}
               </div>
@@ -626,11 +645,13 @@ export function TaskDetailModal({
               <p className="hint">هنوز نظری ثبت نشده است.</p>
             )}
             <div className="work-item-comment-composer">
-              <textarea
+              <MentionTextarea
                 rows={3}
                 value={commentDraft}
-                onChange={(e) => setCommentDraft(e.target.value)}
-                placeholder="نظر یا به‌روزرسانی بنویسید…"
+                onChange={setCommentDraft}
+                people={mentionPeople}
+                placeholder="نظر یا به‌روزرسانی بنویسید… با @ هم‌تیمی را منشن کنید"
+                menuPlacement="top"
               />
               <Button
                 size="sm"

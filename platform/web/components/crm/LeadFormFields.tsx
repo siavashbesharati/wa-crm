@@ -270,7 +270,7 @@ export function LeadFormFields({
       </label>
       <div className="full tag-field">
         <span className="tag-field-label">برچسب‌ها</span>
-        <div className="tag-editor" onClick={() => tagInputRef.current?.focus()}>
+        <div className="tag-input" onClick={() => tagInputRef.current?.focus()}>
           {tags.map((t) => (
             <span className="tag-chip" key={t}>
               {t}

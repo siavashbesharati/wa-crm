@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
+import { MentionTextarea } from "@/components/ui/MentionTextarea";
 import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -348,6 +349,11 @@ function LeadTasksSection({
   const [showComposer, setShowComposer] = useState(startComposer);
   const { busy, run } = useMutation();
   const toast = useToast();
+  const mentionPeople = members.map((m) => ({
+    id: m.user_id,
+    label: memberLabel(m) || m.phone,
+    hint: m.display_name ? m.phone : ""
+  }));
 
   async function loadTasks() {
     try {
@@ -435,11 +441,12 @@ function LeadTasksSection({
             ))}
           </select>
           <PersianDateField value={dueAt} onChange={setDueAt} />
-          <textarea
+          <MentionTextarea
             rows={2}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="توضیح اختیاری"
+            onChange={setMessage}
+            people={mentionPeople}
+            placeholder="توضیح اختیاری — با @ هم‌تیمی را منشن کنید"
           />
           <Button loading={busy} size="sm" onClick={createTask}>
             افزودن وظیفه

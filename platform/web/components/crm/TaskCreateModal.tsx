@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
+import { MentionTextarea } from "@/components/ui/MentionTextarea";
 import { useToast } from "@/components/ui/Toast";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
@@ -66,6 +67,11 @@ export function TaskCreateModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
   const toast = useToast();
+  const mentionPeople = members.map((m) => ({
+    id: m.user_id,
+    label: memberLabel(m) || m.phone,
+    hint: m.display_name ? m.phone : ""
+  }));
 
   useEffect(() => {
     if (!open) return;
@@ -344,7 +350,13 @@ export function TaskCreateModal({
         </div>
         <label className="full">
           توضیحات
-          <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} />
+          <MentionTextarea
+            rows={3}
+            value={message}
+            onChange={setMessage}
+            people={mentionPeople}
+            placeholder="توضیحات کار — با @ هم‌تیمی را منشن کنید"
+          />
         </label>
         <label className="full">
           معیار پذیرش
