@@ -12,13 +12,12 @@ import {
   PRIORITY_LABELS,
   memberLabel,
   taskKey,
-  workItemTypeMeta,
   type CrmSprint,
   type CrmTask,
   type Lead,
   type Member
 } from "./shared";
-import { TagInput, WorkItemTypeSelect, formatBytes } from "./workItems";
+import { TagInput, formatBytes } from "./workItems";
 
 type Props = {
   open: boolean;
@@ -54,7 +53,6 @@ export function TaskCreateModal({
   const [leadId, setLeadId] = useState(defaultLeadId);
   const [sprintId, setSprintId] = useState(defaultSprintId);
   const [parentId, setParentId] = useState(defaultParentId);
-  const [itemType, setItemType] = useState("task");
   const [priority, setPriority] = useState(2);
   const [storyPoints, setStoryPoints] = useState("");
   const [remainingWork, setRemainingWork] = useState("");
@@ -89,7 +87,6 @@ export function TaskCreateModal({
     setLeadId(defaultLeadId || "");
     setSprintId(defaultSprintId || "");
     setParentId(defaultParentId || "");
-    setItemType("task");
     setPriority(2);
     setStoryPoints("");
     setRemainingWork("");
@@ -154,7 +151,6 @@ export function TaskCreateModal({
             parent_id: parentId || null,
             due_at: dueAt || null,
             start_at: startAt || null,
-            item_type: itemType,
             priority,
             story_points: storyPoints ? Number(storyPoints) : null,
             remaining_work: remainingWork ? Number(remainingWork) : null,
@@ -223,19 +219,15 @@ export function TaskCreateModal({
             autoFocus
           />
         </label>
-        <label>
-          نوع آیتم
-          <WorkItemTypeSelect value={itemType} onChange={setItemType} />
-        </label>
-        <label>
-          اولویت
-          <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
-            {[1, 2, 3, 4].map((value) => (
-              <option key={value} value={value}>
-                {PRIORITY_LABELS[value]}
-              </option>
-            ))}
-          </select>
+        <label className="full">
+          توضیحات
+          <MentionTextarea
+            rows={3}
+            value={message}
+            onChange={setMessage}
+            people={mentionPeople}
+            placeholder="توضیحات کار — با @ هم‌تیمی را منشن کنید"
+          />
         </label>
         <label>
           ارجاع به
@@ -244,6 +236,16 @@ export function TaskCreateModal({
             {memberOptions.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {memberLabel(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          اولویت
+          <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+            {[1, 2, 3, 4].map((value) => (
+              <option key={value} value={value}>
+                {PRIORITY_LABELS[value]}
               </option>
             ))}
           </select>
@@ -284,7 +286,7 @@ export function TaskCreateModal({
             <option value="">بدون والد</option>
             {parentOptions.map((task) => (
               <option key={task.id} value={task.id}>
-                {workItemTypeMeta(task.item_type).label} — {task.title} ({taskKey(task.id)})
+                {task.title} ({taskKey(task.id)})
               </option>
             ))}
             {defaultParentId && !tasks.some((task) => task.id === defaultParentId) ? (
@@ -317,6 +319,15 @@ export function TaskCreateModal({
         <label className="full">
           برچسب‌ها
           <TagInput value={tags} onChange={setTags} />
+        </label>
+        <label className="full">
+          معیار پذیرش
+          <textarea
+            rows={3}
+            value={acceptance}
+            onChange={(e) => setAcceptance(e.target.value)}
+            placeholder="چه شرایطی یعنی این کار تمام شده است؟"
+          />
         </label>
         <div className="full work-item-attach-field">
           <span>پیوست‌ها</span>
@@ -356,25 +367,6 @@ export function TaskCreateModal({
             </div>
           ) : null}
         </div>
-        <label className="full">
-          توضیحات
-          <MentionTextarea
-            rows={3}
-            value={message}
-            onChange={setMessage}
-            people={mentionPeople}
-            placeholder="توضیحات کار — با @ هم‌تیمی را منشن کنید"
-          />
-        </label>
-        <label className="full">
-          معیار پذیرش
-          <textarea
-            rows={3}
-            value={acceptance}
-            onChange={(e) => setAcceptance(e.target.value)}
-            placeholder="چه شرایطی یعنی این کار تمام شده است؟"
-          />
-        </label>
       </div>
     </Modal>
   );

@@ -37,11 +37,7 @@ import {
   type Lead,
   type Member
 } from "@/components/crm/shared";
-import {
-  PriorityChip,
-  WorkItemStats,
-  WorkItemTypeChip
-} from "@/components/crm/workItems";
+import { PriorityChip, WorkItemStats } from "@/components/crm/workItems";
 
 function dueIsPast(iso: string | null | undefined) {
   if (!iso) return false;
@@ -84,7 +80,6 @@ export default function TasksBoardPage() {
   );
   const [contactFilter, setContactFilter] = useState(leadFilter);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
-  const [typeFilter, setTypeFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
@@ -226,7 +221,6 @@ export default function TasksBoardPage() {
       }
       if (sprintFilter === "__none__" && t.sprint_id) return false;
       if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
-      if (typeFilter && (t.item_type || "task") !== typeFilter) return false;
       if (priorityFilter && String(t.priority || 2) !== priorityFilter) return false;
       if (dueFilter && !sameCalendarDay(t.due_at, dueFilter)) return false;
       if (!needle) return true;
@@ -237,7 +231,7 @@ export default function TasksBoardPage() {
         leadName.toLowerCase().includes(needle)
       );
     });
-  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter, sprintFilter, typeFilter, priorityFilter]);
+  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter, sprintFilter, priorityFilter]);
 
   async function persistBoardOrder(updates: TaskBoardOrderUpdate[], prev: CrmTask[]) {
     if (updates.length === 0) return;
@@ -369,17 +363,6 @@ export default function TasksBoardPage() {
               </select>
             </label>
             <label>
-              نوع
-              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-                <option value="">همه انواع</option>
-                <option value="epic">اپیک</option>
-                <option value="feature">فیچر</option>
-                <option value="story">استوری</option>
-                <option value="task">تسک</option>
-                <option value="bug">باگ</option>
-              </select>
-            </label>
-            <label>
               اولویت
               <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
                 <option value="">همه اولویت‌ها</option>
@@ -499,7 +482,6 @@ export default function TasksBoardPage() {
                           }}
                         >
                           <div className="work-item-card-top">
-                            <WorkItemTypeChip type={t.item_type} />
                             <PriorityChip priority={t.priority} />
                             {t.story_points ? (
                               <span className="work-item-sp">{t.story_points} SP</span>

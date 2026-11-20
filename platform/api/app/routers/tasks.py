@@ -40,7 +40,6 @@ from app.services.task_work_items import (
     clean_tags,
     log_history,
     normalize_priority,
-    normalize_type,
 )
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -198,7 +197,6 @@ def list_tasks(
     status: str | None = None,
     lead_id: str | None = None,
     sprint_id: str | None = None,
-    item_type: str | None = None,
     parent_id: str | None = None,
     tag: str | None = None,
     auth: AuthContext = Depends(get_auth),
@@ -216,8 +214,6 @@ def list_tasks(
         if not sprint:
             raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
         q = q.filter(Task.sprint_id == sprint_id)
-    if item_type and item_type in {"epic", "feature", "story", "task", "bug"}:
-        q = q.filter(Task.item_type == item_type)
     if parent_id:
         q = q.filter(Task.parent_id == parent_id)
     rows = q.limit(500).all()
@@ -265,7 +261,6 @@ def create_task(body: TaskIn, auth: AuthContext = Depends(get_auth), db: Session
             source=body.source or "manual",
             source_message_id=body.source_message_id,
             conversation_excerpt=body.conversation_excerpt,
-            item_type=body.item_type,
             priority=body.priority,
             story_points=body.story_points,
             remaining_work=body.remaining_work,
@@ -289,7 +284,6 @@ def create_task(body: TaskIn, auth: AuthContext = Depends(get_auth), db: Session
         board_order=next_board_order(db, auth.org.id, status),
         source=(body.source or "manual").strip().lower() or "manual",
         source_message_id=(body.source_message_id or "").strip(),
-        item_type=normalize_type(body.item_type),
         priority=normalize_priority(body.priority),
         story_points=body.story_points,
         remaining_work=body.remaining_work,
@@ -505,10 +499,6 @@ def patch_task(
                 to_value=new_status.value,
             )
             task.status = new_status
-    if "item_type" in data and data["item_type"] is not None:
-        new_type = normalize_type(str(data["item_type"]), task.item_type or "task")
-        tracked("type", task.item_type, new_type)
-        task.item_type = new_type
     if "priority" in data and data["priority"] is not None:
         new_priority = normalize_priority(int(data["priority"]), task.priority or 2)
         tracked("priority", task.priority, new_priority)

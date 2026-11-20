@@ -1,22 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import {
-  PRIORITY_LABELS,
-  WORK_ITEM_TYPES,
-  workItemTypeMeta,
-  type CrmTask
-} from "./shared";
-
-export function WorkItemTypeChip({ type }: { type?: string }) {
-  const meta = workItemTypeMeta(type);
-  return (
-    <span className={`work-item-type work-item-type--${meta.tone}`}>
-      <i className={`fa-solid ${meta.icon}`} aria-hidden />
-      {meta.label}
-    </span>
-  );
-}
+import { PRIORITY_LABELS, type CrmTask } from "./shared";
 
 export function PriorityChip({ priority }: { priority?: number }) {
   const value = priority || 2;
@@ -51,27 +36,6 @@ export function WorkItemStats({ task }: { task: CrmTask }) {
         </span>
       ) : null}
     </span>
-  );
-}
-
-export function WorkItemTypeSelect({
-  value,
-  onChange
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <select value={value || "task"} onChange={(e) => onChange(e.target.value)}>
-      {WORK_ITEM_TYPES.map((type) => {
-        const meta = workItemTypeMeta(type);
-        return (
-          <option key={type} value={type}>
-            {meta.label}
-          </option>
-        );
-      })}
-    </select>
   );
 }
 

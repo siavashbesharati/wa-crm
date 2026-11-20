@@ -423,7 +423,6 @@ class Task(Base):
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | ai | system
     source_message_id: Mapped[str] = mapped_column(String(120), default="")
     # Work item fields (Azure DevOps style)
-    item_type: Mapped[str] = mapped_column(String(20), default="task")  # epic|feature|story|task|bug
     priority: Mapped[int] = mapped_column(Integer, default=2)  # 1 critical .. 4 low
     story_points: Mapped[float | None] = mapped_column(Float, nullable=True)
     remaining_work: Mapped[float | None] = mapped_column(Float, nullable=True)

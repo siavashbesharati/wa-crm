@@ -27,7 +27,7 @@ import {
   type Lead,
   type Member
 } from "@/components/crm/shared";
-import { PriorityChip, WorkItemStats, WorkItemTypeChip } from "@/components/crm/workItems";
+import { PriorityChip, WorkItemStats } from "@/components/crm/workItems";
 
 export default function TasksListPage() {
   const router = useRouter();
@@ -45,7 +45,6 @@ export default function TasksListPage() {
   const [loading, setLoading] = useState(true);
   const [doneId, setDoneId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
-  const [typeFilter, setTypeFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
     sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
@@ -131,7 +130,6 @@ export default function TasksListPage() {
   const visible = useMemo(() => {
     return tasks.filter((t) => {
       if (leadFilter && t.lead_id !== leadFilter) return false;
-      if (typeFilter && (t.item_type || "task") !== typeFilter) return false;
       if (priorityFilter && String(t.priority || 2) !== priorityFilter) return false;
       if (tagFilter) {
         const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
@@ -141,7 +139,7 @@ export default function TasksListPage() {
       if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       return true;
     });
-  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, typeFilter, priorityFilter]);
+  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, priorityFilter]);
 
   async function markDone(id: string) {
     setDoneId(id);
@@ -207,17 +205,6 @@ export default function TasksListPage() {
                     {tagLabel(t)}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
-              نوع
-              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-                <option value="">همه انواع</option>
-                <option value="epic">اپیک</option>
-                <option value="feature">فیچر</option>
-                <option value="story">استوری</option>
-                <option value="task">تسک</option>
-                <option value="bug">باگ</option>
               </select>
             </label>
             <label>
@@ -326,7 +313,6 @@ export default function TasksListPage() {
                           >
                             <td>
                               <div className="work-item-title-cell">
-                                <WorkItemTypeChip type={t.item_type} />
                                 <strong>{t.title}</strong>
                               </div>
                               <div className="work-item-chip-row">
@@ -401,7 +387,6 @@ export default function TasksListPage() {
                           <div className="leads-card-top">
                             <div>
                               <div className="work-item-card-top">
-                                <WorkItemTypeChip type={t.item_type} />
                                 <PriorityChip priority={t.priority} />
                               </div>
                               <h3 className="leads-card-name">{t.title}</h3>

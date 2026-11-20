@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Lead, Sprint, Task, TaskStatus, User
 from app.schemas import TaskOut
-from app.services.task_work_items import clean_tags, log_history, normalize_priority, normalize_type
+from app.services.task_work_items import clean_tags, log_history, normalize_priority
 
 TASK_STATUSES = {s.value for s in TaskStatus}
 TASK_SOURCES = {"manual", "ai", "system"}
@@ -54,7 +54,6 @@ def create_task_for_contact(
     source: str = "manual",
     source_message_id: str = "",
     conversation_excerpt: str = "",
-    item_type: str = "task",
     priority: int = 2,
     story_points: float | None = None,
     remaining_work: float | None = None,
@@ -113,7 +112,6 @@ def create_task_for_contact(
         board_order=next_board_order(db, org_id, task_status),
         source=src,
         source_message_id=(source_message_id or "").strip(),
-        item_type=normalize_type(item_type),
         priority=normalize_priority(priority),
         story_points=story_points,
         remaining_work=remaining_work,
@@ -173,7 +171,6 @@ def task_to_out(
         source_message_id=getattr(t, "source_message_id", None) or "",
         created_at=t.created_at,
         updated_at=getattr(t, "updated_at", None),
-        item_type=getattr(t, "item_type", None) or "task",
         priority=int(getattr(t, "priority", 2) or 2),
         story_points=getattr(t, "story_points", None),
         remaining_work=getattr(t, "remaining_work", None),

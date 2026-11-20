@@ -219,11 +219,13 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE tasks ADD COLUMN sprint_id VARCHAR(36) REFERENCES sprints(id)")
                 )
-        if "item_type" not in cols:
+        if "item_type" in cols:
+            # Work item type was removed from the product; drop the legacy column.
             with engine.begin() as conn:
-                conn.execute(
-                    text("ALTER TABLE tasks ADD COLUMN item_type VARCHAR(20) DEFAULT 'task'")
-                )
+                try:
+                    conn.execute(text("ALTER TABLE tasks DROP COLUMN item_type"))
+                except Exception:  # noqa: BLE001 - older SQLite may not support DROP COLUMN
+                    pass
         if "priority" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN priority INTEGER DEFAULT 2"))

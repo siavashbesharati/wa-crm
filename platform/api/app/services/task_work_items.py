@@ -6,14 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.models import Task, TaskHistory
 
-WORK_ITEM_TYPES = {"epic", "feature", "story", "task", "bug"}
 PRIORITY_MIN = 1
 PRIORITY_MAX = 4
-
-
-def normalize_type(value: str | None, fallback: str = "task") -> str:
-    raw = (value or "").strip().lower()
-    return raw if raw in WORK_ITEM_TYPES else fallback
 
 
 def normalize_priority(value: int | None, fallback: int = 2) -> int:

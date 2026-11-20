@@ -378,7 +378,6 @@ class TaskIn(BaseModel):
     source: str = "manual"
     source_message_id: str = ""
     conversation_excerpt: str = ""
-    item_type: str = "task"
     priority: int = 2
     story_points: float | None = None
     remaining_work: float | None = None
@@ -396,7 +395,6 @@ class TaskPatchIn(BaseModel):
     assignee_id: str | None = None
     due_at: datetime | None = None
     status: str | None = None
-    item_type: str | None = None
     priority: int | None = None
     story_points: float | None = None
     remaining_work: float | None = None
@@ -465,7 +463,6 @@ class TaskOut(BaseModel):
     source_message_id: str = ""
     created_at: datetime
     updated_at: datetime | None = None
-    item_type: str = "task"
     priority: int = 2
     story_points: float | None = None
     remaining_work: float | None = None

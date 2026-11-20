@@ -8874,25 +8874,6 @@ a.btn.wizard-btn.secondary:hover {
 }
 .work-item-parent-link:hover { color: var(--accent); }
 
-.work-item-type {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  background: var(--fill);
-  color: var(--label-secondary);
-}
-.work-item-type i { font-size: 10.5px; }
-.work-item-type--epic { background: rgba(105, 65, 198, 0.1); color: #6941c6; }
-.work-item-type--feature { background: rgba(181, 71, 8, 0.1); color: var(--warning); }
-.work-item-type--story { background: rgba(6, 118, 71, 0.1); color: var(--success); }
-.work-item-type--task { background: var(--accent-soft); color: var(--accent); }
-.work-item-type--bug { background: var(--danger-soft); color: var(--danger); }
-
 .work-item-priority {
   display: inline-flex;
   align-items: center;

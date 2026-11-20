@@ -19,7 +19,6 @@ import {
   memberLabel,
   priorityLabel,
   taskKey,
-  workItemTypeMeta,
   type CrmSprint,
   type CrmTask,
   type CrmTaskDetail,
@@ -27,13 +26,7 @@ import {
   type Member,
   type TaskAttachment
 } from "./shared";
-import {
-  PriorityChip,
-  TagInput,
-  WorkItemTypeChip,
-  WorkItemTypeSelect,
-  formatBytes
-} from "./workItems";
+import { PriorityChip, TagInput, formatBytes } from "./workItems";
 
 type Props = {
   open: boolean;
@@ -95,7 +88,6 @@ export function TaskDetailModal({
   const [dueAt, setDueAt] = useState("");
   const [startAt, setStartAt] = useState("");
   const [status, setStatus] = useState("open");
-  const [itemType, setItemType] = useState("task");
   const [priority, setPriority] = useState(2);
   const [storyPoints, setStoryPoints] = useState("");
   const [remainingWork, setRemainingWork] = useState("");
@@ -151,7 +143,6 @@ export function TaskDetailModal({
       setDueAt(toDateInput(data.due_at));
       setStartAt(toDateInput(data.start_at));
       setStatus(data.status || "open");
-      setItemType(data.item_type || "task");
       setPriority(data.priority || 2);
       setStoryPoints(
         data.story_points === null || data.story_points === undefined
@@ -244,7 +235,6 @@ export function TaskDetailModal({
     if (field === "parent") return taskById.get(value)?.title || value;
     if (field === "sprint") return sprints.find((s) => s.id === value)?.title || value;
     if (field === "due_at" || field === "start_at") return formatJalali(value);
-    if (field === "type") return workItemTypeMeta(value).label;
     if (field === "priority") return priorityLabel(Number(value));
     return value;
   }
@@ -271,7 +261,6 @@ export function TaskDetailModal({
             due_at: dueAt || null,
             start_at: startAt || null,
             status,
-            item_type: itemType,
             priority,
             story_points: storyPoints ? Number(storyPoints) : null,
             remaining_work: remainingWork ? Number(remainingWork) : null,
@@ -415,7 +404,7 @@ export function TaskDetailModal({
         panelClassName="lead-modal-panel work-item-modal"
         headerActions={
           <span className="lead-modal-header-tag">
-            <span dir="ltr">{taskKey(activeId)}</span> · {workItemTypeMeta(itemType).label}
+            <span dir="ltr">{taskKey(activeId)}</span>
           </span>
         }
         footer={
@@ -447,7 +436,6 @@ export function TaskDetailModal({
         }
       >
         <div className="work-item-head">
-          <WorkItemTypeChip type={itemType} />
           <PriorityChip priority={priority} />
           <Badge
             tone={
@@ -501,10 +489,6 @@ export function TaskDetailModal({
                   </option>
                 ))}
               </select>
-            </label>
-            <label>
-              نوع آیتم
-              <WorkItemTypeSelect value={itemType} onChange={setItemType} />
             </label>
             <label>
               اولویت
@@ -614,7 +598,6 @@ export function TaskDetailModal({
                       className="work-item-child"
                       onClick={() => setActiveId(child.id)}
                     >
-                      <WorkItemTypeChip type={child.item_type} />
                       <span className="work-item-child-title">{child.title}</span>
                       <span className="hint">{TASK_STATUS_LABELS[child.status] || child.status}</span>
                     </button>

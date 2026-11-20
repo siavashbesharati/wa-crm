@@ -177,7 +177,6 @@ export type CrmTask = {
   board_order?: number;
   source?: string;
   source_message_id?: string;
-  item_type?: string;
   priority?: number;
   story_points?: number | null;
   remaining_work?: number | null;
@@ -229,24 +228,6 @@ export type CrmTaskDetail = CrmTask & {
   parent_title?: string;
 };
 
-export const WORK_ITEM_TYPES = ["epic", "feature", "story", "task", "bug"] as const;
-export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];
-
-export const WORK_ITEM_TYPE_META: Record<
-  string,
-  { label: string; icon: string; tone: string }
-> = {
-  epic: { label: "اپیک", icon: "fa-crown", tone: "epic" },
-  feature: { label: "فیچر", icon: "fa-trophy", tone: "feature" },
-  story: { label: "استوری", icon: "fa-bookmark", tone: "story" },
-  task: { label: "تسک", icon: "fa-list-check", tone: "task" },
-  bug: { label: "باگ", icon: "fa-bug", tone: "bug" }
-};
-
-export function workItemTypeMeta(type: string | undefined) {
-  return WORK_ITEM_TYPE_META[type || "task"] || WORK_ITEM_TYPE_META.task;
-}
-
 export const PRIORITY_LABELS: Record<number, string> = {
   1: "بحرانی",
   2: "بالا",
@@ -271,7 +252,6 @@ export const TASK_HISTORY_LABELS: Record<string, string> = {
   sprint: "اسپرینت",
   due_at: "سررسید",
   start_at: "شروع",
-  type: "نوع",
   priority: "اولویت",
   tags: "برچسب‌ها",
   parent: "والد",
