@@ -161,7 +161,6 @@ export default function SprintDetailPage() {
         onClose={() => setCreateOpen(false)}
         onCreated={load}
         members={members}
-        leads={leads}
         sprints={[sprint]}
         defaultSprintId={sprint.id}
         defaultSprintTitle={sprint.title}
@@ -170,7 +169,6 @@ export default function SprintDetailPage() {
         open={!!detailTask}
         task={detailTask}
         members={members}
-        leads={leads}
         onClose={() => setDetailTask(null)}
         onChanged={load}
       />

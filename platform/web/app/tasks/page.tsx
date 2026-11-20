@@ -72,6 +72,9 @@ export default function TasksBoardPage() {
   const leadFilter = searchParams.get("lead") || "";
   const tagFromUrl = searchParams.get("tag") || "";
   const sprintFromUrl = searchParams.get("sprint");
+  const priorityFromUrl = searchParams.get("priority") || "";
+  const assigneeFromUrl = searchParams.get("assignee") || "";
+  const dueFromUrl = searchParams.get("due") || "";
   const preferBoard = searchParams.get("layout") === "board";
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -80,14 +83,14 @@ export default function TasksBoardPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [dueFilter, setDueFilter] = useState("");
+  const [dueFilter, setDueFilter] = useState(dueFromUrl);
   const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
     sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
   );
   const [contactFilter, setContactFilter] = useState(leadFilter);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState(priorityFromUrl);
+  const [assigneeFilter, setAssigneeFilter] = useState(assigneeFromUrl);
   const [meId, setMeId] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
@@ -358,6 +361,9 @@ export default function TasksBoardPage() {
           leadId={createLeadId || null}
           tag={tagFilter || null}
           sprintId={sprintFilter}
+          priority={priorityFilter || null}
+          assignee={assigneeFilter || null}
+          due={dueFilter || null}
         />
       }
     >
@@ -622,7 +628,6 @@ export default function TasksBoardPage() {
         open={!!detailTask}
         task={detailTask}
         members={members}
-        leads={leads}
         onClose={() => setDetailTask(null)}
         onChanged={refresh}
       />
@@ -631,7 +636,6 @@ export default function TasksBoardPage() {
         onClose={() => setCreateOpen(false)}
         onCreated={refresh}
         members={members}
-        leads={leads}
         sprints={sprints}
         defaultLeadId={createLeadId}
         defaultSprintId={sprintFilter && sprintFilter !== "__none__" ? sprintFilter : ""}

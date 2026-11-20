@@ -690,7 +690,6 @@ export default function HomePage() {
         open={!!detailTask}
         task={detailTask}
         members={members}
-        leads={leads}
         onClose={() => setDetailTask(null)}
         onChanged={refreshCrm}
       />

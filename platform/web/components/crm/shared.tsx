@@ -347,33 +347,59 @@ export function leadHref(leadId: string) {
   return `/leads?lead=${encodeURIComponent(leadId)}`;
 }
 
-function tasksQuery(opts?: { leadId?: string | null; tag?: string | null; sprintId?: string | null }) {
+type TaskViewFilters = {
+  priority?: string | null;
+  assignee?: string | null;
+  due?: string | null;
+};
+
+function tasksQuery(
+  opts?: {
+    leadId?: string | null;
+    tag?: string | null;
+    sprintId?: string | null;
+  } & TaskViewFilters
+) {
   const params = new URLSearchParams();
   if (opts?.leadId) params.set("lead", opts.leadId);
   if (opts?.tag) params.set("tag", opts.tag);
   if (opts?.sprintId !== undefined && opts.sprintId !== null) {
     params.set("sprint", opts.sprintId || "all");
   }
+  if (opts?.priority) params.set("priority", opts.priority);
+  if (opts?.assignee) params.set("assignee", opts.assignee);
+  if (opts?.due) params.set("due", opts.due);
   const q = params.toString();
   return q ? `?${q}` : "";
 }
 
-export function tasksBoardHref(leadId?: string | null, tag?: string | null, sprintId?: string | null) {
-  return `/tasks${tasksQuery({ leadId, tag, sprintId })}`;
+export function tasksBoardHref(
+  leadId?: string | null,
+  tag?: string | null,
+  sprintId?: string | null,
+  filters?: TaskViewFilters
+) {
+  return `/tasks${tasksQuery({ leadId, tag, sprintId, ...filters })}`;
 }
 
 /** Board URL that opts out of the mobile→list default redirect. */
 export function tasksBoardHrefExplicit(
   leadId?: string | null,
   tag?: string | null,
-  sprintId?: string | null
+  sprintId?: string | null,
+  filters?: TaskViewFilters
 ) {
-  const base = tasksBoardHref(leadId, tag, sprintId);
+  const base = tasksBoardHref(leadId, tag, sprintId, filters);
   return base.includes("?") ? `${base}&layout=board` : `${base}?layout=board`;
 }
 
-export function tasksListHref(leadId?: string | null, tag?: string | null, sprintId?: string | null) {
-  return `/tasks/list${tasksQuery({ leadId, tag, sprintId })}`;
+export function tasksListHref(
+  leadId?: string | null,
+  tag?: string | null,
+  sprintId?: string | null,
+  filters?: TaskViewFilters
+) {
+  return `/tasks/list${tasksQuery({ leadId, tag, sprintId, ...filters })}`;
 }
 
 export function tasksByTagHref(tag: string) {
@@ -424,20 +450,30 @@ export function TaskViewToggle({
   mode,
   leadId,
   tag,
-  sprintId
+  sprintId,
+  priority,
+  assignee,
+  due
 }: {
   mode: "list" | "board";
   leadId?: string | null;
   tag?: string | null;
   sprintId?: string | null;
+  priority?: string | null;
+  assignee?: string | null;
+  due?: string | null;
 }) {
+  const filters = { priority, assignee, due };
   return (
     <div className="view-toggle">
-      <Link href={tasksListHref(leadId, tag, sprintId)} className={mode === "list" ? "active" : ""}>
+      <Link
+        href={tasksListHref(leadId, tag, sprintId, filters)}
+        className={mode === "list" ? "active" : ""}
+      >
         لیست
       </Link>
       <Link
-        href={tasksBoardHrefExplicit(leadId, tag, sprintId)}
+        href={tasksBoardHrefExplicit(leadId, tag, sprintId, filters)}
         className={mode === "board" ? "active" : ""}
       >
         برد کانبان

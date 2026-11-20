@@ -917,7 +917,6 @@ export default function LeadsPage() {
             open={!!detailTask}
             task={detailTask}
             members={members}
-            leads={leads}
             onClose={() => setDetailTask(null)}
             onChanged={load}
           />

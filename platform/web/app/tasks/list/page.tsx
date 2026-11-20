@@ -494,8 +494,8 @@ export default function TasksListPage() {
                               <h3 className="leads-card-name">{t.title}</h3>
                               {t.message ? <div className="hint">{t.message}</div> : null}
                               <div className="leads-card-meta">
-                                {lead ? (
-                                  <span className="lead-task-link">{lead.name}</span>
+                                {t.lead_name ? (
+                                  <span className="lead-task-link">{t.lead_name}</span>
                                 ) : (
                                   <span className="hint">بدون مخاطب</span>
                                 )}
@@ -552,22 +552,10 @@ export default function TasksListPage() {
           </Card>
         </>
       )}
-      <LeadModal
-        open={!!detailLead}
-        lead={detailLead}
-        members={members}
-        onClose={() => setDetailLead(null)}
-        onChanged={load}
-        onTaskOpen={(task) => {
-          setDetailLead(null);
-          setDetailTask(task);
-        }}
-      />
       <TaskDetailModal
         open={!!detailTask}
         task={detailTask}
         members={members}
-        leads={leads}
         onClose={() => setDetailTask(null)}
         onChanged={load}
       />
@@ -576,7 +564,6 @@ export default function TasksListPage() {
         onClose={() => setCreateOpen(false)}
         onCreated={load}
         members={members}
-        leads={leads}
         sprints={sprints}
         defaultLeadId={leadFilter}
         defaultSprintId={sprintFilter && sprintFilter !== "__none__" ? sprintFilter : ""}
