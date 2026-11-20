@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PersianDateField } from "@/components/ui/PersianDateField";
-import { api } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
@@ -16,9 +16,6 @@ import {
   leadPhone,
   leadContactId,
   leadDisplayName,
-  leadTypeLabel,
-  propertyTypeLabel,
-  formatBudget,
   LEAD_SOURCE_LABELS,
   LtrText,
   initials,
@@ -31,7 +28,14 @@ import {
   type Lead,
   type Member
 } from "./shared";
-import { toEditForm, formToPayload, validateLeadForm, type EditForm } from "./lead-form";
+import {
+  toEditForm,
+  formToPayload,
+  validateLeadForm,
+  saveLeadAvatar,
+  type EditForm,
+  type LeadAvatarChange
+} from "./lead-form";
 import { LeadFormFields } from "./LeadFormFields";
 import { IconEdit } from "@/components/ui/Icons";
 
@@ -65,18 +69,16 @@ function LeadDetailView({
   const contactId = leadContactId(lead);
   const isGroup = lead.chat_type === "group";
   const email = (lead.email || "").trim();
-  const budgetLabel = formatBudget(lead.budget);
-  const location = [lead.city, lead.region].filter(Boolean).join(" · ");
+  const birthdateLabel = lead.birthdate ? formatJalali(lead.birthdate) : "";
+  const location = (lead.city || "").trim();
   const sourceLabel = lead.source_channel
     ? LEAD_SOURCE_LABELS[lead.source_channel] || lead.source_channel
     : "";
   const hasLeadProfile = !!(
-    lead.lead_type ||
-    lead.property_type ||
     sourceLabel ||
     email ||
+    birthdateLabel ||
     location ||
-    budgetLabel ||
     lead.address
   );
   const score = typeof lead.lead_score === "number" ? lead.lead_score : 0;
@@ -118,8 +120,13 @@ function LeadDetailView({
   return (
     <div className="lead-modal-view">
       <header className="lead-modal-hero">
-        <div className="lead-modal-avatar" aria-hidden>
-          {initials(leadDisplayName(lead))}
+        <div className={`lead-modal-avatar${lead.avatar_url ? " has-pic" : ""}`} aria-hidden>
+          {lead.avatar_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={mediaUrl(lead.avatar_url)} alt="" />
+          ) : (
+            initials(leadDisplayName(lead))
+          )}
         </div>
         <div className="lead-modal-hero-copy">
           <h3 className="lead-modal-name">{leadDisplayName(lead)}</h3>
@@ -191,22 +198,16 @@ function LeadDetailView({
         <section className="lead-modal-section" aria-label="مشخصات سرنخ">
           <span className="lead-modal-section-label">مشخصات سرنخ</span>
           <dl className="lead-fact-list">
-            {lead.lead_type ? (
-              <div className="lead-fact">
-                <dt>نوع سرنخ</dt>
-                <dd>{leadTypeLabel(lead.lead_type)}</dd>
-              </div>
-            ) : null}
-            {lead.property_type ? (
-              <div className="lead-fact">
-                <dt>نوع ملک</dt>
-                <dd>{propertyTypeLabel(lead.property_type)}</dd>
-              </div>
-            ) : null}
             {sourceLabel ? (
               <div className="lead-fact">
                 <dt>منبع</dt>
                 <dd>{sourceLabel}</dd>
+              </div>
+            ) : null}
+            {birthdateLabel ? (
+              <div className="lead-fact">
+                <dt>تاریخ تولد</dt>
+                <dd>{birthdateLabel}</dd>
               </div>
             ) : null}
             {email ? (
@@ -219,14 +220,8 @@ function LeadDetailView({
             ) : null}
             {location ? (
               <div className="lead-fact">
-                <dt>موقعیت</dt>
+                <dt>شهر</dt>
                 <dd>{location}</dd>
-              </div>
-            ) : null}
-            {budgetLabel ? (
-              <div className="lead-fact">
-                <dt>بودجه</dt>
-                <dd>{budgetLabel}</dd>
               </div>
             ) : null}
             {lead.address ? (
@@ -520,6 +515,10 @@ export function LeadModal({
 }: LeadModalProps) {
   const [mode, setMode] = useState<"view" | "edit">("view");
   const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [avatarChange, setAvatarChange] = useState<LeadAvatarChange>({
+    file: null,
+    remove: false
+  });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const { busy, run } = useMutation();
@@ -528,6 +527,7 @@ export function LeadModal({
   useEffect(() => {
     if (!open || !lead) return;
     setEditForm(toEditForm(lead));
+    setAvatarChange({ file: null, remove: false });
     setMode(startInEdit ? "edit" : "view");
     setDeleteOpen(false);
     setDeleteConfirmName("");
@@ -546,15 +546,25 @@ export function LeadModal({
       toast.push(problem, "err");
       return;
     }
-    const ok = await run(
+    const updated = await run(
       () =>
-        api(`/leads/${lead.id}`, {
+        api<Lead>(`/leads/${lead.id}`, {
           method: "PATCH",
           body: JSON.stringify(formToPayload(editForm))
         }),
       { success: "لید ویرایش شد" }
     );
-    if (ok) {
+    if (updated) {
+      if (avatarChange.file || avatarChange.remove) {
+        try {
+          await saveLeadAvatar(lead.id, avatarChange);
+        } catch (e) {
+          toast.push(
+            e instanceof Error ? e.message : "ذخیره تصویر مخاطب ناموفق بود",
+            "err"
+          );
+        }
+      }
       await onChanged();
       closeAll();
     }
@@ -676,6 +686,9 @@ export function LeadModal({
               onChange={setEditForm}
               members={members}
               showChannelIds
+              avatarUrl={lead.avatar_url}
+              avatarChange={avatarChange}
+              onAvatarChange={setAvatarChange}
             />
           </div>
         ) : null}

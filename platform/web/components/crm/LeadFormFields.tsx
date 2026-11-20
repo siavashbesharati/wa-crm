@@ -1,15 +1,18 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { Switch } from "@/components/ui/Switch";
+import { PersianDateField } from "@/components/ui/PersianDateField";
+import { useToast } from "@/components/ui/Toast";
+import { mediaUrl } from "@/lib/api";
 import {
   LEAD_SOURCE_LABELS,
-  LEAD_TYPE_LABELS,
-  PROPERTY_TYPE_LABELS,
   STAGES,
+  initials,
   memberLabel,
   type Member
 } from "./shared";
-import type { EditForm } from "./lead-form";
+import type { EditForm, LeadAvatarChange } from "./lead-form";
 
 type Props = {
   form: EditForm;
@@ -17,19 +20,114 @@ type Props = {
   members: Member[];
   /** Edit mode shows the technical channel identifiers (group/contact ids). */
   showChannelIds?: boolean;
+  avatarUrl?: string;
+  avatarChange?: LeadAvatarChange;
+  onAvatarChange?: (change: LeadAvatarChange) => void;
 };
+
+const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
 function Section({ children }: { children: string }) {
   return <div className="form-section full">{children}</div>;
 }
 
-export function LeadFormFields({ form, onChange, members, showChannelIds = false }: Props) {
+export function LeadFormFields({
+  form,
+  onChange,
+  members,
+  showChannelIds = false,
+  avatarUrl = "",
+  avatarChange,
+  onAvatarChange
+}: Props) {
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+
+  useEffect(() => {
+    const file = avatarChange?.file;
+    if (!file) {
+      setPreviewUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [avatarChange?.file]);
+
   function set<K extends keyof EditForm>(key: K, value: EditForm[K]) {
     onChange({ ...form, [key]: value });
   }
 
+  const removed = !!avatarChange?.remove;
+  const savedUrl = mediaUrl(avatarUrl);
+  const picture = previewUrl || (removed ? "" : savedUrl);
+  const hasPicture = !!picture;
+  const displayName =
+    `${form.first_name} ${form.last_name}`.trim() || form.phone || "مخاطب";
+
+  function pickFile(file: File | null) {
+    if (!file) return;
+    if (!AVATAR_TYPES.includes(file.type)) {
+      toast.push("فقط تصویر PNG، JPG، WebP یا GIF مجاز است", "err");
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.push("حجم تصویر بیش از ۲ مگابایت است", "err");
+      return;
+    }
+    onAvatarChange?.({ file, remove: false });
+  }
+
   return (
     <>
+      <div className="lead-avatar-edit full">
+        <div className={`lead-avatar-edit-pic${hasPicture ? " has-pic" : ""}`}>
+          {picture ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={picture} alt="" />
+          ) : (
+            <span>{initials(displayName)}</span>
+          )}
+        </div>
+        <div className="lead-avatar-edit-copy">
+          <strong>تصویر مخاطب</strong>
+          <span>PNG، JPG یا WebP تا ۲ مگابایت</span>
+        </div>
+        <div className="lead-avatar-edit-actions">
+          <input
+            ref={fileRef}
+            type="file"
+            accept={AVATAR_TYPES.join(",")}
+            hidden
+            onChange={(e) => {
+              pickFile(e.target.files?.[0] || null);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn secondary sm"
+            onClick={() => fileRef.current?.click()}
+          >
+            {hasPicture ? "تغییر تصویر" : "انتخاب تصویر"}
+          </button>
+          {hasPicture ? (
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                onAvatarChange?.({ file: null, remove: true });
+                if (fileRef.current) fileRef.current.value = "";
+              }}
+            >
+              حذف
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       <Section>اطلاعات تماس</Section>
       <label>
         نام
@@ -79,33 +177,13 @@ export function LeadFormFields({ form, onChange, members, showChannelIds = false
           placeholder="you@example.com"
         />
       </label>
+      <PersianDateField
+        label="تاریخ تولد"
+        value={form.birthdate}
+        onChange={(iso) => set("birthdate", iso)}
+      />
 
-      <Section>مشخصات سرنخ</Section>
-      <label>
-        نوع سرنخ
-        <select value={form.lead_type} onChange={(e) => set("lead_type", e.target.value)}>
-          <option value="">انتخاب نشده</option>
-          {Object.entries(LEAD_TYPE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        نوع ملک
-        <select
-          value={form.property_type}
-          onChange={(e) => set("property_type", e.target.value)}
-        >
-          <option value="">انتخاب نشده</option>
-          {Object.entries(PROPERTY_TYPE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Section>جزئیات مخاطب</Section>
       <label>
         منبع
         <select
@@ -130,8 +208,6 @@ export function LeadFormFields({ form, onChange, members, showChannelIds = false
           ))}
         </select>
       </label>
-
-      <Section>موقعیت و بودجه</Section>
       <label>
         شهر
         <input
@@ -141,31 +217,6 @@ export function LeadFormFields({ form, onChange, members, showChannelIds = false
           autoComplete="address-level2"
           placeholder="مثلاً تهران"
         />
-      </label>
-      <label>
-        منطقه / محله
-        <input
-          value={form.region}
-          onChange={(e) => set("region", e.target.value)}
-          maxLength={120}
-          placeholder="مثلاً زعفرانیه"
-        />
-      </label>
-      <label>
-        بودجه (تومان)
-        <input
-          className="ltr-text"
-          dir="ltr"
-          inputMode="numeric"
-          value={form.budget}
-          onChange={(e) => set("budget", e.target.value.replace(/[^\d]/g, ""))}
-          placeholder="1500000000"
-        />
-        <span className="field-hint">
-          {form.budget
-            ? `${Number(form.budget).toLocaleString("fa-IR")} تومان`
-            : "فقط رقم، بدون جداکننده"}
-        </span>
       </label>
       <label>
         مسئول
@@ -189,7 +240,7 @@ export function LeadFormFields({ form, onChange, members, showChannelIds = false
           onChange={(e) => set("address", e.target.value)}
           maxLength={1000}
           autoComplete="street-address"
-          placeholder="آدرس ملک یا دفتر (اختیاری)"
+          placeholder="آدرس (اختیاری)"
         />
       </label>
       <label className="full">
@@ -197,7 +248,7 @@ export function LeadFormFields({ form, onChange, members, showChannelIds = false
         <input
           value={form.tags}
           onChange={(e) => set("tags", e.target.value)}
-          placeholder="مثلاً فوری، لوکس"
+          placeholder="مثلاً فوری، مشتری وفادار"
         />
       </label>
       <label className="full">

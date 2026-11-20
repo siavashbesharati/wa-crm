@@ -14,16 +14,15 @@ import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { LeadModal } from "@/components/crm/LeadModal";
 import { LeadFormFields } from "@/components/crm/LeadFormFields";
-import { emptyForm, formToPayload, validateLeadForm, type EditForm } from "@/components/crm/lead-form";
+import { emptyForm, formToPayload, validateLeadForm, saveLeadAvatar, type EditForm, type LeadAvatarChange } from "@/components/crm/lead-form";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
   STAGES,
   STAGE_DOT,
   CHANNEL_LABELS,
-  LEAD_TYPE_LABELS,
   LEAD_SOURCE_LABELS,
-  leadTypeLabel,
+  LeadAvatar,
   leadPhone,
   leadContactId,
   leadDisplayName,
@@ -46,13 +45,16 @@ export default function LeadsPage() {
   const [nameFilter, setNameFilter] = useState("");
   const [identityFilter, setIdentityFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
-  const [leadTypeFilter, setLeadTypeFilter] = useState("");
   const [stageFilter, setStageFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [avatarChange, setAvatarChange] = useState<LeadAvatarChange>({
+    file: null,
+    remove: false
+  });
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -140,7 +142,6 @@ export default function LeadsPage() {
   const hasActiveFilters = !!(
     nameFilter.trim() ||
     typeFilter ||
-    leadTypeFilter ||
     stageFilter ||
     assigneeFilter ||
     channelFilter ||
@@ -154,7 +155,6 @@ export default function LeadsPage() {
       if (typeFilter === "pv" && (l.chat_type === "group" || l.chat_type === "bot"))
         return false;
       if (stageFilter && l.stage !== stageFilter) return false;
-      if (leadTypeFilter && l.lead_type !== leadTypeFilter) return false;
       if (assigneeFilter === "__none__" && l.assignee_id) return false;
       if (
         assigneeFilter &&
@@ -184,12 +184,11 @@ export default function LeadsPage() {
       if (nameNeedle && !l.name.toLowerCase().includes(nameNeedle)) return false;
       return true;
     });
-  }, [leads, nameFilter, typeFilter, leadTypeFilter, stageFilter, assigneeFilter, channelFilter, identityFilter]);
+  }, [leads, nameFilter, typeFilter, stageFilter, assigneeFilter, channelFilter, identityFilter]);
 
   function clearFilters() {
     setNameFilter("");
     setTypeFilter("");
-    setLeadTypeFilter("");
     setStageFilter("");
     setAssigneeFilter("");
     setChannelFilter("");
@@ -199,6 +198,7 @@ export default function LeadsPage() {
   function openCreate() {
     setEditingLead(null);
     setEditForm(emptyForm());
+    setAvatarChange({ file: null, remove: false });
     setFormOpen(true);
   }
 
@@ -217,6 +217,7 @@ export default function LeadsPage() {
     setFormOpen(false);
     setEditingLead(null);
     setEditForm(null);
+    setAvatarChange({ file: null, remove: false });
   }
 
   async function saveForm() {
@@ -227,10 +228,10 @@ export default function LeadsPage() {
       return;
     }
     const payload = formToPayload(editForm);
-    const ok = editingLead
+    const saved = editingLead
       ? await run(
           () =>
-            api(`/leads/${editingLead.id}`, {
+            api<Lead>(`/leads/${editingLead.id}`, {
               method: "PATCH",
               body: JSON.stringify(payload)
             }),
@@ -238,13 +239,23 @@ export default function LeadsPage() {
         )
       : await run(
           () =>
-            api("/leads", {
+            api<Lead>("/leads", {
               method: "POST",
               body: JSON.stringify(payload)
             }),
           { success: "لید افزوده شد" }
         );
-    if (ok) {
+    if (saved) {
+      if (avatarChange.file || avatarChange.remove) {
+        try {
+          await saveLeadAvatar(saved.id, avatarChange);
+        } catch (e) {
+          toast.push(
+            e instanceof Error ? e.message : "ذخیره تصویر مخاطب ناموفق بود",
+            "err"
+          );
+        }
+      }
       closeForm();
       await load();
     }
@@ -406,21 +417,6 @@ export default function LeadsPage() {
                     </select>
                   </label>
                   <label className="leads-toolbar-field">
-                    <span>نوع سرنخ</span>
-                    <select
-                      value={leadTypeFilter}
-                      onChange={(e) => setLeadTypeFilter(e.target.value)}
-                      aria-label="فیلتر نوع سرنخ"
-                    >
-                      <option value="">همه</option>
-                      {Object.entries(LEAD_TYPE_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="leads-toolbar-field">
                     <span>کانال</span>
                     <select
                       value={channelFilter}
@@ -517,14 +513,17 @@ export default function LeadsPage() {
                           return (
                             <tr key={l.id}>
                               <td>
-                                <button
-                                  type="button"
-                                  className="lead-name-link"
-                                  onClick={() => openContact(l)}
-                                >
-                                  <strong>{leadDisplayName(l)}</strong>
-                                </button>
-                                <div className="lead-row-meta">
+                                <div className="lead-name-cell">
+                                  <LeadAvatar lead={l} />
+                                  <div className="lead-name-cell-body">
+                                    <button
+                                      type="button"
+                                      className="lead-name-link"
+                                      onClick={() => openContact(l)}
+                                    >
+                                      <strong>{leadDisplayName(l)}</strong>
+                                    </button>
+                                    <div className="lead-row-meta">
                                   {l.bot_paused ? (
                                     <button
                                       type="button"
@@ -567,12 +566,12 @@ export default function LeadsPage() {
                                       {Math.round(l.lead_score || 0)}
                                     </span>
                                   ) : null}
+                                    </div>
+                                  </div>
                                 </div>
                               </td>
                               <td>
-                                {l.lead_type ? (
-                                  <Badge tone="accent">{leadTypeLabel(l.lead_type)}</Badge>
-                                ) : l.chat_type === "group" ? (
+                                {l.chat_type === "group" ? (
                                   <Badge tone="accent">گروه</Badge>
                                 ) : l.chat_type === "bot" ? (
                                   <Badge tone="accent">ربات</Badge>
@@ -674,16 +673,19 @@ export default function LeadsPage() {
                           >
                             <div className="leads-card-top">
                               <div className="contacts-row-main">
-                                <button
-                                  type="button"
-                                  className="lead-name-link"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openContact(l);
-                                  }}
-                                >
-                                  <h3 className="leads-card-name">{leadDisplayName(l)}</h3>
-                                </button>
+                                <div className="contacts-row-identity">
+                                  <LeadAvatar lead={l} />
+                                  <button
+                                    type="button"
+                                    className="lead-name-link"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openContact(l);
+                                    }}
+                                  >
+                                    <h3 className="leads-card-name">{leadDisplayName(l)}</h3>
+                                  </button>
+                                </div>
                                 <div className="leads-card-meta">
                                   {l.source_channel ? (
                                     CHANNEL_LABELS[l.source_channel] ? (
@@ -691,9 +693,6 @@ export default function LeadsPage() {
                                     ) : (
                                       <span>{LEAD_SOURCE_LABELS[l.source_channel] || l.source_channel}</span>
                                     )
-                                  ) : null}
-                                  {l.lead_type ? (
-                                    <Badge tone="accent">{leadTypeLabel(l.lead_type)}</Badge>
                                   ) : null}
                                   <span className={`stage-dot ${STAGE_DOT[l.stage] || "new"}`} />
                                   <span>{l.stage}</span>
@@ -832,6 +831,9 @@ export default function LeadsPage() {
                   onChange={setEditForm}
                   members={members}
                   showChannelIds={isEditing}
+                  avatarUrl={editingLead?.avatar_url}
+                  avatarChange={avatarChange}
+                  onAvatarChange={setAvatarChange}
                 />
               </div>
             ) : null}

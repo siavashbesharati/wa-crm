@@ -1,3 +1,4 @@
+import { api } from "@/lib/api";
 import { STAGES, type Lead } from "./shared";
 
 export type EditForm = {
@@ -5,21 +6,24 @@ export type EditForm = {
   last_name: string;
   phone: string;
   email: string;
+  birthdate: string;
   contact_id: string;
   group_id: string;
   chat_type: string;
-  lead_type: string;
-  property_type: string;
   source_channel: string;
   city: string;
-  region: string;
   address: string;
-  budget: string;
   stage: string;
   notes: string;
   tags: string;
   bot_paused: boolean;
   assignee_id: string;
+};
+
+/** Avatar picked in the form; uploaded once the lead exists. */
+export type LeadAvatarChange = {
+  file: File | null;
+  remove: boolean;
 };
 
 export type BoardOrderUpdate = {
@@ -34,16 +38,13 @@ export function emptyForm(): EditForm {
     last_name: "",
     phone: "",
     email: "",
+    birthdate: "",
     contact_id: "",
     group_id: "",
     chat_type: "pv",
-    lead_type: "",
-    property_type: "",
     source_channel: "manual",
     city: "",
-    region: "",
     address: "",
-    budget: "",
     stage: STAGES[0],
     notes: "",
     tags: "",
@@ -71,17 +72,14 @@ export function toEditForm(l: Lead): EditForm {
     last_name: last,
     phone: phoneLooksLikeId ? "" : phone,
     email: l.email || "",
+    birthdate: l.birthdate ? String(l.birthdate).slice(0, 10) : "",
     contact_id: (l.wa_lid || l.external_chat_id || (phoneLooksLikeId ? phone : "") || "").trim(),
     group_id: l.group_id || "",
     chat_type:
       l.chat_type === "group" ? "group" : l.chat_type === "bot" ? "bot" : "pv",
-    lead_type: l.lead_type || "",
-    property_type: l.property_type || "",
     source_channel: l.source_channel || "",
     city: l.city || "",
-    region: l.region || "",
     address: l.address || "",
-    budget: l.budget != null ? String(l.budget) : "",
     stage: l.stage || STAGES[0],
     notes: l.notes || "",
     tags: (l.tags || []).join(", "),
@@ -98,20 +96,16 @@ export function formToPayload(form: EditForm) {
     .split(/[,،]/)
     .map((t) => t.trim())
     .filter(Boolean);
-  const budgetDigits = form.budget.replace(/[^\d]/g, "");
   return {
     name: `${form.first_name} ${form.last_name}`.replace(/\s+/g, " ").trim(),
     first_name: form.first_name.trim(),
     last_name: form.last_name.trim(),
     phone: isGroup ? "" : form.phone.trim(),
     email: form.email.trim(),
-    lead_type: form.lead_type,
-    property_type: form.property_type,
+    birthdate: form.birthdate ? form.birthdate.slice(0, 10) : null,
     source_channel: form.source_channel,
     city: form.city.trim(),
-    region: form.region.trim(),
     address: form.address.trim(),
-    budget: budgetDigits ? Number(budgetDigits) : null,
     group_id: isGroup ? form.group_id.trim() : "",
     chat_type: form.chat_type,
     stage: form.stage,
@@ -122,6 +116,20 @@ export function formToPayload(form: EditForm) {
     wa_lid: isGroup ? "" : contactId,
     external_chat_id: isGroup ? null : contactId || null
   };
+}
+
+/** Upload or clear a lead picture after the lead has an id. */
+export async function saveLeadAvatar(leadId: string, change: LeadAvatarChange) {
+  if (change.file) {
+    const data = new FormData();
+    data.append("file", change.file);
+    await api(`/leads/${encodeURIComponent(leadId)}/avatar`, {
+      method: "POST",
+      body: data
+    });
+  } else if (change.remove) {
+    await api(`/leads/${encodeURIComponent(leadId)}/avatar`, { method: "DELETE" });
+  }
 }
 
 export function validateLeadForm(form: EditForm): string | null {

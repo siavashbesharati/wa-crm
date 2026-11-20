@@ -103,6 +103,8 @@ def _ensure_db_columns() -> None:
 
     insp = inspect(engine)
     tables = insp.get_table_names()
+    avatar_type = "BYTEA" if engine.dialect.name == "postgresql" else "BLOB"
+    stamp_type = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
     if "organizations" in tables:
         cols = {c["name"] for c in insp.get_columns("organizations")}
         if "plan_expires_at" not in cols:
@@ -115,8 +117,6 @@ def _ensure_db_columns() -> None:
                 )
     if "users" in tables:
         cols = {c["name"] for c in insp.get_columns("users")}
-        avatar_type = "BYTEA" if engine.dialect.name == "postgresql" else "BLOB"
-        stamp_type = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
         with engine.begin() as conn:
             if "first_name" not in cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN first_name VARCHAR(80) DEFAULT ''"))
@@ -155,20 +155,18 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN last_name VARCHAR(80) DEFAULT ''"))
             if "email" not in cols:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN email VARCHAR(200) DEFAULT ''"))
-            if "lead_type" not in cols:
-                conn.execute(text("ALTER TABLE leads ADD COLUMN lead_type VARCHAR(30) DEFAULT ''"))
-            if "property_type" not in cols:
-                conn.execute(
-                    text("ALTER TABLE leads ADD COLUMN property_type VARCHAR(40) DEFAULT ''")
-                )
+            if "birthdate" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN birthdate DATE"))
+            if "avatar_mime" not in cols:
+                conn.execute(text("ALTER TABLE leads ADD COLUMN avatar_mime VARCHAR(120) DEFAULT ''"))
+            if "avatar_data" not in cols:
+                conn.execute(text(f"ALTER TABLE leads ADD COLUMN avatar_data {avatar_type}"))
+            if "avatar_updated_at" not in cols:
+                conn.execute(text(f"ALTER TABLE leads ADD COLUMN avatar_updated_at {stamp_type}"))
             if "city" not in cols:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN city VARCHAR(80) DEFAULT ''"))
-            if "region" not in cols:
-                conn.execute(text("ALTER TABLE leads ADD COLUMN region VARCHAR(120) DEFAULT ''"))
             if "address" not in cols:
                 conn.execute(text("ALTER TABLE leads ADD COLUMN address TEXT DEFAULT ''"))
-            if "budget" not in cols:
-                conn.execute(text("ALTER TABLE leads ADD COLUMN budget BIGINT"))
     if "ai_policies" in tables:
         cols = {c["name"] for c in insp.get_columns("ai_policies")}
         with engine.begin() as conn:

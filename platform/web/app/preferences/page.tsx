@@ -128,7 +128,8 @@ export default function PreferencesPage() {
           last_name: form.last_name,
           display_name: form.display_name,
           email: form.email,
-          birthdate: form.birthdate || null,
+          // API stores a bare date — strip the noon time the Jalali picker adds.
+          birthdate: form.birthdate ? form.birthdate.slice(0, 10) : null,
           job_title: form.job_title,
           bio: form.bio
         })

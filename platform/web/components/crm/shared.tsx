@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { mediaUrl } from "@/lib/api";
 
 export type Lead = {
   id: string;
@@ -10,12 +11,10 @@ export type Lead = {
   first_name?: string;
   last_name?: string;
   email?: string;
-  lead_type?: string;
-  property_type?: string;
+  birthdate?: string | null;
+  avatar_url?: string;
   city?: string;
-  region?: string;
   address?: string;
-  budget?: number | null;
   group_id: string;
   external_chat_id?: string | null;
   wa_lid?: string;
@@ -80,23 +79,6 @@ export const CHANNEL_LABELS: Record<string, string> = {
   bale: "بله"
 };
 
-export const LEAD_TYPE_LABELS: Record<string, string> = {
-  buyer: "خریدار",
-  seller: "فروشنده",
-  tenant: "مستاجر",
-  landlord: "مالک",
-  investor: "سرمایه‌گذار"
-};
-
-export const PROPERTY_TYPE_LABELS: Record<string, string> = {
-  apartment: "آپارتمان",
-  villa: "ویلا",
-  land: "زمین",
-  office: "اداری",
-  commercial: "تجاری",
-  old_building: "کلنگی"
-};
-
 export const LEAD_SOURCE_LABELS: Record<string, string> = {
   manual: "ثبت دستی",
   whatsapp: "واتساپ",
@@ -107,21 +89,28 @@ export const LEAD_SOURCE_LABELS: Record<string, string> = {
   referral: "معرفی"
 };
 
-export function leadTypeLabel(value?: string) {
-  return value ? LEAD_TYPE_LABELS[value] || value : "";
+/** Small circular lead picture with an initial fallback. */
+export function LeadAvatar({
+  lead,
+  className = "lead-avatar-sm"
+}: {
+  lead: Lead;
+  className?: string;
+}) {
+  const src = mediaUrl(lead.avatar_url);
+  return (
+    <span className={`lead-avatar ${className}`} aria-hidden>
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" />
+      ) : (
+        initials(leadDisplayName(lead))
+      )}
+    </span>
+  );
 }
 
-export function propertyTypeLabel(value?: string) {
-  return value ? PROPERTY_TYPE_LABELS[value] || value : "";
-}
-
-export function formatBudget(value?: number | null) {
-  if (value == null || Number.isNaN(Number(value))) return "";
-  return `${Number(value).toLocaleString("fa-IR")} تومان`;
-}
-
-export function leadPhone(l: Lead) {
-  const p = (l.phone || "").trim();
+export function leadPhone(l: Lead) {  const p = (l.phone || "").trim();
   if (!p) return "";
   // Never treat WhatsApp contact ids or Bale peer keys as phone in the UI
   if (p.includes("@lid") || p.includes("@c.us") || p.includes("@s.whatsapp.net")) return "";
