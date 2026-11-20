@@ -15,6 +15,7 @@ import { formatJalali } from "@/lib/jalali";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
   STAGE_DOT,
+  baleChatHrefForPhone,
   leadPhone,
   leadContactId,
   leadDisplayName,
@@ -70,6 +71,13 @@ function LeadDetailView({
   const phone = leadPhone(lead);
   const contactId = leadContactId(lead);
   const isGroup = lead.chat_type === "group";
+  const baleChatHref =
+    lead.source_channel === "manual" &&
+    !isGroup &&
+    lead.chat_type !== "bot" &&
+    !contactId
+      ? baleChatHrefForPhone(phone)
+      : null;
   const email = (lead.email || "").trim();
   const birthdateLabel = lead.birthdate ? formatJalali(lead.birthdate) : "";
   const location = (lead.city || "").trim();
@@ -153,6 +161,16 @@ function LeadDetailView({
         <Link className="btn secondary sm" href={tasksBoardHref(lead.id)}>
           وظایف
         </Link>
+        {baleChatHref ? (
+          <a
+            className="btn secondary sm"
+            href={baleChatHref}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            باز کردن چت بله
+          </a>
+        ) : null}
         {lead.bot_paused && onResumeBot ? (
           <Button type="button" size="sm" loading={resumingBot} onClick={onResumeBot}>
             شروع ربات
