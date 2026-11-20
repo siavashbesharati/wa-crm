@@ -907,6 +907,28 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
                 )
                 if cand and not _lead_is_group(cand):
                     by_id[cand.id] = cand
+            if phone:
+                from app.services.phone import phone_aliases
+
+                phone_matches = (
+                    db.query(Lead)
+                    .filter(
+                        Lead.org_id == org_id,
+                        Lead.phone.in_(phone_aliases(phone)),
+                    )
+                    .all()
+                )
+                for cand in phone_matches:
+                    if not _lead_is_group(cand):
+                        by_id[cand.id] = cand
+                for cand in find_wa_identity_candidates(
+                    db,
+                    org_id=org_id,
+                    external_chat_id=None,
+                    phone=phone,
+                    wa_lid=None,
+                ):
+                    by_id[cand.id] = cand
         else:
             # Collect all LID/PN/phone matches and merge duplicates into one lead
             id_cands = find_wa_identity_candidates(

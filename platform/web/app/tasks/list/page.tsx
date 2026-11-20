@@ -579,6 +579,7 @@ export default function TasksListPage() {
         leads={leads}
         sprints={sprints}
         defaultLeadId={leadFilter}
+        defaultSprintId={sprintFilter && sprintFilter !== "__none__" ? sprintFilter : ""}
       />
     </Shell>
   );

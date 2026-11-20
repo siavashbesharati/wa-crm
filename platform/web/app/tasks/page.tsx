@@ -634,6 +634,7 @@ export default function TasksBoardPage() {
         leads={leads}
         sprints={sprints}
         defaultLeadId={createLeadId}
+        defaultSprintId={sprintFilter && sprintFilter !== "__none__" ? sprintFilter : ""}
       />
     </Shell>
   );

@@ -20,7 +20,7 @@ from app.models import (
     OutboundStatus,
 )
 from app.schemas import BaleAuthStateIn, BaleAuthStateOut, MessageIngestIn
-from app.services.phone import normalize_phone_for_storage
+from app.services.phone import normalize_phone_for_storage, try_normalize_ir_mobile
 from app.services.reply_trace import job_trace_id, trace_event
 from app.services.wa_crypto import decrypt_text, encrypt_text
 
@@ -241,6 +241,12 @@ def ingest(
     if body.account_id and body.account_id != account_id:
         raise HTTPException(status_code=400, detail="account_id mismatch")
     body.account_id = account_id
+    if (
+        (body.chat_type or "").strip().lower() == "pv"
+        and not try_normalize_ir_mobile(body.phone or "")
+    ):
+        return {"ok": True, "skipped": True, "reason": "missing_phone"}
+
     from app.services.ingest_service import process_message_ingest
 
     return process_message_ingest(
