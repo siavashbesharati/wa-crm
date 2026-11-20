@@ -13,6 +13,7 @@ import { PersianDateField } from "@/components/ui/PersianDateField";
 import { PageLoading } from "@/components/ui/Spinner";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api, mediaUrl } from "@/lib/api";
+import { loadOrgMe } from "@/lib/me-cache";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
@@ -86,6 +87,8 @@ export default function TasksBoardPage() {
   const [contactFilter, setContactFilter] = useState(leadFilter);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [meId, setMeId] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
   const [overCardId, setOverCardId] = useState<string | null>(null);
@@ -122,16 +125,18 @@ export default function TasksBoardPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [t, m, l, sprintList] = await Promise.all([
+      const [t, m, l, sprintList, me] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
         api<Lead[]>("/leads"),
-        api<CrmSprint[]>("/sprints")
+        api<CrmSprint[]>("/sprints"),
+        loadOrgMe()
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setMeId(me.user.id || "");
       setSprintFilter((current) => {
         if (current === null) return activeSprintId(sprintList);
         if (current && !sprintList.some((sprint) => sprint.id === current)) {
@@ -148,16 +153,18 @@ export default function TasksBoardPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [t, m, l, sprintList] = await Promise.all([
+      const [t, m, l, sprintList, me] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
         api<Lead[]>("/leads"),
-        api<CrmSprint[]>("/sprints")
+        api<CrmSprint[]>("/sprints"),
+        loadOrgMe()
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setMeId(me.user.id || "");
       setSprintFilter((current) => {
         if (current === null) return activeSprintId(sprintList);
         if (current && !sprintList.some((sprint) => sprint.id === current)) {
@@ -222,9 +229,27 @@ export default function TasksBoardPage() {
     };
   }
 
+  function memberMeta(value: string) {
+    const target = value === "__me__" ? meId : value;
+    const member = members.find((item) => item.user_id === target);
+    if (!member) return undefined;
+    return {
+      avatar: mediaUrl(member.avatar_url) || undefined,
+      initial: initials(memberLabel(member)),
+      hint: member.phone
+    };
+  }
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (assigneeFilter === "__me__") {
+        if (!meId || t.assignee_id !== meId) return false;
+      } else if (assigneeFilter === "__none__") {
+        if (t.assignee_id) return false;
+      } else if (assigneeFilter && t.assignee_id !== assigneeFilter) {
+        return false;
+      }
       if (contactFilter === "__none__") {
         if (t.lead_id) return false;
       } else if (contactFilter && t.lead_id !== contactFilter) {
@@ -246,7 +271,7 @@ export default function TasksBoardPage() {
         leadName.toLowerCase().includes(needle)
       );
     });
-  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter, sprintFilter, priorityFilter]);
+  }, [tasks, q, leadById, contactFilter, tagFilter, dueFilter, sprintFilter, priorityFilter, assigneeFilter, meId]);
 
   async function persistBoardOrder(updates: TaskBoardOrderUpdate[], prev: CrmTask[]) {
     if (updates.length === 0) return;
@@ -375,6 +400,27 @@ export default function TasksBoardPage() {
                     {leadDisplayName(l)}
                   </option>
                 ))}
+              </SearchSelect>
+            </label>
+            <label>
+              ارجاع به
+              <SearchSelect
+                value={assigneeFilter}
+                onChange={setAssigneeFilter}
+                placeholder="همه افراد"
+                ariaLabel="ارجاع به"
+                optionMeta={memberMeta}
+              >
+                <option value="">همه افراد</option>
+                <option value="__me__">فقط من</option>
+                <option value="__none__">بدون مسئول</option>
+                {members
+                  .filter((m) => m.user_id !== meId)
+                  .map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {memberLabel(m)}
+                    </option>
+                  ))}
               </SearchSelect>
             </label>
             <label>

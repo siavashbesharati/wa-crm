@@ -10,13 +10,15 @@ import { PageLoading } from "@/components/ui/Spinner";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { LeadModal } from "@/components/crm/LeadModal";
-import { api } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
+import { loadOrgMe } from "@/lib/me-cache";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
 import {
   TaskViewToggle,
   TASK_STATUS_LABELS,
   memberLabel,
+  initials,
   MemberAvatar,
   tagLabel,
   tasksBoardHref,
@@ -48,6 +50,8 @@ export default function TasksListPage() {
   const [doneId, setDoneId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState(tagFromUrl);
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [meId, setMeId] = useState("");
   const [sprintFilter, setSprintFilter] = useState<string | null>(() =>
     sprintFromUrl === null ? null : sprintFromUrl === "all" ? "" : sprintFromUrl
   );
@@ -56,16 +60,18 @@ export default function TasksListPage() {
   async function load() {
     setLoading(true);
     try {
-      const [t, m, l, sprintList] = await Promise.all([
+      const [t, m, l, sprintList, me] = await Promise.all([
         api<CrmTask[]>("/tasks"),
         api<Member[]>("/orgs/members"),
         api<Lead[]>("/leads"),
-        api<CrmSprint[]>("/sprints")
+        api<CrmSprint[]>("/sprints"),
+        loadOrgMe()
       ]);
       setTasks(t);
       setMembers(m);
       setLeads(l);
       setSprints(sprintList);
+      setMeId(me.user.id || "");
       setSprintFilter((current) => {
         if (current === null) return activeSprintId(sprintList);
         if (current && !sprintList.some((sprint) => sprint.id === current)) {
@@ -129,10 +135,28 @@ export default function TasksListPage() {
     return Array.from(set).sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "fa"));
   }, [leads]);
 
+  function memberMeta(value: string) {
+    const target = value === "__me__" ? meId : value;
+    const member = members.find((item) => item.user_id === target);
+    if (!member) return undefined;
+    return {
+      avatar: mediaUrl(member.avatar_url) || undefined,
+      initial: initials(memberLabel(member)),
+      hint: member.phone
+    };
+  }
+
   const visible = useMemo(() => {
     return tasks.filter((t) => {
       if (leadFilter && t.lead_id !== leadFilter) return false;
       if (priorityFilter && String(t.priority || 2) !== priorityFilter) return false;
+      if (assigneeFilter === "__me__") {
+        if (!meId || t.assignee_id !== meId) return false;
+      } else if (assigneeFilter === "__none__") {
+        if (t.assignee_id) return false;
+      } else if (assigneeFilter && t.assignee_id !== assigneeFilter) {
+        return false;
+      }
       if (tagFilter) {
         const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
         if (!lead || !(lead.tags || []).includes(tagFilter)) return false;
@@ -141,7 +165,7 @@ export default function TasksListPage() {
       if (sprintFilter && sprintFilter !== "__none__" && t.sprint_id !== sprintFilter) return false;
       return true;
     });
-  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, priorityFilter]);
+  }, [tasks, leadFilter, tagFilter, leadById, sprintFilter, priorityFilter, assigneeFilter, meId]);
 
   async function markDone(id: string) {
     setDoneId(id);
@@ -201,6 +225,27 @@ export default function TasksListPage() {
                     {sprint.title}
                   </option>
                 ))}
+              </SearchSelect>
+            </label>
+            <label>
+              ارجاع به
+              <SearchSelect
+                value={assigneeFilter}
+                onChange={setAssigneeFilter}
+                placeholder="همه افراد"
+                ariaLabel="ارجاع به"
+                optionMeta={memberMeta}
+              >
+                <option value="">همه افراد</option>
+                <option value="__me__">فقط من</option>
+                <option value="__none__">بدون مسئول</option>
+                {members
+                  .filter((m) => m.user_id !== meId)
+                  .map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {memberLabel(m)}
+                    </option>
+                  ))}
               </SearchSelect>
             </label>
             <label>
