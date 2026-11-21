@@ -8,19 +8,25 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import BlogPost
+from app.models import BlogAuthorProfile, BlogPost
 from app.routers.blog import (
+    BlogAuthorProfileIn,
     BlogPostCreate,
+    BlogPostPublicOut,
     create_post,
     get_public_post,
     list_public_posts,
+    update_admin_author,
 )
 
 
 class TestBlogRoutes(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
-        Base.metadata.create_all(bind=self.engine, tables=[BlogPost.__table__])
+        Base.metadata.create_all(
+            bind=self.engine,
+            tables=[BlogPost.__table__, BlogAuthorProfile.__table__],
+        )
         self.db = Session(self.engine)
         self.auth = SimpleNamespace(user=SimpleNamespace(id="admin"))
 
@@ -60,13 +66,21 @@ class TestBlogRoutes(unittest.TestCase):
 
     def test_create_generates_persian_slug_and_requires_content_to_publish(self):
         post = create_post(
-            BlogPostCreate(title="راهنمای فروش بهتر", content="متن مطلب", status="published"),
+            BlogPostCreate(
+                title="راهنمای فروش بهتر",
+                content="متن مطلب",
+                status="published",
+                seo_description="توضیحات جست‌وجو",
+                faq=[{"question": "چطور؟", "answer": "این‌طور."}],
+            ),
             db=self.db,
             _auth=self.auth,
         )
         self.assertEqual(post.slug, "راهنمای-فروش-بهتر")
         self.assertEqual(post.status, "published")
         self.assertIsNotNone(post.published_at)
+        self.assertEqual(post.seo_description, "توضیحات جست‌وجو")
+        self.assertEqual(post.faq, [{"question": "چطور؟", "answer": "این‌طور."}])
 
         with self.assertRaises(HTTPException) as raised:
             create_post(
@@ -75,6 +89,48 @@ class TestBlogRoutes(unittest.TestCase):
                 _auth=self.auth,
             )
         self.assertEqual(raised.exception.status_code, 422)
+
+    def test_public_article_includes_author_and_seo_fields(self):
+        profile = BlogAuthorProfile(
+            id="main",
+            name="نویسنده",
+            bio="معرفی نویسنده",
+            same_as=["https://example.com/profile"],
+        )
+        post = BlogPost(
+            title="مقاله عمومی",
+            slug="public-article",
+            content="متن مقاله",
+            status="published",
+            seo_title="عنوان جست‌وجو",
+            seo_description="توضیح جست‌وجو",
+            faq=[{"question": "پرسش؟", "answer": "پاسخ."}],
+        )
+        self.db.add_all([profile, post])
+        self.db.commit()
+
+        result = get_public_post("public-article", db=self.db)
+        article = BlogPostPublicOut.model_validate(result)
+
+        self.assertEqual(article.author.name, "نویسنده")
+        self.assertEqual(article.seo_title, "عنوان جست‌وجو")
+        self.assertEqual(article.faq[0].question, "پرسش؟")
+
+    def test_super_admin_can_update_public_author_profile(self):
+        result = update_admin_author(
+            BlogAuthorProfileIn(
+                name="سارا نویسنده",
+                job_title="نویسنده",
+                bio="درباره نویسنده",
+                website="https://example.com",
+                same_as=["https://example.com/social"],
+            ),
+            db=self.db,
+            _auth=self.auth,
+        )
+
+        self.assertEqual(result["name"], "سارا نویسنده")
+        self.assertEqual(result["same_as"], ["https://example.com/social"])
 
 
 if __name__ == "__main__":

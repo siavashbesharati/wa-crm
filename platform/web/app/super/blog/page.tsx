@@ -7,9 +7,11 @@ import remarkGfm from "remark-gfm";
 import SuperShell from "@/components/SuperShell";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
-import { api } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
 import { formatJalali } from "@/lib/jalali";
 import { useToast } from "@/components/ui/Toast";
+
+type BlogFAQ = { question: string; answer: string };
 
 type BlogPost = {
   id: string;
@@ -21,6 +23,24 @@ type BlogPost = {
   created_at: string;
   updated_at: string;
   published_at: string | null;
+  seo_title: string;
+  seo_description: string;
+  focus_keyword: string;
+  cover_image_url: string;
+  cover_image_alt: string;
+  canonical_url: string;
+  is_indexable: boolean;
+  faq: BlogFAQ[];
+};
+
+type BlogAuthor = {
+  name: string;
+  job_title: string;
+  bio: string;
+  website: string;
+  email: string;
+  same_as: string[];
+  avatar_url: string;
 };
 
 type BlogDraft = {
@@ -28,9 +48,40 @@ type BlogDraft = {
   slug: string;
   excerpt: string;
   content: string;
+  seo_title: string;
+  seo_description: string;
+  focus_keyword: string;
+  cover_image_url: string;
+  cover_image_alt: string;
+  canonical_url: string;
+  is_indexable: boolean;
+  faq: BlogFAQ[];
 };
 
-const emptyDraft = (): BlogDraft => ({ title: "", slug: "", excerpt: "", content: "" });
+const emptyDraft = (): BlogDraft => ({
+  title: "",
+  slug: "",
+  excerpt: "",
+  content: "",
+  seo_title: "",
+  seo_description: "",
+  focus_keyword: "",
+  cover_image_url: "",
+  cover_image_alt: "",
+  canonical_url: "",
+  is_indexable: true,
+  faq: []
+});
+
+const emptyAuthor = (): BlogAuthor => ({
+  name: "تیم بیدار",
+  job_title: "",
+  bio: "",
+  website: "",
+  email: "",
+  same_as: [],
+  avatar_url: ""
+});
 
 function slugify(value: string) {
   return value
@@ -46,10 +97,14 @@ export default function SuperBlogPage() {
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [draft, setDraft] = useState<BlogDraft>(emptyDraft());
+  const [authorDraft, setAuthorDraft] = useState<BlogAuthor>(emptyAuthor());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [slugTouched, setSlugTouched] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authorLoading, setAuthorLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [authorSaving, setAuthorSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [preview, setPreview] = useState(false);
 
   const load = useCallback(async () => {
@@ -63,9 +118,21 @@ export default function SuperBlogPage() {
     }
   }, [toast]);
 
+  const loadAuthor = useCallback(async () => {
+    setAuthorLoading(true);
+    try {
+      setAuthorDraft(await api<BlogAuthor>("/blog/admin/author", { platform: true }));
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "بارگذاری پروفایل نویسنده ناموفق بود", "err");
+    } finally {
+      setAuthorLoading(false);
+    }
+  }, [toast]);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadAuthor();
+  }, [load, loadAuthor]);
 
   function startNew() {
     setEditingId(null);
@@ -80,7 +147,15 @@ export default function SuperBlogPage() {
       title: post.title,
       slug: post.slug,
       excerpt: post.excerpt,
-      content: post.content
+      content: post.content,
+      seo_title: post.seo_title || "",
+      seo_description: post.seo_description || "",
+      focus_keyword: post.focus_keyword || "",
+      cover_image_url: post.cover_image_url || "",
+      cover_image_alt: post.cover_image_alt || "",
+      canonical_url: post.canonical_url || "",
+      is_indexable: post.is_indexable,
+      faq: post.faq || []
     });
     setSlugTouched(true);
     setPreview(false);
@@ -109,9 +184,80 @@ export default function SuperBlogPage() {
     });
   }
 
+  async function saveAuthor() {
+    if (!authorDraft.name.trim()) {
+      toast.push("نام نویسنده را وارد کنید", "err");
+      return;
+    }
+    setAuthorSaving(true);
+    try {
+      const saved = await api<BlogAuthor>("/blog/admin/author", {
+        method: "PUT",
+        platform: true,
+        body: JSON.stringify({
+          ...authorDraft,
+          name: authorDraft.name.trim(),
+          same_as: authorDraft.same_as.map((url) => url.trim()).filter(Boolean)
+        })
+      });
+      setAuthorDraft(saved);
+      toast.push("پروفایل نویسنده ذخیره شد", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "ذخیره پروفایل ناموفق بود", "err");
+    } finally {
+      setAuthorSaving(false);
+    }
+  }
+
+  async function uploadAuthorAvatar(file?: File) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      toast.push("فقط تصویر PNG، JPG، WebP یا GIF مجاز است", "err");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.push("حجم تصویر بیش از ۲ مگابایت است", "err");
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const result = await api<{ avatar_url: string }>("/blog/admin/author/avatar", {
+        method: "POST",
+        platform: true,
+        body: form
+      });
+      const next = { ...authorDraft, avatar_url: result.avatar_url };
+      setAuthorDraft(next);
+      toast.push("تصویر نویسنده به‌روزرسانی شد", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "بارگذاری تصویر ناموفق بود", "err");
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
+  async function removeAuthorAvatar() {
+    setAvatarUploading(true);
+    try {
+      await api("/blog/admin/author/avatar", { method: "DELETE", platform: true });
+      setAuthorDraft((current) => ({ ...current, avatar_url: "" }));
+      toast.push("تصویر نویسنده حذف شد", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "حذف تصویر ناموفق بود", "err");
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
   async function save(status: BlogPost["status"]) {
     if (!draft.title.trim()) {
       toast.push("عنوان مطلب را وارد کنید", "err");
+      return;
+    }
+    if (draft.faq.some((item) => !item.question.trim() || !item.answer.trim())) {
+      toast.push("برای هر پرسش متداول، پرسش و پاسخ را کامل کنید یا آن را حذف کنید", "err");
       return;
     }
     if (status === "published" && !draft.content.trim()) {
@@ -161,11 +307,129 @@ export default function SuperBlogPage() {
       title="مدیریت وبلاگ"
       sub="نوشتن و انتشار مطالب بیدار"
       actions={
-        <Link href="/blog" className="btn secondary sm" target="_blank">
-          مشاهده وبلاگ
-        </Link>
+        <div className="super-blog-header-actions">
+          <Link href="/blog" className="btn secondary sm" target="_blank">
+            مشاهده وبلاگ
+          </Link>
+          <Link href="/sitemap.xml" className="btn secondary sm" target="_blank">
+            نقشه سایت
+          </Link>
+        </div>
       }
     >
+      <section className="super-blog-profile" aria-labelledby="blog-author-heading">
+        <div className="super-blog-profile-head">
+          <div>
+            <h2 id="blog-author-heading">پروفایل نویسنده</h2>
+            <p>این مشخصات در صفحه مقاله و داده‌های ساختاریافته گوگل نمایش داده می‌شود.</p>
+          </div>
+          <Button
+            loading={authorSaving}
+            disabled={authorLoading}
+            onClick={() => void saveAuthor()}
+          >
+            ذخیره پروفایل
+          </Button>
+        </div>
+        <div className="super-blog-profile-grid">
+          <div className="super-blog-author-picture">
+            {authorDraft.avatar_url ? (
+              <img src={mediaUrl(authorDraft.avatar_url)} alt={authorDraft.name} />
+            ) : (
+              <span>{authorDraft.name.trim().slice(0, 1) || "ب"}</span>
+            )}
+            <label className="btn secondary sm">
+              {avatarUploading ? "در حال بارگذاری…" : "انتخاب تصویر"}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                disabled={avatarUploading}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  void uploadAuthorAvatar(file);
+                }}
+              />
+            </label>
+            {authorDraft.avatar_url ? (
+              <button
+                type="button"
+                className="super-blog-delete"
+                disabled={avatarUploading}
+                onClick={() => void removeAuthorAvatar()}
+              >
+                حذف تصویر
+              </button>
+            ) : null}
+            <small>PNG، JPG، WebP یا GIF — حداکثر ۲ مگابایت</small>
+          </div>
+          <div className="super-blog-profile-fields">
+            <label className="super-blog-field">
+              نام نویسنده
+              <input
+                value={authorDraft.name}
+                maxLength={120}
+                onChange={(event) => setAuthorDraft((current) => ({ ...current, name: event.target.value }))}
+                placeholder="نام و نام خانوادگی"
+              />
+            </label>
+            <label className="super-blog-field">
+              عنوان یا تخصص
+              <input
+                value={authorDraft.job_title}
+                maxLength={160}
+                onChange={(event) => setAuthorDraft((current) => ({ ...current, job_title: event.target.value }))}
+                placeholder="برای مثال: نویسنده حوزه فروش و CRM"
+              />
+            </label>
+            <label className="super-blog-field">
+              معرفی کوتاه
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={authorDraft.bio}
+                onChange={(event) => setAuthorDraft((current) => ({ ...current, bio: event.target.value }))}
+                placeholder="درباره نویسنده و تجربه او"
+              />
+            </label>
+            <div className="super-blog-author-links">
+              <label className="super-blog-field">
+                وب‌سایت
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={authorDraft.website}
+                  onChange={(event) => setAuthorDraft((current) => ({ ...current, website: event.target.value }))}
+                  placeholder="https://example.com"
+                />
+              </label>
+              <label className="super-blog-field">
+                ایمیل عمومی
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={authorDraft.email}
+                  onChange={(event) => setAuthorDraft((current) => ({ ...current, email: event.target.value }))}
+                  placeholder="editor@example.com"
+                />
+              </label>
+            </div>
+            <label className="super-blog-field">
+              شبکه‌های اجتماعی (هر نشانی در یک خط)
+              <textarea
+                rows={2}
+                dir="ltr"
+                value={authorDraft.same_as.join("\n")}
+                onChange={(event) =>
+                  setAuthorDraft((current) => ({ ...current, same_as: event.target.value.split("\n") }))
+                }
+                placeholder={"https://www.linkedin.com/in/...\nhttps://x.com/..."}
+              />
+            </label>
+          </div>
+        </div>
+      </section>
+
       <div className="super-blog-layout">
         <aside className="super-blog-posts" aria-label="مطالب وبلاگ">
           <div className="super-blog-posts-head">
@@ -243,6 +507,155 @@ export default function SuperBlogPage() {
               maxLength={1200}
             />
           </label>
+
+          <details className="super-blog-seo" open>
+            <summary>تنظیمات SEO و نمایش در شبکه‌های اجتماعی</summary>
+            <div className="super-blog-seo-fields">
+              <label className="super-blog-field">
+                عنوان موتور جست‌وجو
+                <input
+                  value={draft.seo_title}
+                  maxLength={240}
+                  onChange={(event) => setDraft((current) => ({ ...current, seo_title: event.target.value }))}
+                  placeholder={draft.title || "عنوانی که گوگل و شبکه‌های اجتماعی نمایش می‌دهند"}
+                />
+                <small>{draft.seo_title.length || draft.title.length}/۶۰ کاراکتر پیشنهادی</small>
+              </label>
+              <label className="super-blog-field">
+                توضیحات موتور جست‌وجو
+                <textarea
+                  rows={2}
+                  value={draft.seo_description}
+                  maxLength={320}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, seo_description: event.target.value }))
+                  }
+                  placeholder={draft.excerpt || "خلاصه دقیق و مفید مقاله برای نتایج جست‌وجو"}
+                />
+                <small>{draft.seo_description.length || draft.excerpt.length}/۱۶۰ کاراکتر پیشنهادی</small>
+              </label>
+              <label className="super-blog-field">
+                عبارت کلیدی اصلی
+                <input
+                  value={draft.focus_keyword}
+                  maxLength={120}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, focus_keyword: event.target.value }))
+                  }
+                  placeholder="عبارتی که مقاله برای آن نوشته شده"
+                />
+              </label>
+              <label className="super-blog-field">
+                تصویر شاخص (نشانی عمومی)
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={draft.cover_image_url}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, cover_image_url: event.target.value }))
+                  }
+                  placeholder="https://..."
+                />
+              </label>
+              <label className="super-blog-field">
+                متن جایگزین تصویر
+                <input
+                  value={draft.cover_image_alt}
+                  maxLength={240}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, cover_image_alt: event.target.value }))
+                  }
+                  placeholder="توضیح روشن تصویر برای دسترس‌پذیری و جست‌وجو"
+                />
+              </label>
+              <label className="super-blog-field">
+                نشانی canonical (اختیاری)
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={draft.canonical_url}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, canonical_url: event.target.value }))
+                  }
+                  placeholder="خالی بگذارید تا نشانی همین مقاله استفاده شود"
+                />
+              </label>
+              <label className="super-blog-indexable">
+                <input
+                  type="checkbox"
+                  checked={draft.is_indexable}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, is_indexable: event.target.checked }))
+                  }
+                />
+                اجازه نمایش این مقاله در نتایج جست‌وجو و sitemap
+              </label>
+            </div>
+            <div className="super-blog-faq">
+              <div className="super-blog-faq-head">
+                <div>
+                  <strong>پرسش و پاسخ مقاله</strong>
+                  <small>پاسخ‌های کوتاه و دقیق برای خواننده و موتورهای پاسخ‌گو (AEO).</small>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setDraft((current) => ({ ...current, faq: [...current.faq, { question: "", answer: "" }] }))
+                  }
+                >
+                  افزودن پرسش
+                </Button>
+              </div>
+              {draft.faq.map((item, index) => (
+                <div className="super-blog-faq-item" key={index}>
+                  <label className="super-blog-field">
+                    پرسش
+                    <input
+                      value={item.question}
+                      maxLength={240}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          faq: current.faq.map((faq, i) =>
+                            i === index ? { ...faq, question: event.target.value } : faq
+                          )
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="super-blog-field">
+                    پاسخ
+                    <textarea
+                      rows={2}
+                      maxLength={2000}
+                      value={item.answer}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          faq: current.faq.map((faq, i) =>
+                            i === index ? { ...faq, answer: event.target.value } : faq
+                          )
+                        }))
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="super-blog-delete"
+                    onClick={() =>
+                      setDraft((current) => ({
+                        ...current,
+                        faq: current.faq.filter((_, i) => i !== index)
+                      }))
+                    }
+                  >
+                    حذف پرسش
+                  </button>
+                </div>
+              ))}
+            </div>
+          </details>
 
           {!preview ? (
             <>

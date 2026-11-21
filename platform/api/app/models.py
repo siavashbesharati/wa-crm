@@ -163,10 +163,33 @@ class BlogPost(Base):
     slug: Mapped[str] = mapped_column(String(240), unique=True, index=True)
     excerpt: Mapped[str] = mapped_column(Text, default="")
     content: Mapped[str] = mapped_column(Text, default="")
+    seo_title: Mapped[str] = mapped_column(String(240), default="")
+    seo_description: Mapped[str] = mapped_column(String(320), default="")
+    focus_keyword: Mapped[str] = mapped_column(String(120), default="")
+    cover_image_url: Mapped[str] = mapped_column(Text, default="")
+    cover_image_alt: Mapped[str] = mapped_column(String(240), default="")
+    canonical_url: Mapped[str] = mapped_column(Text, default="")
+    is_indexable: Mapped[bool] = mapped_column(Boolean, default=True)
+    faq: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class BlogAuthorProfile(Base):
+    __tablename__ = "blog_author_profiles"
+
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="تیم بیدار")
+    job_title: Mapped[str] = mapped_column(String(160), default="")
+    bio: Mapped[str] = mapped_column(Text, default="")
+    website: Mapped[str] = mapped_column(String(500), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    same_as: Mapped[list] = mapped_column(JSON, default=list)
+    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    avatar_mime: Mapped[str] = mapped_column(String(120), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
 class PricingPlan(Base):

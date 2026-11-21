@@ -12,6 +12,11 @@ export const metadata: Metadata = {
   verification: {
     google: "G5wWGUDTCl8qJ89bBk7E9ZMh_ZJsE6uYshGemSItNFE"
   },
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false }
+  },
   manifest: "/favicons/site.webmanifest?v=20261122",
   appleWebApp: {
     capable: true,

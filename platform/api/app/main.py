@@ -140,6 +140,31 @@ def _ensure_db_columns() -> None:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN avatar_updated_at {stamp_type}"))
             if "updated_at" not in cols:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN updated_at {stamp_type}"))
+    if "blog_posts" in tables:
+        cols = {c["name"] for c in insp.get_columns("blog_posts")}
+        with engine.begin() as conn:
+            if "seo_title" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN seo_title VARCHAR(240) DEFAULT ''"))
+            if "seo_description" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN seo_description VARCHAR(320) DEFAULT ''"))
+            if "focus_keyword" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN focus_keyword VARCHAR(120) DEFAULT ''"))
+            if "cover_image_url" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN cover_image_url TEXT DEFAULT ''"))
+            if "cover_image_alt" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN cover_image_alt VARCHAR(240) DEFAULT ''"))
+            if "canonical_url" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN canonical_url TEXT DEFAULT ''"))
+            if "is_indexable" not in cols:
+                default_indexable = "TRUE" if engine.dialect.name == "postgresql" else "1"
+                conn.execute(
+                    text(
+                        "ALTER TABLE blog_posts ADD COLUMN "
+                        f"is_indexable BOOLEAN NOT NULL DEFAULT {default_indexable}"
+                    )
+                )
+            if "faq" not in cols:
+                conn.execute(text("ALTER TABLE blog_posts ADD COLUMN faq JSON DEFAULT '[]'"))
     if "leads" in tables:
         cols = {c["name"] for c in insp.get_columns("leads")}
         with engine.begin() as conn:
