@@ -371,7 +371,16 @@ export default function TasksBoardPage() {
         <PageLoading />
       ) : (
         <div className="task-board">
+
           <div className="task-board-filters">
+            <button
+              type="button"
+              className=" btn"
+              aria-label="وظیفه جدید"
+              onClick={() => setCreateOpen(true)}
+            >
+               افزودن تسک جدید 
+            </button>
             <label>
               اسپرینت
               <SearchSelect
@@ -474,142 +483,134 @@ export default function TasksBoardPage() {
                 پاک برچسب ({tagLabel(tagFilter)})
               </button>
             ) : null}
-            <button
-              type="button"
-              className="icon-btn task-add-btn"
-              aria-label="وظیفه جدید"
-              onClick={() => setCreateOpen(true)}
-            >
-              +
-            </button>
+
           </div>
 
           <div className="pipeline">
-              {TASK_STATUSES.map((status) => {
-                const items = tasksInStatus(filtered, status);
-                return (
-                  <div
-                    key={status}
-                    className={`pipeline-col ${overStatus === status && !overCardId ? "drag-over" : ""}`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setOverStatus(status);
-                      setOverCardId(null);
-                    }}
-                    onDragLeave={() => {
-                      setOverStatus((s) => (s === status ? null : s));
-                      setOverCardId(null);
-                    }}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      const id = e.dataTransfer.getData("text/task-id") || dragId;
-                      const targetId = overCardId;
-                      const insertBefore = dropBefore;
-                      resetDragState();
-                      if (id) {
-                        await applyBoardDrop(id, status, targetId, insertBefore);
-                      }
-                    }}
-                  >
-                    <div className="pipeline-col-head">
-                      <h3>
-                        <span className={`stage-dot ${TASK_STATUS_DOT[status] || "new"}`} />
-                        {TASK_STATUS_LABELS[status]}
-                      </h3>
-                      <span className="col-count">{items.length}</span>
-                    </div>
-                    {items.length === 0 ? (
-                      <p className="hint" style={{ margin: "8px 4px" }}>
-                        خالی
-                      </p>
-                    ) : null}
-                    {items.map((t) => {
-                      const assignee = members.find((m) => m.user_id === t.assignee_id);
-                      const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
-                      const isDropTarget = overCardId === t.id;
-                      return (
-                        <div
-                          key={t.id}
-                          className={`pipeline-card ${dragId === t.id ? "dragging" : ""}${
-                            isDropTarget ? (dropBefore ? " drop-before" : " drop-after") : ""
-                          }`}
-                          draggable={!busy}
-                          onDragStart={(e) => {
-                            dragMovedRef.current = false;
-                            setDragId(t.id);
-                            e.dataTransfer.setData("text/task-id", t.id);
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onDrag={(e) => {
-                            if (e.clientX !== 0 || e.clientY !== 0) {
-                              dragMovedRef.current = true;
-                            }
-                          }}
-                          onDragOver={(e) => handleCardDragOver(e, status, t.id)}
-                          onDrop={async (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const id = e.dataTransfer.getData("text/task-id") || dragId;
-                            resetDragState();
-                            if (id && id !== t.id) {
-                              await applyBoardDrop(id, status, t.id, dropBefore);
-                            }
-                          }}
-                          onDragEnd={resetDragState}
-                          onClick={() => {
-                            if (dragMovedRef.current) return;
-                            openTask(t);
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              openTask(t);
-                            }
-                          }}
-                        >
-                          <div className="work-item-card-top">
-                            <PriorityChip priority={t.priority} />
-                            {t.story_points ? (
-                              <span className="work-item-sp">{t.story_points} SP</span>
-                            ) : null}
-                          </div>
-                          <p className="card-title">{t.title}</p>
-                          <div className="card-meta">
-                            {lead && contactFilter !== lead.id ? (
-                              <Badge tone="accent">{lead.name}</Badge>
-                            ) : null}
-                            {isSetupChannelTask(t) ? <Badge tone="accent">راه‌اندازی</Badge> : null}
-                            {t.due_at ? (
-                              <Badge tone={dueIsPast(t.due_at) ? "danger" : "accent"}>
-                                {formatJalali(t.due_at)}
-                              </Badge>
-                            ) : null}
-                            {(t.tags || []).slice(0, 2).map((tag) => (
-                              <span key={tag} className="tag-chip tag-chip--static">
-                                {tag}
-                              </span>
-                            ))}
-                            {t.message ? <Badge>{t.message.slice(0, 42)}</Badge> : null}
-                          </div>
-                          <div className="card-foot">
-                            {assignee ? (
-                              <MemberAvatar member={assignee} />
-                            ) : (
-                              <span className="hint" style={{ fontSize: 11 }}>
-                                بدون ارجاع
-                              </span>
-                            )}
-                            <WorkItemStats task={t} />
-                          </div>
-                        </div>
-                      );
-                    })}
+            {TASK_STATUSES.map((status) => {
+              const items = tasksInStatus(filtered, status);
+              return (
+                <div
+                  key={status}
+                  className={`pipeline-col ${overStatus === status && !overCardId ? "drag-over" : ""}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setOverStatus(status);
+                    setOverCardId(null);
+                  }}
+                  onDragLeave={() => {
+                    setOverStatus((s) => (s === status ? null : s));
+                    setOverCardId(null);
+                  }}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    const id = e.dataTransfer.getData("text/task-id") || dragId;
+                    const targetId = overCardId;
+                    const insertBefore = dropBefore;
+                    resetDragState();
+                    if (id) {
+                      await applyBoardDrop(id, status, targetId, insertBefore);
+                    }
+                  }}
+                >
+                  <div className="pipeline-col-head">
+                    <h3>
+                      <span className={`stage-dot ${TASK_STATUS_DOT[status] || "new"}`} />
+                      {TASK_STATUS_LABELS[status]}
+                    </h3>
+                    <span className="col-count">{items.length}</span>
                   </div>
-                );
-              })}
-            </div>
+                  {items.length === 0 ? (
+                    <p className="hint" style={{ margin: "8px 4px" }}>
+                      خالی
+                    </p>
+                  ) : null}
+                  {items.map((t) => {
+                    const assignee = members.find((m) => m.user_id === t.assignee_id);
+                    const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
+                    const isDropTarget = overCardId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        className={`pipeline-card ${dragId === t.id ? "dragging" : ""}${isDropTarget ? (dropBefore ? " drop-before" : " drop-after") : ""
+                          }`}
+                        draggable={!busy}
+                        onDragStart={(e) => {
+                          dragMovedRef.current = false;
+                          setDragId(t.id);
+                          e.dataTransfer.setData("text/task-id", t.id);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDrag={(e) => {
+                          if (e.clientX !== 0 || e.clientY !== 0) {
+                            dragMovedRef.current = true;
+                          }
+                        }}
+                        onDragOver={(e) => handleCardDragOver(e, status, t.id)}
+                        onDrop={async (e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const id = e.dataTransfer.getData("text/task-id") || dragId;
+                          resetDragState();
+                          if (id && id !== t.id) {
+                            await applyBoardDrop(id, status, t.id, dropBefore);
+                          }
+                        }}
+                        onDragEnd={resetDragState}
+                        onClick={() => {
+                          if (dragMovedRef.current) return;
+                          openTask(t);
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openTask(t);
+                          }
+                        }}
+                      >
+                        <div className="work-item-card-top">
+                          <PriorityChip priority={t.priority} />
+                          {t.story_points ? (
+                            <span className="work-item-sp">{t.story_points} SP</span>
+                          ) : null}
+                        </div>
+                        <p className="card-title">{t.title}</p>
+                        <div className="card-meta">
+                          {lead && contactFilter !== lead.id ? (
+                            <Badge tone="accent">{lead.name}</Badge>
+                          ) : null}
+                          {isSetupChannelTask(t) ? <Badge tone="accent">راه‌اندازی</Badge> : null}
+                          {t.due_at ? (
+                            <Badge tone={dueIsPast(t.due_at) ? "danger" : "accent"}>
+                              {formatJalali(t.due_at)}
+                            </Badge>
+                          ) : null}
+                          {(t.tags || []).slice(0, 2).map((tag) => (
+                            <span key={tag} className="tag-chip tag-chip--static">
+                              {tag}
+                            </span>
+                          ))}
+                          {t.message ? <Badge>{t.message.slice(0, 42)}</Badge> : null}
+                        </div>
+                        <div className="card-foot">
+                          {assignee ? (
+                            <MemberAvatar member={assignee} />
+                          ) : (
+                            <span className="hint" style={{ fontSize: 11 }}>
+                              بدون ارجاع
+                            </span>
+                          )}
+                          <WorkItemStats task={t} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
