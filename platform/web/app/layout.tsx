@@ -9,6 +9,9 @@ export const metadata: Metadata = {
   applicationName: "bidar",
   description: "بیدار — پلتفرم چندکاناله CRM واتساپ و دیوار",
   metadataBase: new URL("https://bidar-app.ir"),
+  verification: {
+    google: "G5wWGUDTCl8qJ89bBk7E9ZMh_ZJsE6uYshGemSItNFE"
+  },
   manifest: "/favicons/site.webmanifest?v=20261122",
   appleWebApp: {
     capable: true,
