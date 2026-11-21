@@ -3375,12 +3375,14 @@ a.btn.wizard-btn:hover {
 .chat-row.active { background: var(--wa-active); }
 .chat-contact-menu {
   position: fixed;
+  left: 1286px;
+  top: 183px;
   z-index: 1100;
   width: 196px;
   padding: 6px;
   border: 1px solid var(--wa-separator);
   border-radius: 12px;
-  background: var(--wa-panel);
+  background-color: whitesmoke;
   color: var(--wa-text, #111b21);
   box-shadow: 0 12px 32px rgba(11, 20, 26, 0.22);
 }
@@ -3399,12 +3401,16 @@ a.btn.wizard-btn:hover {
   min-height: 40px;
   padding: 8px 10px;
   border: 0;
+  border-bottom: 1px solid var(--wa-separator);
   border-radius: 7px;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+.chat-contact-menu button:last-child {
+  border-bottom: 0;
 }
 .chat-contact-menu button:hover,
 .chat-contact-menu button:focus-visible {

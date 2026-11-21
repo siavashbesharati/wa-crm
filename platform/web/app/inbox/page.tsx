@@ -250,7 +250,7 @@ export default function InboxPage() {
   const [typing, setTyping] = useState(false);
   const [typingKind, setTypingKind] = useState<"composing" | "recording" | "">("");
   const [members, setMembers] = useState<Member[]>([]);
-  const [contactMenu, setContactMenu] = useState<{ thread: Thread; x: number; y: number } | null>(null);
+  const [contactMenu, setContactMenu] = useState<Thread | null>(null);
   const [taskLeadId, setTaskLeadId] = useState("");
   const [contactModalLead, setContactModalLead] = useState<Lead | null>(null);
   const [editContactOnOpen, setEditContactOnOpen] = useState(false);
@@ -417,14 +417,8 @@ export default function InboxPage() {
     }
   }
 
-  function openContactMenu(thread: Thread, x: number, y: number) {
-    const menuWidth = 196;
-    const menuHeight = 166;
-    setContactMenu({
-      thread,
-      x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8))
-    });
+  function openContactMenu(thread: Thread) {
+    setContactMenu(thread);
   }
 
   async function openContactModal(thread: Thread, edit: boolean) {
@@ -455,7 +449,7 @@ export default function InboxPage() {
       suppressClickTimer.current = window.setTimeout(() => {
         suppressNextRowClick.current = false;
       }, 1000);
-      openContactMenu(thread, clientX, clientY);
+      openContactMenu(thread);
     }, 500);
   }
 
@@ -726,7 +720,7 @@ export default function InboxPage() {
                       }}
                       onContextMenu={(event) => {
                         event.preventDefault();
-                        openContactMenu(t, event.clientX, event.clientY);
+                        openContactMenu(t);
                       }}
                       onTouchStart={(event) => onContactTouchStart(event, t)}
                       onTouchMove={onContactTouchMove}
@@ -971,17 +965,16 @@ export default function InboxPage() {
           ref={contactMenuRef}
           className="chat-contact-menu"
           role="menu"
-          aria-label={`عملیات مخاطب ${leadDisplayName(threadLead(contactMenu.thread))}`}
-          style={{ left: contactMenu.x, top: contactMenu.y }}
+          aria-label={`عملیات مخاطب ${leadDisplayName(threadLead(contactMenu))}`}
         >
           <div className="chat-contact-menu-title" dir="auto">
-            {leadDisplayName(threadLead(contactMenu.thread))}
+            {leadDisplayName(threadLead(contactMenu))}
           </div>
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              setTaskLeadId(contactMenu.thread.lead.id);
+              setTaskLeadId(contactMenu.lead.id);
               setContactMenu(null);
             }}
           >
@@ -990,14 +983,14 @@ export default function InboxPage() {
           <button
             type="button"
             role="menuitem"
-            onClick={() => void openContactModal(contactMenu.thread, true)}
+            onClick={() => void openContactModal(contactMenu, true)}
           >
             ویرایش مخاطب
           </button>
           <button
             type="button"
             role="menuitem"
-            onClick={() => void openContactModal(contactMenu.thread, false)}
+            onClick={() => void openContactModal(contactMenu, false)}
           >
             اطلاعات مخاطب
           </button>
