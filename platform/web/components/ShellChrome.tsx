@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { clearSession, getSession, logoutOrg, ORG_KEY, isNetworkErrorMessage, mediaUrl } from "@/lib/api";
 import { getCachedOrgMe, loadOrgMe } from "@/lib/me-cache";
@@ -280,8 +281,18 @@ export default function ShellChrome({
       <aside className="sidebar desktop-sidebar">
         <div className="sidebar-top">
           <div className="brand-block">
-            <div className="brand">بیدار</div>
-            <div className="brand-sub">bidar</div>
+            <Image
+              className="sidebar-brand-logo"
+              src="/favicons/android-chrome-192x192.png?v=20261122"
+              alt=""
+              width={40}
+              height={40}
+              priority
+            />
+            <div className="brand-copy">
+              <div className="brand">بیدار</div>
+              <div className="brand-sub">bidar</div>
+            </div>
           </div>
           <button
             type="button"

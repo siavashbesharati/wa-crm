@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -148,8 +149,18 @@ export default function SuperShell({
       <aside className="sidebar desktop-sidebar">
         <div className="sidebar-top">
           <div className="brand-block">
-            <div className="brand">بیدار</div>
-            <div className="brand-sub">platform</div>
+            <Image
+              className="sidebar-brand-logo"
+              src="/favicons/android-chrome-192x192.png?v=20261122"
+              alt=""
+              width={40}
+              height={40}
+              priority
+            />
+            <div className="brand-copy">
+              <div className="brand">بیدار</div>
+              <div className="brand-sub">platform</div>
+            </div>
           </div>
           <button
             type="button"

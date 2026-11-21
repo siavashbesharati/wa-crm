@@ -301,7 +301,16 @@ button, input, select, textarea {
   gap: 8px;
   padding: 4px 6px 8px;
 }
-.brand-block { min-width: 0; }
+.brand-block { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.sidebar-brand-logo {
+  display: block;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 9px;
+}
+.brand-copy { min-width: 0; }
 .brand { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
 .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; font-weight: 600; }
 .collapsed .brand-block { display: none; }

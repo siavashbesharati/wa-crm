@@ -8,22 +8,53 @@ export const metadata: Metadata = {
   title: "بیدار | bidar",
   applicationName: "bidar",
   description: "بیدار — پلتفرم چندکاناله CRM واتساپ و دیوار",
-  manifest: "/favicons/site.webmanifest",
+  metadataBase: new URL("https://bidar-app.ir"),
+  manifest: "/favicons/site.webmanifest?v=20261122",
   appleWebApp: {
     capable: true,
     title: "بیدار",
     statusBarStyle: "black-translucent"
   },
+  openGraph: {
+    type: "website",
+    locale: "fa_IR",
+    siteName: "بیدار",
+    title: "بیدار | bidar",
+    description: "بیدار — پلتفرم چندکاناله CRM واتساپ و دیوار",
+    url: "https://bidar-app.ir",
+    images: [
+      {
+        url: "/favicons/android-chrome-512x512.png?v=20261122",
+        width: 512,
+        height: 512,
+        alt: "نشان بیدار"
+      }
+    ]
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "بیدار | bidar",
+    description: "بیدار — پلتفرم چندکاناله CRM واتساپ و دیوار",
+    images: ["/favicons/android-chrome-512x512.png?v=20261122"]
+  },
   icons: {
     icon: [
-      { url: "/favicons/favicon.ico" },
-      { url: "/favicons/favicon-16x16.png", sizes: "16x16", type: "image/png" },
-      { url: "/favicons/favicon-32x32.png", sizes: "32x32", type: "image/png" },
-      { url: "/favicons/android-chrome-192x192.png", sizes: "192x192", type: "image/png" },
-      { url: "/favicons/android-chrome-512x512.png", sizes: "512x512", type: "image/png" }
+      { url: "/favicon.ico?v=20261122" },
+      { url: "/favicons/favicon-16x16.png?v=20261122", sizes: "16x16", type: "image/png" },
+      { url: "/favicons/favicon-32x32.png?v=20261122", sizes: "32x32", type: "image/png" },
+      {
+        url: "/favicons/android-chrome-192x192.png?v=20261122",
+        sizes: "192x192",
+        type: "image/png"
+      },
+      {
+        url: "/favicons/android-chrome-512x512.png?v=20261122",
+        sizes: "512x512",
+        type: "image/png"
+      }
     ],
-    apple: [{ url: "/favicons/apple-touch-icon.png", sizes: "180x180" }],
-    shortcut: "/favicons/favicon.ico"
+    apple: [{ url: "/favicons/apple-touch-icon.png?v=20261122", sizes: "180x180" }],
+    shortcut: "/favicon.ico?v=20261122"
   }
 };
 
