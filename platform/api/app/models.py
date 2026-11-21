@@ -155,6 +155,20 @@ class PlatformSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
+class BlogPost(Base):
+    __tablename__ = "blog_posts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    title: Mapped[str] = mapped_column(String(240))
+    slug: Mapped[str] = mapped_column(String(240), unique=True, index=True)
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class PricingPlan(Base):
     """Editable subscription plans (super-admin managed)."""
 

@@ -33,6 +33,7 @@ from app.routers import (
     whatsapp,
     bale_connector,
     bale_pair,
+    blog,
 )
 from app.services.sse_hub import sse_hub
 
@@ -88,6 +89,7 @@ ROUTERS = [
     divar_connector.router,
     bale_pair.router,
     bale_connector.router,
+    blog.router,
 ]
 
 

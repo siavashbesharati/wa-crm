@@ -22,7 +22,8 @@ import {
   IconPeople,
   IconSettings,
   IconSpark,
-  IconSupport
+  IconSupport,
+  IconWiki
 } from "@/components/ui/Icons";
 
 const PRIMARY = [
@@ -37,6 +38,7 @@ const MORE = [
   { href: "/super/sms-templates", label: "قالب پیامک", Icon: IconInbox },
   { href: "/super/ai", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/super/ai-playground", label: "زمین‌بازی AI", Icon: IconSpark },
+  { href: "/super/blog", label: "وبلاگ", Icon: IconWiki },
   { href: "/super/system", label: "سیستم", Icon: IconSettings }
 ] as const;
 

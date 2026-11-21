@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, clearSession, getSession, saveSession, isNetworkErrorMessage } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
@@ -223,6 +224,7 @@ export default function BusinessLoginPage() {
       ref={layoutRef}
       variant="business"
       brand="بیدار"
+      footer={<Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>}
     >
       <div key={entering ? "entering" : step} className={`auth-flow ${shake ? "is-shake" : ""}`}>
         {entering ? (
