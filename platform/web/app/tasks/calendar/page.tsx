@@ -313,6 +313,13 @@ export default function TasksCalendarPage() {
               <strong>{fa(day)}</strong>
               <span>{PERSIAN_MONTHS[month - 1]} {fa(year)}</span>
               {isToday ? <span className="task-calendar-today-label">امروز</span> : null}
+              <button
+                type="button"
+                className="btn task-calendar-add-task"
+                onClick={() => openCreate(selectedDate)}
+              >
+                افزودن وظیفه
+              </button>
             </div>
             {currentTasks.length ? (
               <div className="task-calendar-day-list">
