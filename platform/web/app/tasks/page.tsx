@@ -9,9 +9,8 @@ import { Badge } from "@/components/ui/Card";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { LeadModal } from "@/components/crm/LeadModal";
-import { PersianDateField } from "@/components/ui/PersianDateField";
+import { TaskFilters } from "@/components/crm/TaskFilters";
 import { PageLoading } from "@/components/ui/Spinner";
-import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
 import { useMutation } from "@/lib/useApi";
@@ -32,12 +31,9 @@ import {
   taskKey,
   tagLabel,
   leadDisplayName,
-  leadPhone,
-  initials,
   activeSprintId,
   setupTaskHref,
   isSetupChannelTask,
-  leadHref,
   type CrmTask,
   type CrmSprint,
   type Lead,
@@ -214,34 +210,13 @@ export default function TasksBoardPage() {
 
   const tagOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const l of leads) {
-      for (const t of l.tags || []) {
-        if (t) set.add(t);
+    for (const task of tasks) {
+      for (const tag of task.lead_tags || []) {
+        if (tag) set.add(tag);
       }
     }
     return Array.from(set).sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "fa"));
-  }, [leads]);
-
-  function leadMeta(value: string) {
-    const lead = leads.find((item) => item.id === value);
-    if (!lead) return undefined;
-    return {
-      avatar: mediaUrl(lead.avatar_url) || undefined,
-      initial: initials(leadDisplayName(lead)),
-      hint: leadPhone(lead)
-    };
-  }
-
-  function memberMeta(value: string) {
-    const target = value === "__me__" ? meId : value;
-    const member = members.find((item) => item.user_id === target);
-    if (!member) return undefined;
-    return {
-      avatar: mediaUrl(member.avatar_url) || undefined,
-      initial: initials(memberLabel(member)),
-      hint: member.phone
-    };
-  }
+  }, [tasks]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -372,119 +347,36 @@ export default function TasksBoardPage() {
       ) : (
         <div className="task-board">
 
-          <div className="task-board-filters">
-            <button
-              type="button"
-              className=" btn"
-              aria-label="وظیفه جدید"
-              onClick={() => setCreateOpen(true)}
-            >
-               افزودن تسک جدید 
-            </button>
-            <label>
-              اسپرینت
-              <SearchSelect
-                value={sprintFilter || ""}
-                onChange={setSprintFilter}
-                placeholder="همه اسپرینت‌ها"
-                ariaLabel="اسپرینت"
-              >
-                <option value="">همه اسپرینت‌ها</option>
-                <option value="__none__">بدون اسپرینت</option>
-                {sprints.map((sprint) => (
-                  <option key={sprint.id} value={sprint.id}>
-                    {sprint.title}
-                  </option>
-                ))}
-              </SearchSelect>
-            </label>
-            <PersianDateField value={dueFilter} onChange={setDueFilter} />
-            <label>
-              مخاطب مرتبط
-              <SearchSelect
-                value={contactFilter}
-                onChange={setContactFilter}
-                placeholder="همه مخاطبین"
-                ariaLabel="مخاطب مرتبط"
-                optionMeta={leadMeta}
-              >
-                <option value="">همه مخاطبین</option>
-                <option value="__none__">بدون مخاطب</option>
-                {leads.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {leadDisplayName(l)}
-                  </option>
-                ))}
-              </SearchSelect>
-            </label>
-            <label>
-              ارجاع به
-              <SearchSelect
-                value={assigneeFilter}
-                onChange={setAssigneeFilter}
-                placeholder="همه افراد"
-                ariaLabel="ارجاع به"
-                optionMeta={memberMeta}
-              >
-                <option value="">همه افراد</option>
-                <option value="__me__">فقط من</option>
-                <option value="__none__">بدون مسئول</option>
-                {members
-                  .filter((m) => m.user_id !== meId)
-                  .map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {memberLabel(m)}
-                    </option>
-                  ))}
-              </SearchSelect>
-            </label>
-            <label>
-              برچسب
-              <SearchSelect
-                value={tagFilter}
-                onChange={setTagFilter}
-                placeholder="همه برچسب‌ها"
-                ariaLabel="برچسب"
-              >
-                <option value="">همه برچسب‌ها</option>
-                {tagOptions.map((t) => (
-                  <option key={t} value={t}>
-                    {tagLabel(t)}
-                  </option>
-                ))}
-              </SearchSelect>
-            </label>
-            <label>
-              اولویت
-              <SearchSelect
-                value={priorityFilter}
-                onChange={setPriorityFilter}
-                placeholder="همه اولویت‌ها"
-                ariaLabel="اولویت"
-              >
-                <option value="">همه اولویت‌ها</option>
-                <option value="1">بحرانی</option>
-                <option value="2">بالا</option>
-                <option value="3">متوسط</option>
-                <option value="4">پایین</option>
-              </SearchSelect>
-            </label>
-            {selectedContact ? (
-              <Link className="btn secondary sm" href={leadHref(selectedContact.id)}>
-                کارت مخاطب
-              </Link>
-            ) : null}
-            {tagFilter ? (
-              <button
-                type="button"
-                className="btn secondary sm"
-                onClick={() => setTagFilter("")}
-              >
-                پاک برچسب ({tagLabel(tagFilter)})
-              </button>
-            ) : null}
-
-          </div>
+          <TaskFilters
+            sprints={sprints}
+            members={members}
+            meId={meId}
+            tagOptions={tagOptions}
+            sprintFilter={sprintFilter}
+            setSprintFilter={setSprintFilter}
+            dueFilter={dueFilter}
+            setDueFilter={setDueFilter}
+            contactFilter={contactFilter}
+            setContactFilter={setContactFilter}
+            selectedLead={
+              selectedContact
+                ? {
+                    id: selectedContact.id,
+                    name: selectedContact.name,
+                    phone: selectedContact.phone,
+                    avatar_url: selectedContact.avatar_url,
+                    source_channel: selectedContact.source_channel
+                  }
+                : null
+            }
+            tagFilter={tagFilter}
+            setTagFilter={setTagFilter}
+            priorityFilter={priorityFilter}
+            setPriorityFilter={setPriorityFilter}
+            assigneeFilter={assigneeFilter}
+            setAssigneeFilter={setAssigneeFilter}
+            onAddTask={() => setCreateOpen(true)}
+          />
 
           <div className="pipeline">
             {TASK_STATUSES.map((status) => {

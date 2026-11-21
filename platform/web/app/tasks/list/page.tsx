@@ -9,8 +9,8 @@ import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
-import { LeadSearchSelect } from "@/components/crm/LeadSearchSelect";
-import { api, mediaUrl } from "@/lib/api";
+import { TaskFilters } from "@/components/crm/TaskFilters";
+import { api } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
 import { useToast } from "@/components/ui/Toast";
 import { formatJalali } from "@/lib/jalali";
@@ -18,21 +18,17 @@ import {
   TaskViewToggle,
   TASK_STATUS_LABELS,
   memberLabel,
-  initials,
   MemberAvatar,
   tagLabel,
   tasksBoardHref,
   activeSprintId,
   setupTaskHref,
-  leadHref,
   type CrmTask,
   type CrmSprint,
   type LeadChoice,
   type Member
 } from "@/components/crm/shared";
-import { SearchSelect } from "@/components/ui/SearchSelect";
 import { PriorityChip, WorkItemStats } from "@/components/crm/workItems";
-import { PersianDateField } from "@/components/ui/PersianDateField";
 
 function sameCalendarDay(a: string | null | undefined, b: string | null | undefined) {
   if (!a || !b) return false;
@@ -140,17 +136,6 @@ export default function TasksListPage() {
     return Array.from(set).sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "fa"));
   }, [tasks]);
 
-  function memberMeta(value: string) {
-    const target = value === "__me__" ? meId : value;
-    const member = members.find((item) => item.user_id === target);
-    if (!member) return undefined;
-    return {
-      avatar: mediaUrl(member.avatar_url) || undefined,
-      initial: initials(memberLabel(member)),
-      hint: member.phone
-    };
-  }
-
   const visible = useMemo(() => {
     return tasks.filter((t) => {
       if (contactFilter === "__none__") {
@@ -198,14 +183,6 @@ export default function TasksListPage() {
       sub="کارهای پیگیری — می‌توانید هر وظیفه را به یک مخاطب وصل کنید"
       actions={
         <div className="task-toolbar">
-          <button
-            type="button"
-            className="icon-btn btn"
-            aria-label="وظیفه جدید"
-            onClick={() => setCreateOpen(true)}
-          >
-            +
-          </button>
           <TaskViewToggle
             mode="list"
             leadId={contactFilter || null}
@@ -222,94 +199,27 @@ export default function TasksListPage() {
         <PageLoading />
       ) : (
         <>
-          <div className="task-list-filters">
-            <label>
-              اسپرینت
-              <SearchSelect
-                value={sprintFilter || ""}
-                onChange={setSprintFilter}
-                placeholder="همه اسپرینت‌ها"
-                ariaLabel="اسپرینت"
-              >
-                <option value="">همه اسپرینت‌ها</option>
-                <option value="__none__">بدون اسپرینت</option>
-                {sprints.map((sprint) => (
-                  <option key={sprint.id} value={sprint.id}>
-                    {sprint.title}
-                  </option>
-                ))}
-              </SearchSelect>
-            </label>
-            <PersianDateField value={dueFilter} onChange={setDueFilter} label="سررسید" />
-            <label>
-              مخاطب مرتبط
-              <LeadSearchSelect
-                value={contactFilter}
-                onChange={setContactFilter}
-                onSelected={setContactLead}
-                mode="filter"
-                placeholder="همه مخاطبین"
-                ariaLabel="مخاطب مرتبط"
-              />
-            </label>
-            <label>
-              ارجاع به
-              <SearchSelect
-                value={assigneeFilter}
-                onChange={setAssigneeFilter}
-                placeholder="همه افراد"
-                ariaLabel="ارجاع به"
-                optionMeta={memberMeta}
-              >
-                <option value="">همه افراد</option>
-                <option value="__me__">فقط من</option>
-                <option value="__none__">بدون مسئول</option>
-                {members
-                  .filter((m) => m.user_id !== meId)
-                  .map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {memberLabel(m)}
-                    </option>
-                  ))}
-              </SearchSelect>
-            </label>
-            <label>
-              برچسب
-              <SearchSelect
-                value={tagFilter}
-                onChange={setTagFilter}
-                placeholder="همه برچسب‌ها"
-                ariaLabel="برچسب"
-              >
-                <option value="">همه برچسب‌ها</option>
-                {tagOptions.map((t) => (
-                  <option key={t} value={t}>
-                    {tagLabel(t)}
-                  </option>
-                ))}
-              </SearchSelect>
-            </label>
-            <label>
-              اولویت
-              <SearchSelect
-                value={priorityFilter}
-                onChange={setPriorityFilter}
-                placeholder="همه اولویت‌ها"
-                ariaLabel="اولویت"
-              >
-                <option value="">همه اولویت‌ها</option>
-                <option value="1">بحرانی</option>
-                <option value="2">بالا</option>
-                <option value="3">متوسط</option>
-                <option value="4">پایین</option>
-              </SearchSelect>
-            </label>
-            {tagFilter ? (
-              <button type="button" className="btn secondary sm" onClick={() => setTagFilter("")}>
-                پاک برچسب
-              </button>
-            ) : null}
-          </div>
+          <TaskFilters
+            sprints={sprints}
+            members={members}
+            meId={meId}
+            tagOptions={tagOptions}
+            sprintFilter={sprintFilter}
+            setSprintFilter={setSprintFilter}
+            dueFilter={dueFilter}
+            setDueFilter={setDueFilter}
+            contactFilter={contactFilter}
+            setContactFilter={setContactFilter}
+            selectedLead={contactLead}
+            setSelectedLead={setContactLead}
+            tagFilter={tagFilter}
+            setTagFilter={setTagFilter}
+            priorityFilter={priorityFilter}
+            setPriorityFilter={setPriorityFilter}
+            assigneeFilter={assigneeFilter}
+            setAssigneeFilter={setAssigneeFilter}
+            onAddTask={() => setCreateOpen(true)}
+          />
 
           {selectedContact || tagFilter ? (
             <div className="task-lead-filter-bar">
@@ -327,11 +237,6 @@ export default function TasksListPage() {
                 ) : null}
               </span>
               <div className="row-actions">
-                {selectedContact ? (
-                  <Link className="btn secondary sm" href={leadHref(selectedContact.id)}>
-                    کارت مخاطب
-                  </Link>
-                ) : null}
                 <Link className="btn secondary sm" href="/tasks/list">
                   همه وظایف
                 </Link>
