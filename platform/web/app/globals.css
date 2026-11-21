@@ -2650,7 +2650,7 @@ a.btn.wizard-btn:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px var(--task-gap);
+  gap: 10px var(--task-gap, 12px);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -2659,6 +2659,7 @@ a.btn.wizard-btn:hover {
   box-sizing: border-box;
   width: 100%;
   min-width: calc(4 * var(--task-col) + 3 * var(--task-gap));
+  margin-bottom: 15px;
 }
 .task-board .pipeline {
   box-sizing: border-box;
