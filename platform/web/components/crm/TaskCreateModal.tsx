@@ -32,6 +32,7 @@ type Props = {
   defaultSprintTitle?: string;
   defaultParentId?: string;
   defaultParentTitle?: string;
+  defaultDueAt?: string;
 };
 
 export function TaskCreateModal({
@@ -44,7 +45,8 @@ export function TaskCreateModal({
   defaultSprintId = "",
   defaultSprintTitle = "",
   defaultParentId = "",
-  defaultParentTitle = ""
+  defaultParentTitle = "",
+  defaultDueAt = ""
 }: Props) {
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
@@ -58,7 +60,7 @@ export function TaskCreateModal({
   const [remainingWork, setRemainingWork] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [startAt, setStartAt] = useState("");
-  const [dueAt, setDueAt] = useState("");
+  const [dueAt, setDueAt] = useState(defaultDueAt);
   const [files, setFiles] = useState<File[]>([]);
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [sprintOptions, setSprintOptions] = useState<CrmSprint[]>(sprints);
@@ -92,7 +94,7 @@ export function TaskCreateModal({
     setMessage("");
     setAcceptance("");
     setAssigneeId("");
-    setDueAt("");
+    setDueAt(defaultDueAt);
     setStartAt("");
     setLeadId(defaultLeadId || "");
     setSprintId(defaultSprintId || "");
@@ -102,7 +104,7 @@ export function TaskCreateModal({
     setRemainingWork("");
     setTags([]);
     setFiles([]);
-  }, [open, defaultLeadId, defaultSprintId, defaultParentId]);
+  }, [open, defaultLeadId, defaultSprintId, defaultParentId, defaultDueAt]);
 
   useEffect(() => {
     if (!open) return;

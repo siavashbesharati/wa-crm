@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
+import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { PageLoading } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
@@ -11,6 +12,7 @@ import {
   gregorianToJalali,
   jalaliMonthLength,
   jalaliToGregorian,
+  jalaliToIso,
   PERSIAN_MONTHS,
   todayJalali
 } from "@/lib/jalali";
@@ -70,6 +72,8 @@ export default function TasksCalendarPage() {
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [selectedTask, setSelectedTask] = useState<CrmTask | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createDueAt, setCreateDueAt] = useState("");
   const [selectedDate, setSelectedDate] = useState<JalaliDate | null>(null);
   const [view, setView] = useState<"month" | "day">("month");
   const [loading, setLoading] = useState(true);
@@ -175,6 +179,11 @@ export default function TasksCalendarPage() {
     setSelectedTask(task);
   }
 
+  function openCreate(date: JalaliDate) {
+    setCreateDueAt(jalaliToIso(date[0], date[1], date[2]));
+    setCreateOpen(true);
+  }
+
   if (loading || !selectedDate) {
     return (
       <Shell title="تقویم وظایف" sub="وظایف سررسیددار را در تقویم شمسی ببینید">
@@ -249,6 +258,23 @@ export default function TasksCalendarPage() {
                   className={`task-calendar-cell${inMonth ? "" : " outside"}${key === selectedDateKey ? " selected" : ""}`}
                   role="gridcell"
                   key={`${key}-${index}`}
+                  title={dayTasks.length ? `${fa(dayTasks.length)} وظیفه` : "افزودن وظیفه"}
+                  onClick={(event) => {
+                    const target = event.target;
+                    if (!(target instanceof Element)) return;
+                    if (target.closest("button, .task-calendar-more")) return;
+                    openCreate(date);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.target === event.currentTarget &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      openCreate(date);
+                    }
+                  }}
+                  tabIndex={0}
                 >
                   <button
                     type="button"
@@ -271,13 +297,9 @@ export default function TasksCalendarPage() {
                       </button>
                     ))}
                     {dayTasks.length > 3 ? (
-                      <button
-                        type="button"
-                        className="task-calendar-more"
-                        onClick={() => navigateTo(date, "day")}
-                      >
+                      <span className="task-calendar-more">
                         {fa(`+${dayTasks.length - 3} مورد دیگر`)}
-                      </button>
+                      </span>
                     ) : null}
                   </div>
                 </div>
@@ -324,6 +346,13 @@ export default function TasksCalendarPage() {
         members={members}
         onClose={() => setSelectedTask(null)}
         onChanged={() => load(false)}
+      />
+      <TaskCreateModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={() => load(false)}
+        members={members}
+        defaultDueAt={createDueAt}
       />
     </Shell>
   );
