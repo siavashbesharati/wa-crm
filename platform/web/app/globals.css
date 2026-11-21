@@ -3258,7 +3258,7 @@ a.btn.wizard-btn:hover {
   --wa-panel-2: #f0f2f5;
   --wa-chat-bg: #efeae2;
   --wa-meta: #667781;
-  --wa-separator: #e9edef;
+  --wa-separator: #0000000f;
   --wa-active: #f0f2f5;
   display: grid;
   grid-template-columns: minmax(280px, 380px) 1fr;
@@ -3402,7 +3402,6 @@ a.btn.wizard-btn:hover {
   padding: 8px 10px;
   border: 0;
   border-bottom: 1px solid var(--wa-separator);
-  border-radius: 7px;
   background: transparent;
   color: inherit;
   font: inherit;
