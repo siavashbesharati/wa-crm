@@ -455,7 +455,7 @@ export function TaskViewToggle({
   assignee,
   due
 }: {
-  mode: "list" | "board";
+  mode: "list" | "board" | "calendar";
   leadId?: string | null;
   tag?: string | null;
   sprintId?: string | null;
@@ -477,6 +477,9 @@ export function TaskViewToggle({
         className={mode === "board" ? "active" : ""}
       >
         برد کانبان
+      </Link>
+      <Link href="/tasks/calendar" className={mode === "calendar" ? "active" : ""}>
+        تقویم
       </Link>
     </div>
   );

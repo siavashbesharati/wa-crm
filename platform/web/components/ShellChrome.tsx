@@ -391,7 +391,7 @@ export default function ShellChrome({
               <h1 className="page-title">{title}</h1>
               {sub ? <p className="page-sub">{sub}</p> : null}
             </div>
-            <LiveClock />
+            <LiveClock calendarHref="/tasks/calendar" />
             <div className="topbar-end">
               {onSearch && (
                 <input
