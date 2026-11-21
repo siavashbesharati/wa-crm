@@ -12,6 +12,7 @@ import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import {
   PRIORITY_LABELS,
+  activeSprintId,
   initials,
   memberLabel,
   taskKey,
@@ -107,6 +108,12 @@ export function TaskCreateModal({
   }, [open, defaultLeadId, defaultSprintId, defaultParentId, defaultDueAt]);
 
   useEffect(() => {
+    if (open && !defaultSprintId) {
+      setSprintId((current) => current || activeSprintId(sprintOptions));
+    }
+  }, [open, defaultSprintId, sprintOptions]);
+
+  useEffect(() => {
     if (!open) return;
     let alive = true;
     (async () => {
@@ -132,6 +139,26 @@ export function TaskCreateModal({
   }, [open]);
 
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
+  const selectedSprint = sprintOptions.find((sprint) => sprint.id === sprintId);
+
+  function dateOutsideSprint(value: string) {
+    if (!value || !selectedSprint) return false;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return false;
+    const taskDate = [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0")
+    ].join("-");
+    const start = selectedSprint.starts_on?.slice(0, 10);
+    const end = selectedSprint.ends_on?.slice(0, 10);
+    return (!!start && taskDate < start) || (!!end && taskDate > end);
+  }
+
+  const sprintDateError =
+    dateOutsideSprint(startAt) || dateOutsideSprint(dueAt)
+      ? `تاریخ شروع و سررسید باید در بازه اسپرینت «${selectedSprint?.title || ""}» باشد.`
+      : "";
 
   function pickFiles(list: FileList | null) {
     if (!list) return;
@@ -148,6 +175,10 @@ export function TaskCreateModal({
   }
 
   async function create() {
+    if (sprintDateError) {
+      toast.push(sprintDateError, "err");
+      return;
+    }
     if (!title.trim()) return;
     const created = await run(
       () =>
@@ -212,7 +243,7 @@ export function TaskCreateModal({
       headerActions={<span className="lead-modal-header-tag">وظیفه</span>}
       footer={
         <>
-          <Button loading={busy} onClick={create}>
+          <Button loading={busy} disabled={!!sprintDateError} onClick={create}>
             ایجاد
           </Button>
           <Button variant="secondary" onClick={onClose}>
@@ -222,6 +253,11 @@ export function TaskCreateModal({
       }
     >
       <div className="form-grid work-item-form">
+        {sprintDateError ? (
+          <p className="form-error full" role="alert">
+            {sprintDateError}
+          </p>
+        ) : null}
         <label className="full">
           عنوان
           <input

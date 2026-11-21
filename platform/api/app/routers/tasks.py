@@ -52,6 +52,27 @@ STATUS_RANK = {s: i for i, s in enumerate(TASK_STATUSES)}
 TASK_ADMIN_ROLES = {MemberRole.owner, MemberRole.admin}
 
 
+def _validate_task_dates_in_sprint(
+    sprint: Sprint | None,
+    start_at: datetime | None,
+    due_at: datetime | None,
+) -> None:
+    if not sprint:
+        return
+    for label, value in (("شروع", start_at), ("سررسید", due_at)):
+        if not value:
+            continue
+        task_date = value.date()
+        if (
+            (sprint.starts_on and task_date < sprint.starts_on)
+            or (sprint.ends_on and task_date > sprint.ends_on)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"تاریخ {label} باید در بازه اسپرینت «{sprint.title}» باشد",
+            )
+
+
 def _sees_all_tasks(auth: AuthContext) -> bool:
     return auth.role in TASK_ADMIN_ROLES
 
@@ -265,10 +286,14 @@ def list_tasks(
 
 @router.post("", response_model=TaskOut)
 def create_task(body: TaskIn, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
-    if body.sprint_id and not db.query(Sprint).filter(
-        Sprint.id == body.sprint_id, Sprint.org_id == auth.org.id
-    ).first():
-        raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
+    sprint = None
+    if body.sprint_id:
+        sprint = db.query(Sprint).filter(
+            Sprint.id == body.sprint_id, Sprint.org_id == auth.org.id
+        ).first()
+        if not sprint:
+            raise HTTPException(status_code=404, detail="اسپرینت یافت نشد")
+    _validate_task_dates_in_sprint(sprint, body.start_at, body.due_at)
     parent = _validate_parent(db, auth, None, body.parent_id)
     if body.lead_id:
         task = create_task_for_contact(
