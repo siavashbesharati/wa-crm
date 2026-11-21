@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
@@ -15,9 +15,14 @@ import {
   leadPhone,
   tagLabel,
   SENTIMENT_LABELS_FA,
-  type Lead
+  type CrmTask,
+  type Lead,
+  type Member
 } from "@/components/crm/shared";
 import { ChannelBadge } from "@/components/channels/brand";
+import { LeadModal } from "@/components/crm/LeadModal";
+import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
+import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -244,11 +249,22 @@ export default function InboxPage() {
   const [draft, setDraft] = useState<SuggestDraft | null>(null);
   const [typing, setTyping] = useState(false);
   const [typingKind, setTypingKind] = useState<"composing" | "recording" | "">("");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [contactMenu, setContactMenu] = useState<{ thread: Thread; x: number; y: number } | null>(null);
+  const [taskLeadId, setTaskLeadId] = useState("");
+  const [contactModalLead, setContactModalLead] = useState<Lead | null>(null);
+  const [editContactOnOpen, setEditContactOnOpen] = useState(false);
+  const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
   const { busy, run } = useMutation();
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
+  const contactMenuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const typingTimer = useRef<number | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const suppressClickTimer = useRef<number | null>(null);
+  const touchOrigin = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextRowClick = useRef(false);
   const lastTypingSent = useRef(0);
   const openedFromQuery = useRef(false);
 
@@ -280,6 +296,54 @@ export default function InboxPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api<Member[]>("/orgs/members")
+      .then((rows) => {
+        if (alive) setMembers(rows);
+      })
+      .catch((e) => {
+        if (alive) toast.push(e instanceof Error ? e.message : "خطا", "err");
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!contactMenu) return;
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !contactMenuRef.current?.contains(event.target)) {
+        setContactMenu(null);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setContactMenu(null);
+    }
+    function closeMenu() {
+      setContactMenu(null);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+    };
+  }, [contactMenu]);
+
+  useEffect(
+    () => () => {
+      if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
+      if (suppressClickTimer.current != null) window.clearTimeout(suppressClickTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (loading || openedFromQuery.current) return;
@@ -351,6 +415,61 @@ export default function InboxPage() {
       window.clearTimeout(typingTimer.current);
       typingTimer.current = null;
     }
+  }
+
+  function openContactMenu(thread: Thread, x: number, y: number) {
+    const menuWidth = 196;
+    const menuHeight = 166;
+    setContactMenu({
+      thread,
+      x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8))
+    });
+  }
+
+  async function openContactModal(thread: Thread, edit: boolean) {
+    setContactMenu(null);
+    try {
+      const lead = await api<Lead>(`/leads/${encodeURIComponent(thread.lead.id)}`);
+      setEditContactOnOpen(edit);
+      setContactModalLead(lead);
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    }
+  }
+
+  function clearLongPressTimer() {
+    if (longPressTimer.current != null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  }
+
+  function onContactTouchStart(event: TouchEvent<HTMLButtonElement>, thread: Thread) {
+    if (event.touches.length !== 1) return;
+    clearLongPressTimer();
+    const { clientX, clientY } = event.touches[0];
+    touchOrigin.current = { x: clientX, y: clientY };
+    longPressTimer.current = window.setTimeout(() => {
+      suppressNextRowClick.current = true;
+      suppressClickTimer.current = window.setTimeout(() => {
+        suppressNextRowClick.current = false;
+      }, 1000);
+      openContactMenu(thread, clientX, clientY);
+    }, 500);
+  }
+
+  function onContactTouchMove(event: TouchEvent<HTMLButtonElement>) {
+    const origin = touchOrigin.current;
+    const touch = event.touches[0];
+    if (origin && touch && (Math.abs(touch.clientX - origin.x) > 10 || Math.abs(touch.clientY - origin.y) > 10)) {
+      clearLongPressTimer();
+    }
+  }
+
+  function onContactTouchEnd() {
+    clearLongPressTimer();
+    touchOrigin.current = null;
   }
 
   function broadcastOwnTyping(state: "composing" | "paused") {
@@ -593,7 +712,26 @@ export default function InboxPage() {
                       type="button"
                       className={`chat-row${on ? " active" : ""}${isRiskLead(t.lead) ? " risk" : ""}`}
                       aria-current={on ? "true" : undefined}
-                      onClick={() => void openThread(t)}
+                      aria-haspopup="menu"
+                      onClick={() => {
+                        if (suppressNextRowClick.current) {
+                          suppressNextRowClick.current = false;
+                          if (suppressClickTimer.current != null) {
+                            window.clearTimeout(suppressClickTimer.current);
+                            suppressClickTimer.current = null;
+                          }
+                          return;
+                        }
+                        void openThread(t);
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        openContactMenu(t, event.clientX, event.clientY);
+                      }}
+                      onTouchStart={(event) => onContactTouchStart(event, t)}
+                      onTouchMove={onContactTouchMove}
+                      onTouchEnd={onContactTouchEnd}
+                      onTouchCancel={onContactTouchEnd}
                     >
                       <span className={`chat-avatar ${ch || "unknown"}`} aria-hidden>
                         {initials(leadDisplayName(threadLead(t)))}
@@ -828,6 +966,69 @@ export default function InboxPage() {
           </section>
         </div>
       )}
+      {contactMenu ? (
+        <div
+          ref={contactMenuRef}
+          className="chat-contact-menu"
+          role="menu"
+          aria-label={`عملیات مخاطب ${leadDisplayName(threadLead(contactMenu.thread))}`}
+          style={{ left: contactMenu.x, top: contactMenu.y }}
+        >
+          <div className="chat-contact-menu-title" dir="auto">
+            {leadDisplayName(threadLead(contactMenu.thread))}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setTaskLeadId(contactMenu.thread.lead.id);
+              setContactMenu(null);
+            }}
+          >
+            افزودن وظیفه
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void openContactModal(contactMenu.thread, true)}
+          >
+            ویرایش مخاطب
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void openContactModal(contactMenu.thread, false)}
+          >
+            اطلاعات مخاطب
+          </button>
+        </div>
+      ) : null}
+      <LeadModal
+        open={!!contactModalLead}
+        lead={contactModalLead}
+        members={members}
+        startInEdit={editContactOnOpen}
+        onClose={() => setContactModalLead(null)}
+        onChanged={() => load({ quiet: true })}
+        onTaskOpen={(task) => {
+          setContactModalLead(null);
+          setDetailTask(task);
+        }}
+      />
+      <TaskDetailModal
+        open={!!detailTask}
+        task={detailTask}
+        members={members}
+        onClose={() => setDetailTask(null)}
+        onChanged={() => load({ quiet: true })}
+      />
+      <TaskCreateModal
+        open={!!taskLeadId}
+        onClose={() => setTaskLeadId("")}
+        onCreated={() => load({ quiet: true })}
+        members={members}
+        defaultLeadId={taskLeadId}
+      />
     </Shell>
   );
 }

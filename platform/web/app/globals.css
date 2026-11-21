@@ -3373,6 +3373,44 @@ a.btn.wizard-btn:hover {
   outline-offset: -2px;
 }
 .chat-row.active { background: var(--wa-active); }
+.chat-contact-menu {
+  position: fixed;
+  z-index: 1100;
+  width: 196px;
+  padding: 6px;
+  border: 1px solid var(--wa-separator);
+  border-radius: 12px;
+  background: var(--wa-panel);
+  color: var(--wa-text, #111b21);
+  box-shadow: 0 12px 32px rgba(11, 20, 26, 0.22);
+}
+.chat-contact-menu-title {
+  overflow: hidden;
+  padding: 8px 10px;
+  color: var(--wa-meta);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-contact-menu button {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.chat-contact-menu button:hover,
+.chat-contact-menu button:focus-visible {
+  outline: none;
+  background: var(--wa-panel-2);
+}
 .chat-avatar {
   width: 49px;
   height: 49px;
