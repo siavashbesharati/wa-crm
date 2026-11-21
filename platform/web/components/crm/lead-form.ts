@@ -17,7 +17,6 @@ export type EditForm = {
   notes: string;
   tags: string;
   bot_paused: boolean;
-  assignee_id: string;
 };
 
 /** Avatar picked in the form; uploaded once the lead exists. */
@@ -48,8 +47,7 @@ export function emptyForm(): EditForm {
     stage: STAGES[0],
     notes: "",
     tags: "",
-    bot_paused: false,
-    assignee_id: ""
+    bot_paused: false
   };
 }
 
@@ -83,8 +81,7 @@ export function toEditForm(l: Lead): EditForm {
     stage: l.stage || STAGES[0],
     notes: l.notes || "",
     tags: (l.tags || []).join(", "),
-    bot_paused: !!l.bot_paused,
-    assignee_id: l.assignee_id || ""
+    bot_paused: !!l.bot_paused
   };
 }
 
@@ -111,7 +108,6 @@ export function formToPayload(form: EditForm) {
     stage: form.stage,
     notes: form.notes,
     tags,
-    assignee_id: form.assignee_id || null,
     bot_paused: form.bot_paused,
     wa_lid: isGroup ? "" : contactId,
     external_chat_id: isGroup ? "" : contactId

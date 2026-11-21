@@ -200,7 +200,7 @@ export default function TasksListPage() {
         <div className="task-toolbar">
           <button
             type="button"
-            className="icon-btn task-add-btn"
+            className="icon-btn btn"
             aria-label="وظیفه جدید"
             onClick={() => setCreateOpen(true)}
           >

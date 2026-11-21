@@ -9,16 +9,13 @@ import { mediaUrl } from "@/lib/api";
 import {
   LEAD_SOURCE_LABELS,
   STAGES,
-  initials,
-  memberLabel,
-  type Member
+  initials
 } from "./shared";
 import type { EditForm, LeadAvatarChange } from "./lead-form";
 
 type Props = {
   form: EditForm;
   onChange: (next: EditForm) => void;
-  members: Member[];
   /** Edit mode shows the technical channel identifiers (group/contact ids). */
   showChannelIds?: boolean;
   avatarUrl?: string;
@@ -36,7 +33,6 @@ function Section({ children }: { children: string }) {
 export function LeadFormFields({
   form,
   onChange,
-  members,
   showChannelIds = false,
   avatarUrl = "",
   avatarChange,
@@ -61,16 +57,6 @@ export function LeadFormFields({
 
   function set<K extends keyof EditForm>(key: K, value: EditForm[K]) {
     onChange({ ...form, [key]: value });
-  }
-
-  function memberMeta(value: string) {
-    const m = members.find((item) => item.user_id === value);
-    if (!m) return undefined;
-    return {
-      avatar: mediaUrl(m.avatar_url) || undefined,
-      initial: initials(memberLabel(m)),
-      hint: m.phone
-    };
   }
 
   const tags = form.tags
@@ -260,24 +246,6 @@ export function LeadFormFields({
           placeholder="مثلاً تهران"
         />
       </label>
-      <label>
-        مسئول
-        <SearchSelect
-          value={form.assignee_id}
-          onChange={(value) => set("assignee_id", value)}
-          placeholder="بدون ارجاع"
-          ariaLabel="مسئول"
-          optionMeta={memberMeta}
-        >
-          <option value="">بدون ارجاع</option>
-          {members.map((m) => (
-            <option key={m.user_id} value={m.user_id}>
-              {memberLabel(m)}
-            </option>
-          ))}
-        </SearchSelect>
-      </label>
-
       <label className="full">
         آدرس
         <input

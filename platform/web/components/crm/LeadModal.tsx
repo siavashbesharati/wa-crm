@@ -5,12 +5,10 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
-import { PersianDateField } from "@/components/ui/PersianDateField";
-import { MentionTextarea } from "@/components/ui/MentionTextarea";
-import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api, mediaUrl } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
+import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { formatJalali } from "@/lib/jalali";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
@@ -54,14 +52,12 @@ type LeadModalProps = {
 
 function LeadDetailView({
   lead,
-  assignee,
   onApplyStage,
   applyingStage,
   onResumeBot,
   resumingBot
 }: {
   lead: Lead;
-  assignee: Member | undefined;
   onApplyStage?: (stage: string) => void;
   applyingStage?: boolean;
   onResumeBot?: () => void;
@@ -109,7 +105,6 @@ function LeadDetailView({
     (lead.tags || []).length
       ? `برچسب‌ها: ${(lead.tags || []).map(tagLabel).join("، ")}`
       : null,
-    assignee ? `مسئول: ${memberLabel(assignee)}` : "مسئول: بدون ارجاع",
     lead.bot_paused ? "وضعیت ربات: متوقف" : "وضعیت ربات: فعال",
     memorySummary ? `خلاصه AI: ${memorySummary}` : null,
     lead.notes ? `یادداشت:\n${lead.notes.slice(0, 600)}` : null
@@ -174,10 +169,6 @@ function LeadDetailView({
             <dd>
               <LtrText className="lead-fact-ltr">{identityValue}</LtrText>
             </dd>
-          </div>
-          <div className="lead-fact">
-            <dt>ارجاع</dt>
-            <dd>{assignee ? memberLabel(assignee) : "بدون ارجاع"}</dd>
           </div>
           <div className="lead-fact">
             <dt>ربات</dt>
@@ -343,28 +334,8 @@ function LeadTasksSection({
   startComposer?: boolean;
 }) {
   const [tasks, setTasks] = useState<CrmTask[]>([]);
-  const [title, setTitle] = useState("");
-  const [message, setMessage] = useState("");
-  const [dueAt, setDueAt] = useState("");
-  const [assigneeId, setAssigneeId] = useState(lead.assignee_id || "");
-  const [showComposer, setShowComposer] = useState(startComposer);
-  const { busy, run } = useMutation();
+  const [createOpen, setCreateOpen] = useState(startComposer);
   const toast = useToast();
-  const mentionPeople = members.map((m) => ({
-    id: m.user_id,
-    label: memberLabel(m) || m.phone,
-    hint: m.display_name ? m.phone : ""
-  }));
-
-  function memberMeta(value: string) {
-    const m = members.find((item) => item.user_id === value);
-    if (!m) return undefined;
-    return {
-      avatar: mediaUrl(m.avatar_url) || undefined,
-      initial: initials(memberLabel(m)),
-      hint: m.phone
-    };
-  }
 
   async function loadTasks() {
     try {
@@ -376,46 +347,13 @@ function LeadTasksSection({
   }
 
   useEffect(() => {
-    setAssigneeId(lead.assignee_id || "");
-    setTitle("");
-    setMessage("");
-    setDueAt("");
-    setShowComposer(startComposer);
+    setCreateOpen(startComposer);
     void loadTasks();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lead.id, startComposer]);
 
   const openTasks = tasks.filter((t) => t.status === "open" || t.status === "in_progress");
   const doneTasks = tasks.filter((t) => t.status !== "open" && t.status !== "in_progress");
-
-  async function createTask() {
-    if (!title.trim()) {
-      toast.push("عنوان وظیفه لازم است", "err");
-      return;
-    }
-    const ok = await run(
-      () =>
-        api(`/leads/${lead.id}/tasks`, {
-          method: "POST",
-          body: JSON.stringify({
-            title: title.trim(),
-            message,
-            assignee_id: assigneeId || null,
-            due_at: dueAt || null,
-            source: "manual"
-          })
-        }),
-      { success: "وظیفه ساخته شد" }
-    );
-    if (ok) {
-      setTitle("");
-      setMessage("");
-      setDueAt("");
-      setShowComposer(false);
-      await loadTasks();
-      await onChanged();
-    }
-  }
 
   return (
     <div className="lead-modal-section lead-tasks-block">
@@ -428,50 +366,14 @@ function LeadTasksSection({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setShowComposer((v) => !v)}
+            onClick={() => setCreateOpen(true)}
           >
-            {showComposer ? "انصراف" : "جدید"}
+            جدید
           </Button>
         </div>
       </div>
 
-      {showComposer ? (
-        <div className="lead-task-composer">
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="مثلاً پیگیری پیشنهاد"
-            autoFocus
-          />
-          <SearchSelect
-            value={assigneeId}
-            onChange={setAssigneeId}
-            placeholder="بدون ارجاع"
-            ariaLabel="ارجاع وظیفه"
-            optionMeta={memberMeta}
-          >
-            <option value="">بدون ارجاع</option>
-            {members.map((m) => (
-              <option key={m.user_id} value={m.user_id}>
-                {memberLabel(m)}
-              </option>
-            ))}
-          </SearchSelect>
-          <PersianDateField value={dueAt} onChange={setDueAt} />
-          <MentionTextarea
-            rows={2}
-            value={message}
-            onChange={setMessage}
-            people={mentionPeople}
-            placeholder="توضیح اختیاری — با @ هم‌تیمی را منشن کنید"
-          />
-          <Button loading={busy} size="sm" onClick={createTask}>
-            افزودن وظیفه
-          </Button>
-        </div>
-      ) : null}
-
-      {openTasks.length === 0 && !showComposer ? (
+      {openTasks.length === 0 ? (
         <p className="hint" style={{ margin: 0 }}>
           هنوز وظیفه بازی برای این مخاطب نیست.
         </p>
@@ -523,6 +425,17 @@ function LeadTasksSection({
           ))}
         </div>
       ) : null}
+
+      <TaskCreateModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={async () => {
+          await loadTasks();
+          await onChanged();
+        }}
+        members={members}
+        defaultLeadId={lead.id}
+      />
     </div>
   );
 }
@@ -640,8 +553,6 @@ export function LeadModal({
 
   if (!lead) return null;
 
-  const assignee = members.find((m) => m.user_id === lead.assignee_id);
-
   return (
     <>
       <Modal
@@ -686,7 +597,6 @@ export function LeadModal({
             <div className="lead-modal-main">
               <LeadDetailView
                 lead={lead}
-                assignee={assignee}
                 onApplyStage={(stage) => void applySuggestedStage(stage)}
                 applyingStage={busy}
                 onResumeBot={() => void resumeBot()}
@@ -708,7 +618,6 @@ export function LeadModal({
             <LeadFormFields
               form={editForm}
               onChange={setEditForm}
-              members={members}
               showChannelIds
               avatarUrl={lead.avatar_url}
               avatarChange={avatarChange}

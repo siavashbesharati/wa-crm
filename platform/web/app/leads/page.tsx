@@ -10,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { ActionSheet } from "@/components/ui/ActionSheet";
 import { PageLoading } from "@/components/ui/Spinner";
 import { SearchSelect } from "@/components/ui/SearchSelect";
-import { api, mediaUrl } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { LeadModal } from "@/components/crm/LeadModal";
@@ -28,14 +28,11 @@ import {
   leadContactId,
   leadDisplayName,
   LtrText,
-  tasksBoardHref,
   tasksByTagHref,
   tagLabel,
   type CrmTask,
   type Lead,
-  type Member,
-  memberLabel,
-  initials
+  type Member
 } from "@/components/crm/shared";
 
 export default function LeadsPage() {
@@ -46,9 +43,7 @@ export default function LeadsPage() {
   const [loading, setLoading] = useState(true);
   const [nameFilter, setNameFilter] = useState("");
   const [identityFilter, setIdentityFilter] = useState("");
-  const [typeFilter, setTypeFilter] = useState("");
   const [stageFilter, setStageFilter] = useState("");
-  const [assigneeFilter, setAssigneeFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
@@ -62,8 +57,6 @@ export default function LeadsPage() {
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
   const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
   const [openTaskComposer, setOpenTaskComposer] = useState(false);
-  const [menuLead, setMenuLead] = useState<Lead | null>(null);
-  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [tagsPop, setTagsPop] = useState<Lead | null>(null);
   const tagsPopCloseTimer = useRef<number | null>(null);
   const { busy, run } = useMutation();
@@ -78,25 +71,7 @@ export default function LeadsPage() {
 
   function openTagsPop(lead: Lead) {
     clearTagsPopTimer();
-    setMenuLead(null);
-    setMenuAnchor(null);
     setTagsPop(lead);
-  }
-
-  function closeRowMenu() {
-    setMenuLead(null);
-    setMenuAnchor(null);
-  }
-
-  function openRowMenu(lead: Lead, anchor?: HTMLElement) {
-    setTagsPop(null);
-    if (menuLead?.id === lead.id) {
-      setMenuLead(null);
-      setMenuAnchor(null);
-      return;
-    }
-    setMenuAnchor(anchor ?? null);
-    setMenuLead(lead);
   }
 
   const load = useCallback(async () => {
@@ -141,40 +116,16 @@ export default function LeadsPage() {
     return Array.from(set).sort();
   }, [leads]);
 
-  function memberMeta(value: string) {
-    const m = members.find((item) => item.user_id === value);
-    if (!m) return undefined;
-    return {
-      avatar: mediaUrl(m.avatar_url) || undefined,
-      initial: initials(memberLabel(m)),
-      hint: m.phone
-    };
-  }
-
   const hasActiveFilters = !!(
     nameFilter.trim() ||
-    typeFilter ||
     stageFilter ||
-    assigneeFilter ||
     channelFilter ||
     identityFilter.trim()
   );
 
   const filtered = useMemo(() => {
     return leads.filter((l) => {
-      if (typeFilter === "group" && l.chat_type !== "group") return false;
-      if (typeFilter === "bot" && l.chat_type !== "bot") return false;
-      if (typeFilter === "pv" && (l.chat_type === "group" || l.chat_type === "bot"))
-        return false;
       if (stageFilter && l.stage !== stageFilter) return false;
-      if (assigneeFilter === "__none__" && l.assignee_id) return false;
-      if (
-        assigneeFilter &&
-        assigneeFilter !== "__none__" &&
-        l.assignee_id !== assigneeFilter
-      ) {
-        return false;
-      }
       if (channelFilter === "__none__" && l.source_channel) return false;
       if (
         channelFilter &&
@@ -196,13 +147,11 @@ export default function LeadsPage() {
       if (nameNeedle && !l.name.toLowerCase().includes(nameNeedle)) return false;
       return true;
     });
-  }, [leads, nameFilter, typeFilter, stageFilter, assigneeFilter, channelFilter, identityFilter]);
+  }, [leads, nameFilter, stageFilter, channelFilter, identityFilter]);
 
   function clearFilters() {
     setNameFilter("");
-    setTypeFilter("");
     setStageFilter("");
-    setAssigneeFilter("");
     setChannelFilter("");
     setIdentityFilter("");
   }
@@ -214,9 +163,9 @@ export default function LeadsPage() {
     setFormOpen(true);
   }
 
-  function openContact(l: Lead, withTask = true) {
+  function openContact(l: Lead) {
     setDetailLead(l);
-    setOpenTaskComposer(withTask);
+    setOpenTaskComposer(false);
   }
 
   function closeDetail() {
@@ -279,17 +228,6 @@ export default function LeadsPage() {
       return leads.find((x) => x.id === prev.id) || null;
     });
   }, [leads]);
-
-  async function assign(leadId: string, assigneeId: string) {
-    await run(
-      () =>
-        api(`/leads/${leadId}/assign?assignee_id=${encodeURIComponent(assigneeId)}`, {
-          method: "POST"
-        }),
-      { success: "ارجاع ذخیره شد" }
-    );
-    await load();
-  }
 
   async function setStage(leadId: string, stage: string) {
     await run(
@@ -416,20 +354,6 @@ export default function LeadsPage() {
               <>
                 <div className="leads-toolbar">
                   <label className="leads-toolbar-field">
-                    <span>نوع</span>
-                    <SearchSelect
-                      value={typeFilter}
-                      onChange={setTypeFilter}
-                      placeholder="همه"
-                      ariaLabel="فیلتر نوع"
-                    >
-                      <option value="">همه</option>
-                      <option value="pv">مخاطب</option>
-                      <option value="group">گروه</option>
-                      <option value="bot">ربات</option>
-                    </SearchSelect>
-                  </label>
-                  <label className="leads-toolbar-field">
                     <span>کانال</span>
                     <SearchSelect
                       value={channelFilter}
@@ -462,24 +386,6 @@ export default function LeadsPage() {
                       ))}
                     </SearchSelect>
                   </label>
-                  <label className="leads-toolbar-field">
-                    <span>ارجاع</span>
-                    <SearchSelect
-                      value={assigneeFilter}
-                      onChange={setAssigneeFilter}
-                      placeholder="همه"
-                      ariaLabel="فیلتر ارجاع"
-                      optionMeta={memberMeta}
-                    >
-                      <option value="">همه</option>
-                      <option value="__none__">بدون ارجاع</option>
-                      {members.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {memberLabel(m)}
-                        </option>
-                      ))}
-                    </SearchSelect>
-                  </label>
                   <label className="leads-toolbar-field leads-toolbar-grow">
                     <span>تلفن / شناسه</span>
                     <input
@@ -504,19 +410,16 @@ export default function LeadsPage() {
                     <thead>
                       <tr>
                         <th>نام</th>
-                        <th>نوع</th>
                         <th>تلفن</th>
                         <th>شناسه مخاطب</th>
                         <th>کانال</th>
                         <th>مرحله</th>
-                        <th>ارجاع</th>
-                        <th aria-label="عملیات" />
                       </tr>
                     </thead>
                     <tbody>
                       {filtered.length === 0 ? (
                         <tr>
-                          <td colSpan={8} style={{ textAlign: "center", padding: "28px 12px" }}>
+                          <td colSpan={6} style={{ textAlign: "center", padding: "28px 12px" }}>
                             <span style={{ color: "var(--muted)", fontWeight: 600 }}>
                               نتیجه‌ای با این فیلتر نیست — فیلترها را تغییر دهید.
                             </span>
@@ -588,15 +491,6 @@ export default function LeadsPage() {
                                 </div>
                               </td>
                               <td>
-                                {l.chat_type === "group" ? (
-                                  <Badge tone="accent">گروه</Badge>
-                                ) : l.chat_type === "bot" ? (
-                                  <Badge tone="accent">ربات</Badge>
-                                ) : (
-                                  <span className="muted-cell">مخاطب</span>
-                                )}
-                              </td>
-                              <td>
                                 <LtrText>{leadPhone(l) || "—"}</LtrText>
                               </td>
                               <td>
@@ -636,37 +530,6 @@ export default function LeadsPage() {
                                   </SearchSelect>
                                 </div>
                               </td>
-                              <td>
-                                <SearchSelect
-                                  value={l.assignee_id || ""}
-                                  onChange={(value) => assign(l.id, value)}
-                                  placeholder="بدون ارجاع"
-                                  ariaLabel="ارجاع"
-                                  optionMeta={memberMeta}
-                                  size="sm"
-                                >
-                                  <option value="">بدون ارجاع</option>
-                                  {members.map((m) => (
-                                    <option key={m.user_id} value={m.user_id}>
-                                      {memberLabel(m)}
-                                    </option>
-                                  ))}
-                                </SearchSelect>
-                              </td>
-                              <td className="leads-actions-cell">
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  aria-haspopup="menu"
-                                  aria-label={`عملیات ${leadDisplayName(l)}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openRowMenu(l, e.currentTarget);
-                                  }}
-                                >
-                                  ⋯
-                                </Button>
-                              </td>
                             </tr>
                           );
                         })
@@ -685,7 +548,6 @@ export default function LeadsPage() {
                     <div className="leads-card-list contacts-list">
                       {filtered.map((l) => {
                         const tags = l.tags || [];
-                        const assignee = members.find((m) => m.user_id === l.assignee_id);
                         const phone = leadPhone(l);
                         return (
                           <article
@@ -719,11 +581,6 @@ export default function LeadsPage() {
                                   <span className={`stage-dot ${STAGE_DOT[l.stage] || "new"}`} />
                                   <span>{l.stage}</span>
                                   {phone ? <LtrText>{phone}</LtrText> : null}
-                                  {assignee ? (
-                                    <span>{memberLabel(assignee)}</span>
-                                  ) : (
-                                    <span>بدون ارجاع</span>
-                                  )}
                                   {l.bot_paused ? <Badge tone="danger">ربات متوقف</Badge> : null}
                                   {tags.slice(0, 2).map((t) => (
                                     <Link
@@ -748,17 +605,6 @@ export default function LeadsPage() {
                                   ) : null}
                                 </div>
                               </div>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                aria-label="عملیات"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openRowMenu(l, e.currentTarget);
-                                }}
-                              >
-                                ⋯
-                              </Button>
                             </div>
                           </article>
                         );
@@ -769,46 +615,6 @@ export default function LeadsPage() {
               </>
             )}
           </Card>
-
-          <ActionSheet
-            open={!!menuLead}
-            title={menuLead ? leadDisplayName(menuLead) : undefined}
-            anchor={menuAnchor}
-            onClose={closeRowMenu}
-            items={
-              menuLead
-                ? [
-                    {
-                      id: "detail",
-                      label: "جزئیات",
-                      onSelect: () => openContact(menuLead, false)
-                    },
-                    {
-                      id: "task",
-                      label: "وظیفه جدید",
-                      onSelect: () => openContact(menuLead, true)
-                    },
-                    {
-                      id: "board",
-                      label: "برد وظایف",
-                      href: tasksBoardHref(menuLead.id)
-                    },
-                    {
-                      id: "bot",
-                      label: menuLead.bot_paused ? "شروع ربات" : "توقف ربات",
-                      disabled: busy,
-                      onSelect: () => void setBotPaused(menuLead.id, !menuLead.bot_paused)
-                    },
-                    {
-                      id: "delete",
-                      label: "حذف",
-                      tone: "danger",
-                      onSelect: () => openDeleteConfirm(menuLead)
-                    }
-                  ]
-                : []
-            }
-          />
 
           <ActionSheet
             open={!!tagsPop}
@@ -851,7 +657,6 @@ export default function LeadsPage() {
                 <LeadFormFields
                   form={editForm}
                   onChange={setEditForm}
-                  members={members}
                   showChannelIds={isEditing}
                   avatarUrl={editingLead?.avatar_url}
                   avatarChange={avatarChange}

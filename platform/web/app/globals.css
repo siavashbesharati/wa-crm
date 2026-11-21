@@ -3087,14 +3087,6 @@ a.btn.wizard-btn:hover {
   gap: 4px;
   flex-wrap: wrap;
 }
-.lead-task-composer {
-  display: grid;
-  gap: 6px;
-  padding: 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--fill);
-}
 .lead-task-list {
   display: flex;
   flex-direction: column;

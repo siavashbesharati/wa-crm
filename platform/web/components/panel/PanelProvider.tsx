@@ -112,7 +112,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
       if (hit) {
         const labels: Record<string, string> = {
           "/home": "میز کار",
-          "/leads": "مخاطبین",
+          "/leads": "لیدها",
           "/inbox": "صندوق ورودی",
           "/tasks": "وظایف",
           "/sprints": "اسپرینت‌ها",
