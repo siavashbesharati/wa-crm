@@ -58,6 +58,18 @@ type BlogDraft = {
   faq: BlogFAQ[];
 };
 
+type BlogAIDraft = Pick<
+  BlogDraft,
+  | "title"
+  | "excerpt"
+  | "content"
+  | "seo_title"
+  | "seo_description"
+  | "focus_keyword"
+  | "cover_image_alt"
+  | "faq"
+>;
+
 const emptyDraft = (): BlogDraft => ({
   title: "",
   slug: "",
@@ -110,6 +122,8 @@ export default function SuperBlogPage() {
   const [coverUploading, setCoverUploading] = useState(false);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState("");
   const [preview, setPreview] = useState(false);
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [aiGenerating, setAiGenerating] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -210,6 +224,50 @@ export default function SuperBlogPage() {
       title,
       slug: slugTouched ? current.slug : slugify(title)
     }));
+  }
+
+  async function generateAIDraft() {
+    if (!sourceUrl.trim()) {
+      toast.push("نشانی مقاله منبع را وارد کنید", "err");
+      return;
+    }
+    const hasExistingContent = [
+      draft.title,
+      draft.excerpt,
+      draft.content,
+      draft.seo_title,
+      draft.seo_description,
+      draft.focus_keyword
+    ].some((value) => value.trim());
+    if (
+      hasExistingContent &&
+      !window.confirm("متن‌های فعلی مقاله با پیش‌نویس هوش مصنوعی جایگزین شوند؟")
+    ) {
+      return;
+    }
+    setAiGenerating(true);
+    try {
+      const generated = await api<BlogAIDraft>("/blog/admin/ai-draft", {
+        method: "POST",
+        platform: true,
+        body: JSON.stringify({ url: sourceUrl.trim() })
+      });
+      setDraft((current) => ({
+        ...current,
+        ...generated,
+        slug: slugify(generated.title),
+        canonical_url: current.canonical_url,
+        cover_image_url: current.cover_image_url,
+        is_indexable: current.is_indexable
+      }));
+      setSlugTouched(false);
+      setPreview(false);
+      toast.push("پیش‌نویس فارسی آماده شد؛ پیش از انتشار آن را بازبینی کنید", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "ساخت پیش‌نویس هوشمند ناموفق بود", "err");
+    } finally {
+      setAiGenerating(false);
+    }
   }
 
   function insertMarkdown(before: string, after = "") {
@@ -600,6 +658,31 @@ export default function SuperBlogPage() {
             <button type="button" className="blog-preview-toggle" onClick={() => setPreview(!preview)}>
               {preview ? "بازگشت به ویرایش" : "پیش‌نمایش"}
             </button>
+          </div>
+
+          <div className="super-blog-ai-draft">
+            <div>
+              <strong>ساخت پیش‌نویس فارسی با هوش مصنوعی</strong>
+              <p>
+                نشانی یک مقاله را وارد کنید تا نکته‌های اصلی آن به یک مقاله تازه و روان فارسی،
+                همراه با عنوان، خلاصه، SEO و پرسش‌های متداول تبدیل شود؛ ترجمه کلمه‌به‌کلمه نیست.
+              </p>
+            </div>
+            <div className="super-blog-ai-draft-input">
+              <input
+                type="url"
+                dir="ltr"
+                value={sourceUrl}
+                onChange={(event) => setSourceUrl(event.target.value)}
+                placeholder="https://example.com/article"
+                aria-label="نشانی مقاله منبع"
+                maxLength={2000}
+                disabled={aiGenerating}
+              />
+              <Button loading={aiGenerating} onClick={() => void generateAIDraft()}>
+                ساخت پیش‌نویس
+              </Button>
+            </div>
           </div>
 
           <label className="super-blog-field">
