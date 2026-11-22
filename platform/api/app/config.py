@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
+    log_level: str = "INFO"
     database_url: str = _default_database_url()
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = _load_or_create_jwt_secret()

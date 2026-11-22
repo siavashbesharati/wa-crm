@@ -1,12 +1,18 @@
 ﻿from __future__ import annotations
 
+import logging
+import re
+import time
+import traceback
+from datetime import datetime, timezone
+
 from app.services.stdio_utf8 import configure_stdio
 
 configure_stdio()
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
@@ -38,6 +44,25 @@ from app.routers import (
 from app.services.sse_hub import sse_hub
 
 settings = get_settings()
+log_level = getattr(logging, settings.log_level.strip().upper(), None)
+if not isinstance(log_level, int):
+    raise ValueError(f"Invalid LOG_LEVEL: {settings.log_level}")
+logging.basicConfig(
+    level=log_level,
+    format="%(asctime)s %(levelname)s %(message)s",
+    force=True,
+)
+logger = logging.getLogger("api.request")
+
+
+def _redact_traceback(value: str) -> str:
+    text = re.sub(r"(?i)(https?://[^\s?#]+)\?[^\s#]*", r"\1?[REDACTED]", value)
+    text = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", text)
+    return re.sub(
+        r"""(?i)(["']?(?:x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*["']?)[^,\s"'&}]+""",
+        r"\1[REDACTED]",
+        text,
+    )
 
 
 @asynccontextmanager
@@ -54,6 +79,51 @@ app = FastAPI(
     version="1.2.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def log_request_lifecycle(request: Request, call_next):
+    started_at = datetime.now(timezone.utc)
+    started_clock = time.perf_counter()
+    path = request.url.path
+    logger.info(
+        "request_started method=%s path=%s started_at=%s",
+        request.method,
+        path,
+        started_at.isoformat(),
+    )
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    except Exception as exc:
+        formatted_traceback = "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        )
+        logger.error(
+            "request_exception method=%s path=%s exception_type=%s traceback=%s",
+            request.method,
+            path,
+            type(exc).__name__,
+            _redact_traceback(formatted_traceback),
+        )
+        raise
+    finally:
+        ended_at = datetime.now(timezone.utc)
+        duration_ms = (time.perf_counter() - started_clock) * 1000
+        logger.info(
+            "request_finished method=%s path=%s started_at=%s ended_at=%s "
+            "status_code=%s duration_ms=%.2f",
+            request.method,
+            path,
+            started_at.isoformat(),
+            ended_at.isoformat(),
+            status_code,
+            duration_ms,
+        )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list or ["http://localhost:3000"],

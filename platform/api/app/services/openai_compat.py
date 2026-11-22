@@ -71,6 +71,17 @@ def _provider_error_detail(status: int, body: str) -> str:
     return "خطا از سرویس AI — کلید، Base URL یا مدل را بررسی کنید"
 
 
+def _redact_log_text(value: str, api_key: str) -> str:
+    text = (value or "").replace(api_key, "[REDACTED]") if api_key else (value or "")
+    text = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)(https?://[^\s?#]+)\?[^\s#]*", r"\1?[REDACTED]", text)
+    return re.sub(
+        r"""(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret)["']?\s*[:=]\s*["']?)[^,\s"'&}]+""",
+        r"\1[REDACTED]",
+        text,
+    )
+
+
 def chat_completion(
     *,
     api_key: str,
@@ -119,34 +130,116 @@ def chat_completion(
     }
 
     try:
+        logger.info("openai_compat.client_create timeout_seconds=%s", timeout)
         with httpx.Client(timeout=timeout) as client:
             res = None
             for attempt in range(RATE_LIMIT_RETRIES):
-                res = client.post(url, headers=headers, json=payload)
+                attempt_number = attempt + 1
+                attempt_started = time.perf_counter()
+                logger.info(
+                    "openai_compat.attempt_started attempt=%s/%s phase=chat_completion",
+                    attempt_number,
+                    RATE_LIMIT_RETRIES,
+                )
+                try:
+                    res = client.post(url, headers=headers, json=payload)
+                except Exception as exc:
+                    logger.error(
+                        "openai_compat.attempt_exception attempt=%s/%s duration_ms=%.2f "
+                        "exception_type=%s message=%s",
+                        attempt_number,
+                        RATE_LIMIT_RETRIES,
+                        (time.perf_counter() - attempt_started) * 1000,
+                        type(exc).__name__,
+                        _redact_log_text(str(exc), key),
+                    )
+                    raise
+                logger.info(
+                    "openai_compat.attempt_finished attempt=%s/%s status_code=%s duration_ms=%.2f",
+                    attempt_number,
+                    RATE_LIMIT_RETRIES,
+                    res.status_code,
+                    (time.perf_counter() - attempt_started) * 1000,
+                )
                 # Some gateways reject unknown fields — retry without reasoning_effort
                 if res.status_code >= 400 and effort and "reasoning" in (res.text or "").lower():
+                    logger.warning(
+                        "openai_compat.retry_scheduled attempt=%s/%s reason=unsupported_reasoning_effort",
+                        attempt_number,
+                        RATE_LIMIT_RETRIES,
+                    )
                     payload.pop("reasoning_effort", None)
-                    res = client.post(url, headers=headers, json=payload)
+                    fallback_started = time.perf_counter()
+                    logger.info(
+                        "openai_compat.attempt_started attempt=%s/%s phase=without_reasoning_effort",
+                        attempt_number,
+                        RATE_LIMIT_RETRIES,
+                    )
+                    try:
+                        res = client.post(url, headers=headers, json=payload)
+                    except Exception as exc:
+                        logger.error(
+                            "openai_compat.attempt_exception attempt=%s/%s "
+                            "duration_ms=%.2f exception_type=%s message=%s",
+                            attempt_number,
+                            RATE_LIMIT_RETRIES,
+                            (time.perf_counter() - fallback_started) * 1000,
+                            type(exc).__name__,
+                            _redact_log_text(str(exc), key),
+                        )
+                        raise
+                    logger.info(
+                        "openai_compat.attempt_finished attempt=%s/%s phase=without_reasoning_effort "
+                        "status_code=%s duration_ms=%.2f",
+                        attempt_number,
+                        RATE_LIMIT_RETRIES,
+                        res.status_code,
+                        (time.perf_counter() - fallback_started) * 1000,
+                    )
                 if res.status_code == 429 and attempt < RATE_LIMIT_RETRIES - 1:
                     wait = _parse_retry_seconds(res.text or "")
                     if not wait:
                         wait = min(8.0, 1.5 * (attempt + 1))
                     logger.warning(
-                        "openai-compat rate limit (attempt %s/%s), sleeping %.1fs",
-                        attempt + 1,
+                        "openai_compat.retry_scheduled attempt=%s/%s reason=rate_limit sleep_seconds=%.1f",
+                        attempt_number,
                         RATE_LIMIT_RETRIES,
                         wait,
                     )
+                    sleep_started = time.perf_counter()
                     time.sleep(wait)
+                    logger.info(
+                        "openai_compat.retry_sleep_finished attempt=%s/%s "
+                        "duration_ms=%.2f requested_seconds=%.2f",
+                        attempt_number,
+                        RATE_LIMIT_RETRIES,
+                        (time.perf_counter() - sleep_started) * 1000,
+                        wait,
+                    )
                     continue
                 break
     except httpx.HTTPError as e:
-        logger.error("openai-compat network error: %s", e)
+        logger.error(
+            "openai_compat.network_error exception_type=%s message=%s",
+            type(e).__name__,
+            _redact_log_text(str(e), key),
+        )
         raise HTTPException(status_code=502, detail="ارتباط با سرویس AI برقرار نشد") from e
+    except Exception as e:
+        logger.error(
+            "openai_compat.unexpected_exception exception_type=%s message=%s",
+            type(e).__name__,
+            _redact_log_text(str(e), key),
+        )
+        raise
 
     assert res is not None
     if res.status_code >= 400:
-        logger.error("openai-compat HTTP %s: %s", res.status_code, res.text[:500])
+        logger.error(
+            "openai_compat.provider_error status_code=%s response=%s",
+            res.status_code,
+            _redact_log_text(res.text[:500], key),
+        )
         raise HTTPException(
             status_code=502,
             detail=_provider_error_detail(res.status_code, res.text or ""),
@@ -161,7 +254,7 @@ def chat_completion(
             # rare: some models put text in refusal / reasoning fields
             text = (msg.get("reasoning") or choice.get("text") or "").strip()
     except (KeyError, IndexError, TypeError):
-        logger.error("openai-compat unexpected response: %s", str(data)[:500])
+        logger.error("openai-compat unexpected response status_code=%s", res.status_code)
         raise HTTPException(status_code=502, detail="پاسخ نامعتبر از سرویس AI")
 
     if not text:

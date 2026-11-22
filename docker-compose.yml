@@ -29,6 +29,7 @@ x-app-env: &app_env
   SMS_IR_DEV_FALLBACK: "false"
   DEMO_ENABLED: "true"
   TZ: Asia/Tehran
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
   WA_CONNECTOR_BASE_URL: http://wa-connector:8090
 
 services:
@@ -174,6 +175,8 @@ services:
     image: iranexpedia-web:latest
     container_name: iranexpedia-web
     restart: unless-stopped
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
       - api
     ports:

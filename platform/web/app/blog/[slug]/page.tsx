@@ -11,7 +11,8 @@ import {
   blogMediaPath,
   getPublicBlogPost
 } from "@/lib/blog";
-import { formatJalali } from "@/lib/jalali";
+import { formatArticleReadingTime } from "@/lib/blogReading";
+import { formatJalaliPublishLong } from "@/lib/jalali";
 
 export const dynamic = "force-dynamic";
 
@@ -145,6 +146,12 @@ export default async function BlogArticlePage({ params }: PageProps) {
     });
   }
   const schema = { "@context": "https://schema.org", "@graph": schemaGraph };
+  const publishedIso = post.published_at || post.created_at;
+  const readingTime = formatArticleReadingTime(
+    post.excerpt,
+    post.content,
+    post.faq.map((item) => item.answer)
+  );
 
   return (
     <main className="blog-page blog-article-page" dir="rtl">
@@ -169,9 +176,12 @@ export default async function BlogArticlePage({ params }: PageProps) {
           <span>{post.title}</span>
         </nav>
         <header className="blog-article-header">
-          <time className="blog-post-date" dateTime={post.published_at || post.created_at}>
-            {formatJalali(post.published_at || post.created_at)}
-          </time>
+          <div className="blog-article-meta">
+            <time className="blog-post-date" dateTime={publishedIso}>
+              تاریخ انتشار: {formatJalaliPublishLong(publishedIso)}
+            </time>
+            <span className="blog-reading-time">{readingTime}</span>
+          </div>
           <h1>{post.title}</h1>
           {(post.seo_description || post.excerpt) ? (
             <p className="blog-article-excerpt">{post.seo_description || post.excerpt}</p>

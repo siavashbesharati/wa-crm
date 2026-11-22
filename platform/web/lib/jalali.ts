@@ -124,6 +124,79 @@ export function formatJalali(iso: string | null | undefined): string {
   return `${jd} ${PERSIAN_MONTHS[jm - 1]} ${jy}`;
 }
 
+const WEEKDAYS_FA = [
+  "یکشنبه",
+  "دوشنبه",
+  "سه‌شنبه",
+  "چهارشنبه",
+  "پنجشنبه",
+  "جمعه",
+  "شنبه"
+] as const;
+
+const JALALI_DAY_ORDINAL: Record<number, string> = {
+  1: "یکم",
+  2: "دوم",
+  3: "سوم",
+  4: "چهارم",
+  5: "پنجم",
+  6: "ششم",
+  7: "هفتم",
+  8: "هشتم",
+  9: "نهم",
+  10: "دهم",
+  11: "یازدهم",
+  12: "دوازدهم",
+  13: "سیزدهم",
+  14: "چهاردهم",
+  15: "پانزدهم",
+  16: "شانزدهم",
+  17: "هفدهم",
+  18: "هجدهم",
+  19: "نوزدهم",
+  20: "بیستم",
+  21: "بیست‌ویکم",
+  22: "بیست‌ودوم",
+  23: "بیست‌وسوم",
+  24: "بیست‌وچهارم",
+  25: "بیست‌وپنجم",
+  26: "بیست‌وششم",
+  27: "بیست‌وهفتم",
+  28: "بیست‌وهشتم",
+  29: "بیست‌ونهم",
+  30: "سی‌ام",
+  31: "سی‌ویکم"
+};
+
+function jalaliDayOrdinal(day: number) {
+  return JALALI_DAY_ORDINAL[day] || `${day}م`;
+}
+
+/** e.g. شنبه چهارم مهر ماه 1405 */
+export function formatJalaliPublishLong(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const parts = isoToJalali(iso);
+  if (!parts) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const [jy, jm, jd] = parts;
+  const weekday = WEEKDAYS_FA[d.getDay()];
+  return `${weekday} ${jalaliDayOrdinal(jd)} ${PERSIAN_MONTHS[jm - 1]} ماه ${jy}`;
+}
+
+/** ~180 Persian words per minute; includes excerpt for listing-like accuracy. */
+export function estimateReadingMinutes(...parts: string[]): number {
+  const plain = parts
+    .join("\n")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[#>*_\[\]()!`~-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return 1;
+  const words = plain.split(" ").filter(Boolean).length;
+  return Math.max(1, Math.ceil(words / 180));
+}
+
 export function isoToJalaliSlash(iso: string | null | undefined): string {
   const parts = isoToJalali(iso);
   if (!parts) return "";

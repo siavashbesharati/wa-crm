@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import SuperShell from "@/components/SuperShell";
@@ -104,6 +104,78 @@ function slugify(value: string) {
     .replace(/^-|-$/g, "");
 }
 
+function looksLikeAiTemplateDraft(generated: BlogAIDraft) {
+  const title = generated.title.trim().toLowerCase();
+  const excerpt = generated.excerpt.trim().toLowerCase();
+  const contentLen = generated.content.trim().length;
+  if (contentLen < 100) return true;
+  if (title === "persian title" && excerpt === "persian summary") return true;
+  if (generated.seo_title.trim().toLowerCase() === "seo title") return true;
+  return false;
+}
+
+function parseBlogDraftJson(raw: string): BlogAIDraft {
+  let cleaned = raw.trim();
+  const fence = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) {
+    cleaned = fence[1].trim();
+  }
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error("در متن چسبانده‌شده شیء JSON پیدا نشد");
+  }
+  const data = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+  const faqRaw = Array.isArray(data.faq) ? data.faq : [];
+  const faq = faqRaw
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      const question = String(row.question ?? "").trim();
+      const answer = String(row.answer ?? "").trim();
+      if (!question || !answer) return null;
+      return { question, answer };
+    })
+    .filter((item): item is BlogFAQ => item !== null)
+    .slice(0, 6);
+
+  const title = String(data.title ?? "").trim();
+  const content = String(data.content ?? "").trim();
+  if (!title || !content) {
+    throw new Error("فیلدهای title و content در JSON الزامی‌اند");
+  }
+
+  return {
+    title,
+    excerpt: String(data.excerpt ?? "").trim(),
+    content,
+    seo_title: String(data.seo_title ?? "").trim(),
+    seo_description: String(data.seo_description ?? "").trim(),
+    focus_keyword: String(data.focus_keyword ?? "").trim(),
+    cover_image_alt: String(data.cover_image_alt ?? "").trim(),
+    faq
+  };
+}
+
+function applyBlogDraftToForm(
+  generated: BlogAIDraft,
+  current: BlogDraft,
+  setDraft: Dispatch<SetStateAction<BlogDraft>>,
+  setSlugTouched: Dispatch<SetStateAction<boolean>>,
+  setPreview: Dispatch<SetStateAction<boolean>>
+) {
+  setDraft({
+    ...current,
+    ...generated,
+    slug: slugify(generated.title),
+    canonical_url: current.canonical_url,
+    cover_image_url: current.cover_image_url,
+    is_indexable: current.is_indexable
+  });
+  setSlugTouched(false);
+  setPreview(false);
+}
+
 export default function SuperBlogPage() {
   const toast = useToast();
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -122,8 +194,7 @@ export default function SuperBlogPage() {
   const [coverUploading, setCoverUploading] = useState(false);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState("");
   const [preview, setPreview] = useState(false);
-  const [sourceUrl, setSourceUrl] = useState("");
-  const [aiGenerating, setAiGenerating] = useState(false);
+  const [jsonImportText, setJsonImportText] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -226,9 +297,10 @@ export default function SuperBlogPage() {
     }));
   }
 
-  async function generateAIDraft() {
-    if (!sourceUrl.trim()) {
-      toast.push("نشانی مقاله منبع را وارد کنید", "err");
+  function importJsonDraft() {
+    const raw = jsonImportText.trim();
+    if (!raw) {
+      toast.push("خروجی JSON را در کادر پایین بچسبانید", "err");
       return;
     }
     const hasExistingContent = [
@@ -241,32 +313,24 @@ export default function SuperBlogPage() {
     ].some((value) => value.trim());
     if (
       hasExistingContent &&
-      !window.confirm("متن‌های فعلی مقاله با پیش‌نویس هوش مصنوعی جایگزین شوند؟")
+      !window.confirm("متن‌های فعلی مقاله با دادهٔ JSON جایگزین شوند؟")
     ) {
       return;
     }
-    setAiGenerating(true);
     try {
-      const generated = await api<BlogAIDraft>("/blog/admin/ai-draft", {
-        method: "POST",
-        platform: true,
-        body: JSON.stringify({ url: sourceUrl.trim() })
-      });
-      setDraft((current) => ({
-        ...current,
-        ...generated,
-        slug: slugify(generated.title),
-        canonical_url: current.canonical_url,
-        cover_image_url: current.cover_image_url,
-        is_indexable: current.is_indexable
-      }));
-      setSlugTouched(false);
-      setPreview(false);
-      toast.push("پیش‌نویس فارسی آماده شد؛ پیش از انتشار آن را بازبینی کنید", "ok");
+      const generated = parseBlogDraftJson(raw);
+      if (looksLikeAiTemplateDraft(generated)) {
+        toast.push(
+          "این JSON شبیه قالب نمونه است، نه مقاله واقعی؛ دوباره از ChatGPT بخواهید",
+          "err"
+        );
+        return;
+      }
+      applyBlogDraftToForm(generated, draft, setDraft, setSlugTouched, setPreview);
+      setJsonImportText("");
+      toast.push("فیلدهای مقاله از JSON پر شدند؛ متن را بازبینی کنید", "ok");
     } catch (error) {
-      toast.push(error instanceof Error ? error.message : "ساخت پیش‌نویس هوشمند ناموفق بود", "err");
-    } finally {
-      setAiGenerating(false);
+      toast.push(error instanceof Error ? error.message : "JSON نامعتبر است", "err");
     }
   }
 
@@ -660,27 +724,26 @@ export default function SuperBlogPage() {
             </button>
           </div>
 
-          <div className="super-blog-ai-draft">
+          <div className="super-blog-json-import">
             <div>
-              <strong>ساخت پیش‌نویس فارسی با هوش مصنوعی</strong>
+              <strong>چسباندن JSON از ChatGPT یا Cursor</strong>
               <p>
-                نشانی یک مقاله را وارد کنید تا نکته‌های اصلی آن به یک مقاله تازه و روان فارسی،
-                همراه با عنوان، خلاصه، SEO و پرسش‌های متداول تبدیل شود؛ ترجمه کلمه‌به‌کلمه نیست.
+                کل خروجی JSON را یک‌جا اینجا بچسبانید و «اعمال JSON» را بزنید؛ عنوان، خلاصه، متن، SEO و
+                پرسش‌های متداول خودکار پر می‌شود. نیازی نیست تک‌تک فیلدها را کپی کنید.
               </p>
             </div>
             <div className="super-blog-ai-draft-input">
-              <input
-                type="url"
+              <textarea
                 dir="ltr"
-                value={sourceUrl}
-                onChange={(event) => setSourceUrl(event.target.value)}
-                placeholder="https://example.com/article"
-                aria-label="نشانی مقاله منبع"
-                maxLength={2000}
-                disabled={aiGenerating}
+                value={jsonImportText}
+                onChange={(event) => setJsonImportText(event.target.value)}
+                placeholder='{"title":"...", "content":"...", "faq":[...]}'
+                aria-label="خروجی JSON پیش‌نویس وبلاگ"
+                rows={5}
+                spellCheck={false}
               />
-              <Button loading={aiGenerating} onClick={() => void generateAIDraft()}>
-                ساخت پیش‌نویس
+              <Button variant="secondary" onClick={() => importJsonDraft()}>
+                اعمال JSON
               </Button>
             </div>
           </div>
