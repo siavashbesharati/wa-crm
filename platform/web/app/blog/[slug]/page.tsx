@@ -230,6 +230,7 @@ export default async function BlogArticlePage({ params }: PageProps) {
         </nav>
       </article>
       <footer className="blog-footer">
+        <Link href="/product">معرفی بیدار</Link>
         <Link href="/blog">مجله بیدار</Link>
         <Link href="/login">ورود به بیدار</Link>
       </footer>

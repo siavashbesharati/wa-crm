@@ -147,7 +147,7 @@ export default function RoadmapPage() {
         dangerouslySetInnerHTML={{ __html: jsonLd(pageSchema) }}
       />
       <header className="blog-header">
-        <Link className="blog-brand" href="/blog">
+        <Link className="blog-brand" href="/product">
           <BidarLogoMark />
           <span>بیدار</span>
           <span className="blog-brand-divider">/</span>
@@ -228,6 +228,7 @@ export default function RoadmapPage() {
 
       <footer className="blog-footer">
         <div className="blog-footer-links">
+          <Link href="/product">معرفی بیدار</Link>
           <Link href="/blog">مجله بیدار</Link>
           <Link href="/login">ورود به بیدار</Link>
         </div>

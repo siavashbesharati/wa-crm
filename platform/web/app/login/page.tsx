@@ -224,7 +224,13 @@ export default function BusinessLoginPage() {
       ref={layoutRef}
       variant="business"
       brand="بیدار"
-      footer={<Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>}
+      footer={
+        <>
+          <Link className="auth-link-btn" href="/product">آشنایی با بیدار</Link>
+          <span aria-hidden> · </span>
+          <Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>
+        </>
+      }
     >
       <div key={entering ? "entering" : step} className={`auth-flow ${shake ? "is-shake" : ""}`}>
         {entering ? (

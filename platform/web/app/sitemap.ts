@@ -8,6 +8,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteOrigin = new URL(absoluteBlogUrl("/")).origin;
   const entries: MetadataRoute.Sitemap = [
     {
+      url: absoluteBlogUrl("/product"),
+      changeFrequency: "monthly",
+      priority: 0.9
+    },
+    {
       url: absoluteBlogUrl("/blog"),
       changeFrequency: "weekly",
       priority: 0.8

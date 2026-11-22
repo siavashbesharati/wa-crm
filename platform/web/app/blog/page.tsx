@@ -119,6 +119,7 @@ export default async function BlogIndexPage() {
 
       <footer className="blog-footer">
         <div className="blog-footer-links">
+          <Link href="/product">معرفی بیدار</Link>
           <Link href="/feed.xml">خوراک RSS</Link>
           <Link href="/login">ورود به بیدار</Link>
         </div>
