@@ -5304,10 +5304,11 @@ a.btn.wizard-btn:hover {
 .super-blog-author-picture label { position: relative; overflow: hidden; }
 .super-blog-author-picture input[type="file"] {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 .super-blog-cover-actions {
   display: flex;
@@ -5318,10 +5319,11 @@ a.btn.wizard-btn:hover {
 .super-blog-cover-actions label { position: relative; overflow: hidden; }
 .super-blog-cover-actions input[type="file"] {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 .super-blog-cover-preview {
   width: 100%;

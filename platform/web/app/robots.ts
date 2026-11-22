@@ -5,7 +5,16 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
-      allow: ["/blog", "/blog/", "/_next/static/", "/favicons/", "/sitemap.xml", "/feed.xml"],
+      allow: [
+        "/blog",
+        "/blog/",
+        "/api/blog/author/avatar",
+        "/api/blog/image/",
+        "/_next/static/",
+        "/favicons/",
+        "/sitemap.xml",
+        "/feed.xml"
+      ],
       disallow: ["/"]
     },
     sitemap: absoluteBlogUrl("/sitemap.xml")

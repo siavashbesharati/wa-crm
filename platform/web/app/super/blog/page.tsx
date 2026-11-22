@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 import SuperShell from "@/components/SuperShell";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
-import { api, mediaUrl } from "@/lib/api";
+import { api, downloadFile, mediaUrl } from "@/lib/api";
 import { formatJalali } from "@/lib/jalali";
 import { useToast } from "@/components/ui/Toast";
 
@@ -95,6 +95,8 @@ function slugify(value: string) {
 export default function SuperBlogPage() {
   const toast = useToast();
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const coverPreviewRequest = useRef(0);
+  const coverPreviewBlob = useRef<string | null>(null);
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [draft, setDraft] = useState<BlogDraft>(emptyDraft());
   const [authorDraft, setAuthorDraft] = useState<BlogAuthor>(emptyAuthor());
@@ -106,6 +108,7 @@ export default function SuperBlogPage() {
   const [authorSaving, setAuthorSaving] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState("");
   const [preview, setPreview] = useState(false);
 
   const load = useCallback(async () => {
@@ -135,7 +138,45 @@ export default function SuperBlogPage() {
     void loadAuthor();
   }, [load, loadAuthor]);
 
+  useEffect(
+    () => () => {
+      if (coverPreviewBlob.current) URL.revokeObjectURL(coverPreviewBlob.current);
+    },
+    []
+  );
+
+  function setCoverPreview(url: string) {
+    if (coverPreviewBlob.current) URL.revokeObjectURL(coverPreviewBlob.current);
+    coverPreviewBlob.current = url.startsWith("blob:") ? url : null;
+    setCoverPreviewUrl(url);
+  }
+
+  async function loadCoverPreview(post: BlogPost) {
+    const request = ++coverPreviewRequest.current;
+    if (!post.cover_image_url) {
+      setCoverPreview("");
+      return;
+    }
+    if (post.status !== "draft" || !post.cover_image_url.startsWith("/blog/image/")) {
+      setCoverPreview(mediaUrl(post.cover_image_url));
+      return;
+    }
+    try {
+      const blob = await downloadFile(`/blog/admin/posts/${post.id}/cover`, { platform: true });
+      if (request === coverPreviewRequest.current) {
+        setCoverPreview(URL.createObjectURL(blob));
+      }
+    } catch (error) {
+      if (request === coverPreviewRequest.current) {
+        setCoverPreview("");
+        toast.push(error instanceof Error ? error.message : "بارگذاری پیش‌نمایش تصویر ناموفق بود", "err");
+      }
+    }
+  }
+
   function startNew() {
+    coverPreviewRequest.current += 1;
+    setCoverPreview("");
     setEditingId(null);
     setDraft(emptyDraft());
     setSlugTouched(false);
@@ -144,6 +185,7 @@ export default function SuperBlogPage() {
 
   function editPost(post: BlogPost) {
     setEditingId(post.id);
+    void loadCoverPreview(post);
     setDraft({
       title: post.title,
       slug: post.slug,
@@ -293,6 +335,12 @@ export default function SuperBlogPage() {
         { method: "POST", platform: true, body: form }
       );
       setDraft((current) => ({ ...current, cover_image_url: result.cover_image_url }));
+      if (posts.find((post) => post.id === postId)?.status === "published") {
+        setCoverPreview(mediaUrl(result.cover_image_url));
+      } else {
+        const blob = await downloadFile(`/blog/admin/posts/${postId}/cover`, { platform: true });
+        setCoverPreview(URL.createObjectURL(blob));
+      }
       toast.push("تصویر شاخص بارگذاری شد", "ok");
     } catch (error) {
       toast.push(error instanceof Error ? error.message : "بارگذاری تصویر ناموفق بود", "err");
@@ -304,6 +352,7 @@ export default function SuperBlogPage() {
   async function removeCoverImage() {
     if (!editingId) {
       setDraft((current) => ({ ...current, cover_image_url: "" }));
+      setCoverPreview("");
       return;
     }
     setCoverUploading(true);
@@ -313,6 +362,7 @@ export default function SuperBlogPage() {
         platform: true
       });
       setDraft((current) => ({ ...current, cover_image_url: "" }));
+      setCoverPreview("");
       toast.push("تصویر شاخص حذف شد", "ok");
     } catch (error) {
       toast.push(error instanceof Error ? error.message : "حذف تصویر ناموفق بود", "err");
@@ -627,9 +677,10 @@ export default function SuperBlogPage() {
                   type="url"
                   dir="ltr"
                   value={draft.cover_image_url.startsWith("/blog/image/") ? "" : draft.cover_image_url}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, cover_image_url: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    setDraft((current) => ({ ...current, cover_image_url: event.target.value }));
+                    setCoverPreview(event.target.value ? mediaUrl(event.target.value) : "");
+                  }}
                   placeholder={
                     draft.cover_image_url.startsWith("/blog/image/")
                       ? "تصویر شاخص بارگذاری شده است"
@@ -638,10 +689,10 @@ export default function SuperBlogPage() {
                 />
               </label>
               <div className="super-blog-cover-actions">
-                {draft.cover_image_url ? (
+                {coverPreviewUrl ? (
                   <img
                     className="super-blog-cover-preview"
-                    src={mediaUrl(draft.cover_image_url)}
+                    src={coverPreviewUrl}
                     alt={draft.cover_image_alt || "پیش‌نمایش تصویر شاخص"}
                   />
                 ) : null}

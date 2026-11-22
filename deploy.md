@@ -482,6 +482,12 @@ Before you go live, run through this:
 - [ ] Watch the worker's queue depth (it is the same JSONL fallback files)
 - [ ] Rotate `jwt_secret` yearly (this logs everyone out — schedule it)
 
+### Public blog indexing
+- Submit `https://bidar-app.ir/sitemap.xml` in Google Search Console after deployment.
+- `https://bidar-app.ir/robots.txt` allows the public blog and its images while keeping private app routes disallowed.
+- Public feeds are available at `/feed.xml`; only published, indexable articles are included in the sitemap.
+- Give each article a useful SEO description and cover-image alt text; set author details in Super Admin → Blog.
+
 ---
 
 ## 6. Free-tier-specific notes

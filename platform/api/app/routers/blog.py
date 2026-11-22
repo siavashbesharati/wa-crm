@@ -432,6 +432,25 @@ def delete_cover_image(
     return {"ok": True}
 
 
+@router.get("/admin/posts/{post_id}/cover")
+def get_admin_cover_image(
+    post_id: str,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    post = db.get(BlogPost, post_id)
+    if not post or not post.cover_image_data:
+        raise HTTPException(status_code=404, detail="تصویر مطلب یافت نشد")
+    return Response(
+        content=bytes(post.cover_image_data),
+        media_type=post.cover_image_mime or "image/jpeg",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.patch("/admin/posts/{post_id}", response_model=BlogPostOut)
 def patch_post(
     post_id: str,
