@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import BidarLogoMark from "@/components/BidarLogoMark";
 import { absoluteBlogUrl, getPublicBlogPosts } from "@/lib/blog";
 import { formatJalali } from "@/lib/jalali";
 
@@ -81,7 +82,7 @@ export default async function BlogIndexPage() {
       />
       <header className="blog-header">
         <Link className="blog-brand" href="/blog">
-          <span className="blog-brand-mark">ب</span>
+          <BidarLogoMark />
           <span>بیدار</span>
           <span className="blog-brand-divider">/</span>
           <span className="blog-brand-section">مجله</span>

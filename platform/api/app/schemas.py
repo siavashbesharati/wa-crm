@@ -621,7 +621,19 @@ class AiPolicyIn(BaseModel):
 
 class OrgAiCredentialIn(BaseModel):
     api_key: str | None = Field(default=None, min_length=1, max_length=8192)
+    gemini_api_key: str | None = Field(default=None, min_length=1, max_length=8192)
     clear_api_key: bool = False
+    clear_gemini_api_key: bool = False
+    reset_platform_defaults: bool = False
+    provider: str | None = None
+    base_url: str | None = Field(default=None, max_length=2000)
+    model: str | None = Field(default=None, max_length=200)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=64, le=8192)
+    top_p: float | None = Field(default=None, ge=0, le=1)
+    reasoning_effort: str | None = Field(default=None, pattern=r"^(|low|medium|high)$")
+    gemini_model: str | None = Field(default=None, max_length=200)
+    system_prompt: str | None = Field(default=None, max_length=12000)
 
 
 class CampaignSegmentIn(BaseModel):

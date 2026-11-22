@@ -19,7 +19,14 @@ class TestOrgAiSettings(unittest.TestCase):
 
     def test_org_key_overrides_platform_openai_compatible_key_without_mutating_defaults(self):
         with patch("app.services.wa_crypto.get_settings", return_value=self.crypto_settings):
-            policy = SimpleNamespace(llm_api_key_enc=encrypt_text("business-key"))
+            policy = SimpleNamespace(
+                llm_api_key_enc=encrypt_text("business-key"),
+                llm_settings={
+                    "provider": "openai_compatible",
+                    "model": "business-model",
+                    "temperature": 0.8,
+                },
+            )
             platform = {
                 "provider": "openai_compatible",
                 "api_key": "platform-key",
@@ -31,6 +38,8 @@ class TestOrgAiSettings(unittest.TestCase):
             )
 
         self.assertEqual(resolved["api_key"], "business-key")
+        self.assertEqual(resolved["model"], "business-model")
+        self.assertEqual(resolved["temperature"], 0.8)
         self.assertEqual(resolved["base_url"], platform["base_url"])
         self.assertEqual(platform["api_key"], "platform-key")
 
@@ -50,6 +59,32 @@ class TestOrgAiSettings(unittest.TestCase):
 
         self.assertEqual(resolved["gemini_api_key"], "business-gemini-key")
         self.assertEqual(resolved["api_key"], "platform-openai-key")
+
+    def test_org_provider_and_model_override_platform_without_mutating_it(self):
+        platform = {
+            "provider": "openai_compatible",
+            "api_key": "platform-key",
+            "base_url": "https://api.example.test/v1",
+            "model": "platform-model",
+            "temperature": 0.4,
+        }
+        policy = SimpleNamespace(
+            llm_settings={
+                "provider": "gemini",
+                "gemini_model": "business-gemini-model",
+                "temperature": 0.9,
+            },
+            llm_api_key_enc="",
+            llm_gemini_api_key_enc="",
+        )
+
+        resolved = get_org_ai_settings(None, "org-1", policy=policy, platform=platform)
+
+        self.assertEqual(resolved["provider"], "gemini")
+        self.assertEqual(resolved["gemini_model"], "business-gemini-model")
+        self.assertEqual(resolved["temperature"], 0.9)
+        self.assertEqual(resolved["api_key"], "platform-key")
+        self.assertEqual(platform["provider"], "openai_compatible")
 
     def test_missing_org_key_inherits_platform_key(self):
         platform = {"provider": "openai_compatible", "api_key": "platform-key"}

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
 import { Switch } from "@/components/ui/Switch";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -32,10 +33,21 @@ type Policy = {
 };
 
 type AiCredentials = {
-  has_custom_api_key: boolean;
-  platform_key_configured: boolean;
-  provider: string;
+  provider: "openai_compatible" | "gemini";
+  base_url: string;
   model: string;
+  gemini_model: string;
+  temperature: number;
+  max_tokens: number;
+  top_p: number;
+  reasoning_effort: string;
+  system_prompt: string;
+  has_custom_settings: boolean;
+  has_custom_api_key: boolean;
+  has_custom_gemini_api_key: boolean;
+  platform_api_key_configured: boolean;
+  platform_gemini_key_configured: boolean;
+  presets: Record<string, { label: string; base_url: string; model: string }>;
 };
 
 function keywordsToText(list: string[] | undefined): string {
@@ -60,6 +72,7 @@ export default function AiSettingsPage() {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [credentials, setCredentials] = useState<AiCredentials | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
   const [keywordsText, setKeywordsText] = useState("");
   const [loading, setLoading] = useState(true);
   const { busy, run } = useMutation();
@@ -122,41 +135,79 @@ export default function AiSettingsPage() {
     setKeywordsText(keywordsToText(keywords));
   }
 
-  async function saveApiKey() {
-    const apiKey = apiKeyDraft.trim();
-    if (!apiKey) {
-      toast.push("کلید API را وارد کنید", "err");
-      return;
-    }
-    const ok = await run(
+  async function saveAiSettings() {
+    if (!credentials) return;
+    const body = {
+      provider: credentials.provider,
+      base_url: credentials.base_url,
+      model: credentials.model,
+      gemini_model: credentials.gemini_model,
+      temperature: credentials.temperature,
+      max_tokens: credentials.max_tokens,
+      top_p: credentials.top_p,
+      reasoning_effort: credentials.reasoning_effort,
+      system_prompt: credentials.system_prompt,
+      api_key: apiKeyDraft.trim() || undefined,
+      gemini_api_key: geminiKeyDraft.trim() || undefined
+    };
+    const saved = await run(
       () =>
-        api("/ai/credentials", {
+        api<AiCredentials>("/ai/credentials", {
           method: "PUT",
-          body: JSON.stringify({ api_key: apiKey })
+          body: JSON.stringify(body)
         }),
-      { success: "کلید اختصاصی ذخیره شد" }
+      { success: "تنظیمات اختصاصی AI ذخیره شد" }
     );
-    if (!ok) return;
-    setCredentials((current) =>
-      current ? { ...current, has_custom_api_key: true } : current
-    );
+    if (!saved) return;
+    setCredentials(saved);
     setApiKeyDraft("");
+    setGeminiKeyDraft("");
   }
 
-  async function clearApiKey() {
-    const ok = await run(
+  async function clearCurrentProviderKey() {
+    if (!credentials) return;
+    const body =
+      credentials.provider === "gemini"
+        ? { clear_gemini_api_key: true }
+        : { clear_api_key: true };
+    const saved = await run(
       () =>
-        api("/ai/credentials", {
+        api<AiCredentials>("/ai/credentials", {
           method: "PUT",
-          body: JSON.stringify({ clear_api_key: true })
+          body: JSON.stringify(body)
         }),
-      { success: "کلید اختصاصی حذف شد؛ از کلید پلتفرم استفاده می‌شود" }
+      { success: "کلید اختصاصی حذف شد" }
     );
-    if (!ok) return;
-    setCredentials((current) =>
-      current ? { ...current, has_custom_api_key: false } : current
-    );
+    if (!saved) return;
+    setCredentials(saved);
     setApiKeyDraft("");
+    setGeminiKeyDraft("");
+  }
+
+  async function resetAiSettings() {
+    const saved = await run(
+      () =>
+        api<AiCredentials>("/ai/credentials", {
+          method: "PUT",
+          body: JSON.stringify({ reset_platform_defaults: true })
+        }),
+      { success: "تنظیمات AI به پیش‌فرض پلتفرم برگشت" }
+    );
+    if (!saved) return;
+    setCredentials(saved);
+    setApiKeyDraft("");
+    setGeminiKeyDraft("");
+  }
+
+  function applyPreset(key: string) {
+    const preset = credentials?.presets?.[key];
+    if (!credentials || !preset) return;
+    setCredentials({
+      ...credentials,
+      provider: "openai_compatible",
+      base_url: preset.base_url,
+      model: preset.model
+    });
   }
 
   async function setAutoSendEnabled(enabled: boolean) {
@@ -188,71 +239,243 @@ export default function AiSettingsPage() {
       ) : (
         <>
           <Card
-            title="سیستم‌پرامپت (سوپرادمین)"
+            title="ارائه‌دهنده و تنظیمات مدل AI"
             help={{
-              title: "سیستم‌پرامپت پلتفرم",
-              body: "دستورالعمل کلی AI فقط از پنل سوپرادمین تنظیم می‌شود. هر کسب‌وکار با «نقش دستیار» و «دانش سازمانی» شخصی‌سازی می‌شود.",
-              tips: [
-                "برای تغییر قواعد کلی، از سوپرادمین (/super/ai) استفاده کنید.",
-                "اطلاعات اختصاصی (قیمت، FAQ) را در بخش دانش سازمانی بگذارید."
-              ]
+              title: "تنظیمات اختصاصی AI",
+              body: "این تنظیمات فقط برای کسب‌وکار شما اعمال می‌شوند. اگر بازنشانی کنید، تنظیمات سوپرادمین دوباره به‌عنوان پیش‌فرض استفاده می‌شوند."
             }}
           >
-            <p className="hint" style={{ margin: 0 }}>
-              سیستم‌پرامپت در این صفحه قابل ویرایش نیست. پایین، نقش دستیار این کسب‌وکار را
-              تنظیم کنید — یا با{" "}
-              <Link href="/ai-coach" style={{ fontWeight: 600 }}>
-                مربی هوش مصنوعی
-              </Link>{" "}
-              ویزارد پروفایل را کامل کنید تا نقش و دستور پاسخ‌گویی خودکار نوشته شود.
-            </p>
-          </Card>
+            {credentials ? (
+              <div className="ai-settings-stack">
+                <p className="hint" style={{ margin: 0 }}>
+                  {credentials.provider === "gemini"
+                    ? credentials.has_custom_gemini_api_key
+                      ? "کلید اختصاصی Gemini این کسب‌وکار فعال است."
+                      : credentials.platform_gemini_key_configured
+                        ? "از کلید Gemini پیش‌فرض پلتفرم استفاده می‌شود."
+                        : "برای این تنظیمات کلید Gemini وارد کنید."
+                    : credentials.has_custom_api_key
+                      ? "کلید اختصاصی OpenAI-compatible این کسب‌وکار فعال است."
+                      : credentials.platform_api_key_configured
+                        ? "از کلید OpenAI-compatible پیش‌فرض پلتفرم استفاده می‌شود."
+                        : "برای این تنظیمات کلید OpenAI-compatible وارد کنید."}
+                </p>
+                <p className="hint" style={{ margin: 0 }}>
+                  کلیدها در پایگاه داده رمزنگاری می‌شوند و مقدار ذخیره‌شده هرگز نمایش داده نمی‌شود.
+                </p>
 
-          <Card title="کلید API اختصاصی (BYOK)">
-            <div className="ai-settings-stack">
-              <p className="hint" style={{ margin: 0 }}>
-                {credentials?.has_custom_api_key
-                  ? "کلید اختصاصی این کسب‌وکار فعال است و برای درخواست‌های AI سازمان استفاده می‌شود."
-                  : credentials?.platform_key_configured
-                    ? "در حال حاضر از کلید پیش‌فرض پلتفرم استفاده می‌شود."
-                    : "کلید AI پلتفرم تنظیم نشده است. برای استفاده از قابلیت‌های AI، کلید خود را وارد کنید."}
-              </p>
-              <p className="hint" style={{ margin: 0 }}>
-                ارائه‌دهنده و مدل ({credentials?.provider || "پلتفرم"} /{" "}
-                {credentials?.model || "مدل پیش‌فرض"}) از تنظیمات سوپرادمین می‌آیند؛ فقط کلید API
-                برای این کسب‌وکار جایگزین می‌شود. کلید ذخیره‌شده نمایش داده نمی‌شود و در پایگاه
-                داده رمزنگاری‌شده است.
-              </p>
-              <label className="full" style={{ display: "block" }}>
-                <strong>کلید API</strong>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={apiKeyDraft}
-                  onChange={(e) => setApiKeyDraft(e.target.value)}
-                  placeholder="کلید جدید را وارد کنید"
-                  style={{ width: "100%" }}
-                />
-              </label>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <Button
-                  loading={busy}
-                  disabled={!apiKeyDraft.trim()}
-                  onClick={() => void saveApiKey()}
-                >
-                  ذخیره کلید اختصاصی
-                </Button>
-                {credentials?.has_custom_api_key ? (
-                  <Button
-                    variant="secondary"
-                    loading={busy}
-                    onClick={() => void clearApiKey()}
+                <label className="full">
+                  ارائه‌دهنده
+                  <SearchSelect
+                    value={credentials.provider}
+                    onChange={(value) =>
+                      setCredentials({
+                        ...credentials,
+                        provider: value === "gemini" ? "gemini" : "openai_compatible"
+                      })
+                    }
+                    ariaLabel="ارائه‌دهنده AI"
                   >
-                    حذف کلید و استفاده از پیش‌فرض
+                    <option value="openai_compatible">
+                      OpenAI-compatible (Groq / OpenAI / xAI / …)
+                    </option>
+                    <option value="gemini">Google Gemini</option>
+                  </SearchSelect>
+                </label>
+
+                {credentials.provider === "openai_compatible" ? (
+                  <>
+                    <div className="full" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {Object.entries(credentials.presets || {}).map(([key, preset]) => (
+                        <Button
+                          key={key}
+                          variant="secondary"
+                          onClick={() => applyPreset(key)}
+                        >
+                          پیش‌فرض {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <label className="full">
+                      Base URL
+                      <input
+                        dir="ltr"
+                        value={credentials.base_url}
+                        onChange={(e) =>
+                          setCredentials({ ...credentials, base_url: e.target.value })
+                        }
+                        placeholder="https://api.groq.com/openai/v1"
+                      />
+                    </label>
+                    <label className="full">
+                      API Key{" "}
+                      {credentials.has_custom_api_key ? (
+                        <span className="hint">(کلید اختصاصی ذخیره شده)</span>
+                      ) : null}
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        dir="ltr"
+                        value={apiKeyDraft}
+                        onChange={(e) => setApiKeyDraft(e.target.value)}
+                        placeholder="کلید جدید را وارد کنید"
+                      />
+                    </label>
+                    <label>
+                      مدل
+                      <input
+                        dir="ltr"
+                        value={credentials.model}
+                        onChange={(e) =>
+                          setCredentials({ ...credentials, model: e.target.value })
+                        }
+                        placeholder="llama-3.3-70b-versatile"
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label className="full">
+                      کلید Gemini{" "}
+                      {credentials.has_custom_gemini_api_key ? (
+                        <span className="hint">(کلید اختصاصی ذخیره شده)</span>
+                      ) : null}
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={geminiKeyDraft}
+                        onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                        placeholder="کلید Google AI Studio"
+                      />
+                    </label>
+                    <label className="full">
+                      مدل Gemini
+                      <input
+                        dir="ltr"
+                        value={credentials.gemini_model}
+                        onChange={(e) =>
+                          setCredentials({ ...credentials, gemini_model: e.target.value })
+                        }
+                        placeholder="gemini-2.0-flash"
+                      />
+                    </label>
+                  </>
+                )}
+
+                <div className="form-grid">
+                  <label>
+                    Temperature
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={credentials.temperature}
+                      onChange={(e) =>
+                        setCredentials({
+                          ...credentials,
+                          temperature: Number(e.target.value)
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Max tokens
+                    <input
+                      type="number"
+                      min={64}
+                      max={8192}
+                      step={64}
+                      value={credentials.max_tokens}
+                      onChange={(e) =>
+                        setCredentials({
+                          ...credentials,
+                          max_tokens: Number(e.target.value)
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Top P
+                    <input
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={credentials.top_p}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, top_p: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  {credentials.provider === "openai_compatible" ? (
+                    <label>
+                      Reasoning effort
+                      <SearchSelect
+                        value={credentials.reasoning_effort}
+                        onChange={(value) =>
+                          setCredentials({ ...credentials, reasoning_effort: value })
+                        }
+                        placeholder="خاموش"
+                        ariaLabel="Reasoning effort"
+                      >
+                        <option value="">خاموش</option>
+                        <option value="low">low</option>
+                        <option value="medium">medium</option>
+                        <option value="high">high</option>
+                      </SearchSelect>
+                    </label>
+                  ) : null}
+                  <label className="full">
+                    سیستم‌پرامپت این کسب‌وکار
+                    <textarea
+                      rows={5}
+                      value={credentials.system_prompt}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, system_prompt: e.target.value })
+                      }
+                      style={{ width: "100%" }}
+                    />
+                  </label>
+                </div>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Button loading={busy} onClick={() => void saveAiSettings()}>
+                    ذخیره تنظیمات اختصاصی
                   </Button>
-                ) : null}
+                  {credentials.provider === "gemini"
+                    ? credentials.has_custom_gemini_api_key && (
+                        <Button
+                          variant="secondary"
+                          loading={busy}
+                          onClick={() => void clearCurrentProviderKey()}
+                        >
+                          حذف کلید اختصاصی Gemini
+                        </Button>
+                      )
+                    : credentials.has_custom_api_key && (
+                        <Button
+                          variant="secondary"
+                          loading={busy}
+                          onClick={() => void clearCurrentProviderKey()}
+                        >
+                          حذف کلید اختصاصی OpenAI-compatible
+                        </Button>
+                      )}
+                  {credentials.has_custom_settings ||
+                  credentials.has_custom_api_key ||
+                  credentials.has_custom_gemini_api_key ? (
+                    <Button
+                      variant="secondary"
+                      loading={busy}
+                      onClick={() => void resetAiSettings()}
+                    >
+                      بازگشت همه تنظیمات به پیش‌فرض پلتفرم
+                    </Button>
+                  ) : null}
+                </div>
               </div>
-            </div>
+            ) : null}
           </Card>
 
           <Card title="نقش دستیار (این کسب‌وکار)">

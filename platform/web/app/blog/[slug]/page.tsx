@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import ReactMarkdown from "react-markdown";
+import BidarLogoMark from "@/components/BidarLogoMark";
 import remarkGfm from "remark-gfm";
 import {
   absoluteBlogMediaUrl,
@@ -153,7 +154,7 @@ export default async function BlogArticlePage({ params }: PageProps) {
       />
       <header className="blog-header">
         <Link className="blog-brand" href="/blog">
-          <span className="blog-brand-mark">ب</span>
+          <BidarLogoMark />
           <span>بیدار</span>
           <span className="blog-brand-divider">/</span>
           <span className="blog-brand-section">مجله</span>

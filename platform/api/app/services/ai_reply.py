@@ -137,21 +137,53 @@ def get_org_ai_settings(
     policy: AiPolicy | None = None,
     platform: dict | None = None,
 ) -> dict:
-    """Apply an organization's encrypted API key over the platform provider defaults."""
+    """Resolve organization overrides over platform AI defaults."""
     resolved = dict(platform if platform is not None else get_platform_ai_settings(db))
     if policy is None:
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
-    encrypted_key = (getattr(policy, "llm_api_key_enc", "") or "").strip() if policy else ""
-    if not encrypted_key:
+    if not policy:
         return resolved
+
+    overrides = getattr(policy, "llm_settings", None)
+    if isinstance(overrides, dict):
+        allowed = {
+            "provider",
+            "base_url",
+            "model",
+            "temperature",
+            "max_tokens",
+            "top_p",
+            "reasoning_effort",
+            "gemini_model",
+            "system_prompt",
+        }
+        for key, value in overrides.items():
+            if key not in allowed or value is None:
+                continue
+            if key in {"base_url", "model", "gemini_model", "system_prompt"} and not str(
+                value
+            ).strip():
+                continue
+            resolved[key] = value
 
     from app.services.wa_crypto import decrypt_text
 
-    api_key = decrypt_text(encrypted_key, strict=True).strip()
-    if (resolved.get("provider") or "").strip().lower() == "gemini":
-        resolved["gemini_api_key"] = api_key
+    provider = (resolved.get("provider") or "openai_compatible").strip().lower()
+    if provider == "gemini":
+        encrypted_key = (
+            (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
+            or (
+                (getattr(policy, "llm_api_key_enc", "") or "").strip()
+                if not isinstance(overrides, dict) or "provider" not in overrides
+                else ""
+            )
+        )
+        if encrypted_key:
+            resolved["gemini_api_key"] = decrypt_text(encrypted_key, strict=True).strip()
     else:
-        resolved["api_key"] = api_key
+        encrypted_key = (getattr(policy, "llm_api_key_enc", "") or "").strip()
+        if encrypted_key:
+            resolved["api_key"] = decrypt_text(encrypted_key, strict=True).strip()
     return resolved
 
 
@@ -464,10 +496,14 @@ def generate_reply(
         hits=hits,
         history_text=history_text,
     )
-    reply_platform = {
-        **platform,
-        "max_tokens": min(int(platform.get("max_tokens") or 2048), 768),
-    }
+    org_llm_settings = getattr(policy, "llm_settings", None)
+    configured_reply_tokens = (
+        isinstance(org_llm_settings, dict) and "max_tokens" in org_llm_settings
+    )
+    reply_max_tokens = int(platform.get("max_tokens") or 2048)
+    if not configured_reply_tokens:
+        reply_max_tokens = min(reply_max_tokens, 768)
+    reply_platform = {**platform, "max_tokens": reply_max_tokens}
     try:
         out = generate_llm_text(
             reply_platform, system_prompt=system_prompt, user_prompt=user_prompt

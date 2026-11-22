@@ -105,11 +105,7 @@ def embed_crm_text(
                 if org_id
                 else get_platform_ai_settings(db)
             )
-            override_key = (
-                (platform.get("api_key") or "").strip()
-                if platform.get("provider") != "gemini"
-                else ""
-            )
+            override_key = (platform.get("api_key") or "").strip()
             if override_key:
                 api_key = override_key
             override_base = (platform.get("base_url") or "").strip()

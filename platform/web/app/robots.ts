@@ -8,6 +8,7 @@ export default function robots(): MetadataRoute.Robots {
       allow: [
         "/blog",
         "/blog/",
+        "/roadmap",
         "/api/blog/author/avatar",
         "/api/blog/image/",
         "/_next/static/",

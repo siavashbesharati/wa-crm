@@ -16,10 +16,11 @@ from app.schemas import (
     PirChatIn,
 )
 from app.services.ai_reply import (
+    PROVIDERS,
     generate_reply,
+    get_org_ai_settings,
     get_platform_ai_settings,
     llm_is_configured,
-    resolve_model,
     retrieve_knowledge,
 )
 from app.services.wa_crypto import encrypt_text
@@ -92,14 +93,32 @@ def get_policy(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_
     )
 
 
-def _org_ai_credentials_out(db: Session, policy: AiPolicy | None) -> dict:
+def _org_ai_credentials_out(db: Session, org_id: str, policy: AiPolicy | None) -> dict:
+    from app.services import openai_compat
+
     platform = get_platform_ai_settings(db)
-    provider = str(platform.get("provider") or "openai_compatible")
+    settings = get_org_ai_settings(db, org_id, policy=policy, platform=platform)
+    provider = str(settings.get("provider") or "openai_compatible")
     return {
-        "has_custom_api_key": bool(getattr(policy, "llm_api_key_enc", "") or ""),
-        "platform_key_configured": llm_is_configured(platform),
         "provider": provider,
-        "model": resolve_model(platform),
+        "base_url": str(settings.get("base_url") or ""),
+        "model": str(settings.get("model") or ""),
+        "gemini_model": str(settings.get("gemini_model") or ""),
+        "temperature": settings.get("temperature", 0.4),
+        "max_tokens": settings.get("max_tokens", 2048),
+        "top_p": settings.get("top_p", 1.0),
+        "reasoning_effort": str(settings.get("reasoning_effort") or ""),
+        "system_prompt": str(settings.get("system_prompt") or ""),
+        "has_custom_settings": bool(getattr(policy, "llm_settings", None) or {}),
+        "has_custom_api_key": bool(getattr(policy, "llm_api_key_enc", "") or ""),
+        "has_custom_gemini_api_key": bool(
+            getattr(policy, "llm_gemini_api_key_enc", "") or ""
+        ),
+        "platform_api_key_configured": bool((platform.get("api_key") or "").strip()),
+        "platform_gemini_key_configured": bool(
+            (platform.get("gemini_api_key") or "").strip()
+        ),
+        "presets": openai_compat.PROVIDER_PRESETS,
     }
 
 
@@ -109,7 +128,7 @@ def get_ai_credentials(
     db: Session = Depends(get_db),
 ):
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
-    return _org_ai_credentials_out(db, policy)
+    return _org_ai_credentials_out(db, auth.org.id, policy)
 
 
 @router.put("/credentials")
@@ -118,20 +137,57 @@ def put_ai_credentials(
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
-    api_key = (body.api_key or "").strip()
-    if body.clear_api_key and api_key:
-        raise HTTPException(status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست")
-    if not body.clear_api_key and not api_key:
-        raise HTTPException(status_code=400, detail="کلید API را وارد کنید یا حذف کلید را انتخاب کنید")
-
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
     if not policy:
         policy = AiPolicy(org_id=auth.org.id)
-    policy.llm_api_key_enc = "" if body.clear_api_key else encrypt_text(api_key)
+
+    if body.reset_platform_defaults:
+        policy.llm_settings = {}
+        policy.llm_api_key_enc = ""
+        policy.llm_gemini_api_key_enc = ""
+    else:
+        if body.provider is not None and body.provider not in PROVIDERS:
+            raise HTTPException(status_code=400, detail="ارائه‌دهنده AI نامعتبر است")
+        for key in (
+            "provider",
+            "base_url",
+            "model",
+            "temperature",
+            "max_tokens",
+            "top_p",
+            "reasoning_effort",
+            "gemini_model",
+            "system_prompt",
+        ):
+            value = getattr(body, key)
+            if value is not None:
+                if key == "base_url":
+                    value = value.strip().rstrip("/")
+                elif key in ("model", "gemini_model", "reasoning_effort"):
+                    value = value.strip()
+                policy.llm_settings = {**(policy.llm_settings or {}), key: value}
+
+        api_key = (body.api_key or "").strip()
+        gemini_api_key = (body.gemini_api_key or "").strip()
+        if body.clear_api_key and api_key:
+            raise HTTPException(status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست")
+        if body.clear_gemini_api_key and gemini_api_key:
+            raise HTTPException(
+                status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست"
+            )
+        if body.clear_api_key:
+            policy.llm_api_key_enc = ""
+        elif api_key:
+            policy.llm_api_key_enc = encrypt_text(api_key)
+        if body.clear_gemini_api_key:
+            policy.llm_gemini_api_key_enc = ""
+        elif gemini_api_key:
+            policy.llm_gemini_api_key_enc = encrypt_text(gemini_api_key)
+
     db.add(policy)
     db.commit()
     db.refresh(policy)
-    return {"ok": True, **_org_ai_credentials_out(db, policy)}
+    return {"ok": True, **_org_ai_credentials_out(db, auth.org.id, policy)}
 
 
 @router.put("/policy")

@@ -4993,6 +4993,18 @@ a.btn.wizard-btn:hover {
   color: white;
   font-weight: 800;
 }
+.bidar-logo-mark {
+  background: transparent;
+  color: var(--text);
+}
+.bidar-logo-mark svg {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+@media (prefers-color-scheme: dark) {
+  .bidar-logo-mark svg { filter: invert(1) brightness(1.6); }
+}
 .blog-brand-divider,
 .blog-brand-section {
   color: var(--muted);
@@ -5448,10 +5460,51 @@ a.btn.wizard-btn:hover {
 .blog-article-end-nav { margin-top: 30px; text-align: center; }
 .blog-article-end-nav a { color: var(--accent, #1d2b53); font-weight: 700; text-decoration: none; }
 
+.roadmap-list {
+  display: grid;
+  width: min(100%, 760px);
+  margin: 0 auto 32px;
+}
+.roadmap-item {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border);
+}
+.roadmap-item:first-child { padding-top: 0; }
+.roadmap-priority {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent, #1d4ed8);
+  font-size: 12px;
+  font-weight: 750;
+}
+.roadmap-item h2 {
+  margin: 12px 0 6px;
+  font-size: clamp(19px, 3vw, 24px);
+  line-height: 1.5;
+}
+.roadmap-item p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.9;
+}
+.roadmap-note {
+  width: min(100%, 760px);
+  margin: 0 auto 80px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.9;
+  text-align: center;
+}
+
 @media (max-width: 760px) {
   .blog-page { padding: 0 16px; }
   .blog-index-intro { margin: 54px auto 34px; }
   .blog-index-intro p { font-size: 15px; }
+  .roadmap-item { padding: 20px 0; }
+  .roadmap-note { margin-bottom: 54px; }
   .blog-article { margin: 34px auto 58px; }
   .blog-back-link { margin-bottom: 28px; }
   .blog-content { font-size: 16px; line-height: 2; }

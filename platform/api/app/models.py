@@ -606,6 +606,8 @@ class AiPolicy(Base):
     fallback_message: Mapped[str] = mapped_column(Text, default="")
     # Encrypted per-organization LLM API key; empty = inherit platform key.
     llm_api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    llm_gemini_api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    llm_settings: Mapped[dict] = mapped_column(JSON, default=dict)
     auto_apply_stage: Mapped[bool] = mapped_column(Boolean, default=False)
     pause_bot_on_escalate: Mapped[bool] = mapped_column(Boolean, default=True)
 
