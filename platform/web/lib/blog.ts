@@ -84,7 +84,14 @@ export async function getPublicBlogPosts(): Promise<BlogPostSummary[]> {
 }
 
 export async function getPublicBlogPost(slug: string): Promise<BlogPost | null> {
-  const response = await fetch(getBlogApiUrl(`/${encodeURIComponent(slug)}`), {
+  let normalizedSlug = slug;
+  try {
+    normalizedSlug = decodeURIComponent(slug);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+  }
+
+  const response = await fetch(getBlogApiUrl(`/${encodeURIComponent(normalizedSlug)}`), {
     cache: "no-store"
   });
   if (response.status === 404) return null;

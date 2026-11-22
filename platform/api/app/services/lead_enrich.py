@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.models import AiPolicy, Lead, Task, TaskStatus
+from app.models import AiPolicy, Lead, Sprint, Task, TaskStatus
 from app.services.ai_reply import (
     format_chat_history,
     generate_llm_text,
@@ -240,11 +240,18 @@ def parse_enrichment(raw: dict[str, Any] | None, *, message: str = "") -> dict[s
         except (TypeError, ValueError):
             due_hours = 24.0
         due_hours = max(1.0, min(168.0, due_hours))
+        try:
+            priority = int(task["priority"]) if task.get("priority") is not None else None
+        except (TypeError, ValueError):
+            priority = None
+        if priority is not None:
+            priority = max(1, min(4, priority))
         if title or message_body:
             task_out = {
                 "title": title or (message_body[:80] if message_body else "پیگیری AI"),
                 "message": message_body or title,
                 "due_hours": due_hours,
+                "priority": priority,
             }
 
     parsed = {
@@ -290,10 +297,12 @@ def build_enrich_prompts(*, lead: Lead, history_text: str, message: str) -> tupl
         '  "lead_score": 0-100,\n'
         '  "buying_intent": 0-100,\n'
         f'  "suggested_stage": یکی از [{stages}],\n'
-        '  "task": null یا {"title":"...","message":"...","due_hours":24},\n'
+        '  "task": null یا {"title":"...","message":"...","due_hours":24,"priority":1-4},\n'
         '  "escalation": false,\n'
         '  "confidence": 0-1\n'
         "}\n"
+        "برای وظیفه اولویت را بر اساس فوریت گفتگو تعیین کن: ۱ بحرانی، ۲ بالا، ۳ متوسط، ۴ پایین.\n"
+        "اگر task ساخته می‌شود، note را به‌عنوان خلاصه کوتاه و دقیق همین گفتگو تکمیل کن.\n"
         "buying_intent = احتمال خرید همین گفتگو (جدا از lead_score کلی).\n"
         "ready_to_buy≈۸۵–۹۵، high_intent≈۷۰–۸۵، سوال قیمت≈۵۵–۷۰، کنجکاوی≈۳۰–۵۰.\n"
         f"فقط از این برچسب‌ها استفاده کن: {allowed}\n"
@@ -408,6 +417,8 @@ def maybe_create_ai_task(
     lead: Lead,
     task_spec: dict[str, Any] | None,
     source_message_id: str = "",
+    summary: str = "",
+    tags: list[str] | None = None,
 ) -> Any | None:
     if not task_spec:
         return None
@@ -436,16 +447,48 @@ def maybe_create_ai_task(
 
     due_hours = float(task_spec.get("due_hours") or 24)
     due_at = datetime.utcnow() + timedelta(hours=due_hours)
+    priority = task_spec.get("priority")
+    if priority is None:
+        task_tags = set(tags or [])
+        if task_tags.intersection(RISK_TAGS) or task_spec.get("escalation"):
+            priority = 1
+        elif {"ready_to_buy", "high_intent"}.intersection(task_tags):
+            priority = 2
+        elif {"price_sensitive", "info_seeking"}.intersection(task_tags):
+            priority = 3
+        else:
+            priority = 4
+    description = []
+    summary_text = (summary or "").strip()
+    task_message = str(task_spec.get("message") or "").strip()
+    if summary_text:
+        description.append(f"خلاصه مکالمه توسط هوش مصنوعی :\n{summary_text}")
+    if task_message and task_message != summary_text:
+        description.append(f"اقدام پیشنهادی:\n{task_message}")
+    today = date.today()
+    active_sprint = (
+        db.query(Sprint)
+        .filter(
+            Sprint.org_id == org_id,
+            Sprint.starts_on <= today,
+            Sprint.ends_on >= today,
+        )
+        .order_by(Sprint.starts_on.desc(), Sprint.created_at.desc())
+        .first()
+    )
     try:
         return create_task_for_contact(
             db,
             org_id=org_id,
             lead_id=lead.id,
+            sprint_id=active_sprint.id if active_sprint else None,
             title=title,
-            message=str(task_spec.get("message") or ""),
+            message="\n\n".join(description) or task_message,
             due_at=due_at,
             source="ai",
             source_message_id=source_message_id or "",
+            priority=priority,
+            tags=tags or [],
         )
     except HTTPException:
         return None
@@ -522,6 +565,8 @@ def apply_enrichment_to_lead(
         lead=lead,
         task_spec=enrichment.get("task"),
         source_message_id=message_id,
+        summary=note,
+        tags=new_tags,
     )
 
     escalated = False
@@ -550,8 +595,11 @@ def apply_enrichment_to_lead(
                     "title": "پیگیری اضطراری / ریسک از دست رفتن",
                     "message": note or "گفتگو نیاز به مداخله انسانی دارد.",
                     "due_hours": 4,
+                    "priority": 1,
                 },
                 source_message_id=message_id,
+                summary=note,
+                tags=new_tags,
             )
     elif not task and {"high_intent", "ready_to_buy"}.intersection(new_tags):
         # Soft sales follow-up — never pauses the bot
@@ -563,8 +611,11 @@ def apply_enrichment_to_lead(
                 "title": "پیگیری فرصت خرید",
                 "message": note or "مشتری قصد خرید دارد؛ پیگیری فروش.",
                 "due_hours": 24,
+                "priority": 2,
             },
             source_message_id=message_id,
+            summary=note,
+            tags=new_tags,
         )
 
     return {
