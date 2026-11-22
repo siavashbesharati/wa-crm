@@ -411,6 +411,7 @@ export function TaskDetailModal({
         open={open && !deleteOpen}
         title={current?.title || "جزئیات وظیفه"}
         onClose={onClose}
+        focusFirstFieldOnOpen={false}
         presentation="auto"
         panelClassName="lead-modal-panel work-item-modal"
         headerActions={
@@ -489,7 +490,7 @@ export function TaskDetailModal({
           <div className="form-grid work-item-form lead-modal-form">
             <label className="full">
               عنوان
-              <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+              <input value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
             <label>
               وضعیت

@@ -19,6 +19,7 @@ type ModalProps = {
   footer?: ReactNode;
   headerActions?: ReactNode;
   panelClassName?: string;
+  focusFirstFieldOnOpen?: boolean;
   /** sheet = bottom sheet on mobile; full = nearly full-screen sheet; dialog = centered always */
   presentation?: "auto" | "sheet" | "full" | "dialog";
 };
@@ -53,6 +54,7 @@ export function Modal({
   footer,
   headerActions,
   panelClassName = "",
+  focusFirstFieldOnOpen = true,
   presentation = "auto"
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -104,26 +106,28 @@ export function Modal({
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    const t = window.setTimeout(() => {
-      const root = panelRef.current;
-      if (!root) return;
-      const preferred =
-        root.querySelector<HTMLElement>(
-          'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])'
-        ) ||
-        root.querySelector<HTMLElement>(
-          'button:not([disabled]):not([aria-label="بستن"]), [href], [tabindex]:not([tabindex="-1"])'
-        );
-      preferred?.focus();
-    }, 30);
+    const t = focusFirstFieldOnOpen
+      ? window.setTimeout(() => {
+          const root = panelRef.current;
+          if (!root) return;
+          const preferred =
+            root.querySelector<HTMLElement>(
+              'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])'
+            ) ||
+            root.querySelector<HTMLElement>(
+              'button:not([disabled]):not([aria-label="بستن"]), [href], [tabindex]:not([tabindex="-1"])'
+            );
+          preferred?.focus();
+        }, 30)
+      : undefined;
 
     return () => {
-      window.clearTimeout(t);
+      if (t !== undefined) window.clearTimeout(t);
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
       lastFocus.current?.focus?.();
     };
-  }, [open]);
+  }, [open, focusFirstFieldOnOpen]);
 
   function onPointerDown(e: ReactPointerEvent) {
     if (!sheetChrome) return;

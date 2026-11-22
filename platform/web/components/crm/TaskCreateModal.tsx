@@ -238,6 +238,7 @@ export function TaskCreateModal({
       open={open}
       title="آیتم کاری جدید"
       onClose={onClose}
+      focusFirstFieldOnOpen={false}
       presentation="auto"
       panelClassName="work-item-modal"
       headerActions={<span className="lead-modal-header-tag">وظیفه</span>}
@@ -264,7 +265,6 @@ export function TaskCreateModal({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="مثلاً پیگیری پیشنهاد قیمت"
-            autoFocus
           />
         </label>
         <label className="full">

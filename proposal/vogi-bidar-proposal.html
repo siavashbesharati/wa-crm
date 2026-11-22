@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>پروپوزال همکاری — بیدار × وگی</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" />
+<style>
+  @font-face {
+    font-family: "Vazirmatn";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/webfonts/Vazirmatn-Regular.woff2") format("woff2");
+  }
+  @font-face {
+    font-family: "Vazirmatn";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/webfonts/Vazirmatn-Bold.woff2") format("woff2");
+  }
+
+  :root {
+    --ink: #111827;
+    --ink-soft: #374151;
+    --muted: #6b7280;
+    --line: #e2e5ea;
+    --line-strong: #cfd5dd;
+    --accent: #0f766e;
+    --accent-soft: #ecf7f5;
+    --sand: #faf9f6;
+    --warn: #b45309;
+    --warn-soft: #fdf6ec;
+    --danger: #b91c1c;
+    --danger-soft: #fdf1f1;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: #eef0f3;
+    color: var(--ink);
+    font-family: "Vazirmatn", Tahoma, "Segoe UI", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.9;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sheet {
+    max-width: 210mm;
+    margin: 24px auto;
+    background: #fff;
+    padding: 18mm 16mm;
+    box-shadow: 0 10px 40px rgba(15, 23, 42, .12);
+  }
+
+  /* ---------- toolbar (screen only) ---------- */
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    padding: 10px;
+    background: rgba(17, 24, 39, .92);
+    backdrop-filter: blur(6px);
+    font-size: 9pt;
+    color: #cbd5e1;
+  }
+  .toolbar button {
+    font-family: inherit;
+    font-size: 9.5pt;
+    padding: 7px 16px;
+    border-radius: 999px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+    cursor: pointer;
+  }
+  .toolbar button:hover { background: #0f766e; border-color: #0f766e; color: #fff; }
+  .toolbar span { align-self: center; }
+
+  /* ---------- typography ---------- */
+  h1, h2, h3, h4 { line-height: 1.5; margin: 0; font-weight: 700; }
+
+  h2 {
+    font-size: 14.5pt;
+    color: var(--ink);
+    margin: 0 0 4mm;
+    padding-bottom: 2.5mm;
+    border-bottom: 2px solid var(--accent);
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  h2 .num {
+    font-size: 9.5pt;
+    color: #fff;
+    background: var(--accent);
+    border-radius: 5px;
+    padding: 1px 8px;
+    font-weight: 700;
+    line-height: 1.8;
+  }
+  h3 {
+    font-size: 11.5pt;
+    color: var(--accent);
+    margin: 6mm 0 2.5mm;
+  }
+  h4 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+
+  p { margin: 0 0 3mm; text-align: justify; }
+  ul, ol { margin: 0 0 3mm; padding-inline-start: 6mm; }
+  li { margin-bottom: 1.2mm; }
+  strong { color: var(--ink); }
+  em { color: var(--ink-soft); }
+
+  a { color: var(--accent); text-decoration: none; }
+
+  /* ---------- cover ---------- */
+  .cover { text-align: right; padding-top: 6mm; }
+
+  .brandbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 4mm;
+    margin-bottom: 14mm;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .brand-mark {
+    width: 34px; height: 34px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 15pt;
+    letter-spacing: -.5px;
+  }
+  .brand-name { font-weight: 700; font-size: 12pt; letter-spacing: .2px; }
+  .brand-sub { font-size: 8pt; color: var(--muted); margin-top: -3px; }
+
+  .conf-badge {
+    font-size: 8pt;
+    color: var(--danger);
+    background: var(--danger-soft);
+    border: 1px solid #f3d4d4;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-weight: 700;
+  }
+
+  .cover-kicker {
+    font-size: 9.5pt;
+    letter-spacing: 2px;
+    color: var(--accent);
+    font-weight: 700;
+    margin-bottom: 4mm;
+  }
+  .cover h1 {
+    font-size: 26pt;
+    line-height: 1.45;
+    margin-bottom: 3mm;
+  }
+  .cover .lede {
+    font-size: 12pt;
+    color: var(--ink-soft);
+    line-height: 1.9;
+    max-width: 150mm;
+    margin-bottom: 12mm;
+    text-align: right;
+  }
+  .cover .rule {
+    height: 3px;
+    width: 42mm;
+    background: var(--accent);
+    border-radius: 2px;
+    margin-bottom: 10mm;
+  }
+
+  .meta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .meta div {
+    padding: 3mm 4mm;
+    border-bottom: 1px solid var(--line);
+    font-size: 9.5pt;
+  }
+  .meta div:nth-child(odd) { border-inline-end: 1px solid var(--line); background: var(--sand); }
+  .meta div:nth-last-child(-n+2) { border-bottom: none; }
+  .meta .k { color: var(--muted); font-size: 8.5pt; display: block; margin-bottom: 1px; }
+  .meta .v { font-weight: 700; }
+
+  /* ---------- tables ---------- */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 3mm 0 5mm;
+    font-size: 9.3pt;
+    break-inside: avoid;
+  }
+  caption {
+    caption-side: top;
+    text-align: right;
+    font-size: 9pt;
+    color: var(--muted);
+    padding-bottom: 1.5mm;
+  }
+  th {
+    background: #f3f5f7;
+    color: var(--ink);
+    font-weight: 700;
+    text-align: right;
+    padding: 2.2mm 3mm;
+    border: 1px solid var(--line-strong);
+    font-size: 9pt;
+  }
+  td {
+    padding: 2.2mm 3mm;
+    border: 1px solid var(--line);
+    vertical-align: top;
+    line-height: 1.75;
+  }
+  tbody tr:nth-child(even) td { background: #fcfcfd; }
+  td.num, th.num { text-align: center; white-space: nowrap; }
+  tr.total td {
+    background: var(--accent-soft) !important;
+    font-weight: 700;
+    border-top: 2px solid var(--accent);
+  }
+
+  /* ---------- blocks ---------- */
+  .callout {
+    border: 1px solid var(--line);
+    border-inline-start: 4px solid var(--accent);
+    background: var(--sand);
+    border-radius: 8px;
+    padding: 4mm 5mm;
+    margin: 4mm 0 5mm;
+    break-inside: avoid;
+  }
+  .callout .title {
+    font-weight: 700;
+    font-size: 9.5pt;
+    color: var(--accent);
+    margin-bottom: 1.5mm;
+  }
+  .callout p:last-child { margin-bottom: 0; }
+
+  .callout.warn { border-inline-start-color: var(--warn); background: var(--warn-soft); }
+  .callout.warn .title { color: var(--warn); }
+  .callout.danger { border-inline-start-color: var(--danger); background: var(--danger-soft); }
+  .callout.danger .title { color: var(--danger); }
+
+  .quote {
+    font-size: 11pt;
+    line-height: 1.95;
+    color: var(--ink);
+    border-inline-start: 3px solid var(--accent);
+    padding: 2mm 0 2mm 5mm;
+    margin: 4mm 0;
+    background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+  }
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3mm;
+    margin: 4mm 0 5mm;
+    break-inside: avoid;
+  }
+  .kpi {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 4mm;
+    background: #fff;
+  }
+  .kpi .n { font-size: 17pt; font-weight: 700; color: var(--accent); line-height: 1.4; }
+  .kpi .l { font-size: 8.6pt; color: var(--muted); line-height: 1.7; }
+
+  /* ---------- architecture diagram ---------- */
+  .arch {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: linear-gradient(180deg, #fcfdfd, #f6f8f8);
+    padding: 6mm 5mm 5mm;
+    margin: 4mm 0 5mm;
+    break-inside: avoid;
+  }
+  .arch-layer { display: grid; gap: 3mm; }
+  .arch-layer.one   { grid-template-columns: minmax(0, 48%); justify-content: center; }
+  .arch-layer.three { grid-template-columns: repeat(3, 1fr); }
+  .arch-layer.four  { grid-template-columns: repeat(4, 1fr); }
+  .node {
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    border-radius: 8px;
+    padding: 2.4mm 2mm;
+    text-align: center;
+    font-size: 9pt;
+    font-weight: 700;
+    line-height: 1.55;
+  }
+  .node span {
+    display: block;
+    font-weight: 400;
+    font-size: 7.8pt;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .node.accent { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .node.data   { border-color: var(--ink-soft); background: #eef1f4; }
+  .node.ext    { border-style: dashed; color: var(--ink-soft); background: #fbfbfc; }
+  .node.off    { border-style: dashed; color: var(--muted); background: #fbfbfc; }
+  .arch-link {
+    position: relative;
+    height: 7mm;
+    display: grid;
+    place-items: center;
+  }
+  .arch-link::before {
+    content: "";
+    width: 1.5px;
+    height: 100%;
+    background: var(--line-strong);
+  }
+  .arch-link::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    width: 0; height: 0;
+    border: 3.2px solid transparent;
+    border-top-color: var(--line-strong);
+  }
+  .arch-legend {
+    margin-top: 4mm;
+    padding-top: 3mm;
+    border-top: 1px dashed var(--line);
+    font-size: 8.2pt;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .checklist { list-style: none; padding: 0; margin: 0 0 4mm; }
+  .checklist li {
+    padding: 1.8mm 0 1.8mm 0;
+    border-bottom: 1px dashed var(--line);
+    padding-inline-start: 8mm;
+    position: relative;
+    font-size: 9.6pt;
+  }
+  .checklist li::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 3.4mm;
+    width: 4mm; height: 4mm;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 3px;
+  }
+
+  .sign-table td { height: 16mm; }
+
+  .section { break-inside: auto; }
+  .break { break-before: page; }
+
+  .footer-note {
+    margin-top: 8mm;
+    padding-top: 3mm;
+    border-top: 1px solid var(--line);
+    font-size: 8.4pt;
+    color: var(--muted);
+    line-height: 1.8;
+  }
+
+  /* ---------- print ---------- */
+  @page {
+    size: A4;
+    margin: 15mm 13mm 16mm;
+  }
+
+  @media print {
+    body {
+      background: #fff;
+      font-size: 9.6pt;
+      line-height: 1.85;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet {
+      max-width: none;
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+    }
+    .toolbar { display: none !important; }
+    h2 { break-after: avoid; }
+    h3, h4 { break-after: avoid; }
+    table, .callout, .kpis, pre, .quote { break-inside: avoid; }
+    thead { display: table-header-group; }
+    .cover { break-after: page; }
+    a { color: var(--ink); }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <span>برای خروجی PDF: Ctrl + P ← مقصد «Save as PDF» ← حاشیه «Default» ← گزینه Background graphics روشن</span>
+  <button onclick="window.print()">چاپ / PDF</button>
+</div>
+
+<div class="sheet">
+
+  <!-- ================= COVER ================= -->
+  <section class="cover">
+    <div class="brandbar">
+      <div class="brand">
+        <div class="brand-mark">ب</div>
+        <div>
+          <div class="brand-name">بیدار</div>
+          <div class="brand-sub">سامانه مدیریت ارتباطات مشتریان</div>
+        </div>
+      </div>
+      <div class="conf-badge">محرمانه — مخصوص گیرنده</div>
+    </div>
+
+    <div class="cover-kicker">پروپوزال همکاری</div>
+    <h1>سامانه یکپارچه مدیریت<br />ارتباطات و پشتیبانی مشتریان</h1>
+    <div class="rule"></div>
+    <p class="lede">
+      استقرار درون‌سازمانی روی سرور اختصاصی شرکت وگی — با تمرکز بر محرمانگی داده،
+      شفافیت حقوقی و پاسخ‌گویی قابل اندازه‌گیری در هشت کانال ارتباطی.
+    </p>
+
+    <div class="meta">
+      <div><span class="k">تهیه‌شده برای</span><span class="v">شرکت وگی — پلتفرم خدمات به صاحبان پت</span></div>
+      <div><span class="k">تهیه‌کننده</span><span class="v">بیدار</span></div>
+      <div><span class="k">شماره سند</span><span class="v">BDR-VOGI-1405-01</span></div>
+      <div><span class="k">نسخه / تاریخ</span><span class="v">۱٫۰ — آذر ۱۴۰۵</span></div>
+      <div><span class="k">مدل استقرار</span><span class="v">درون‌سازمانی (On-Premise)</span></div>
+      <div><span class="k">اعتبار پیشنهاد</span><span class="v">۳۰ روز از تاریخ صدور</span></div>
+    </div>
+
+    <div class="callout" style="margin-top:12mm">
+      <div class="title">پیش از مطالعه</div>
+      <p>
+        این سند سه کار انجام می‌دهد: وضعیت فعلی و گلوگاه‌های وگی را توصیف می‌کند،
+        راه‌حل پیشنهادی و مرز دقیق مسئولیت‌ها را مشخص می‌کند، و به شش محور
+        مطرح‌شده در درخواست شما — از مستندات حقوقی تا مالکیت داده — پاسخ می‌دهد.
+        بخش ۴ قلب سند است؛ اگر وقت محدود دارید، از همان‌جا شروع کنید.
+      </p>
+    </div>
+  </section>
+
+  <!-- ================= 0 ================= -->
+  <section class="section break">
+    <h2><span class="num">۰</span> خلاصه اجرایی</h2>
+
+    <p>
+      وگی روزانه بین ۱۰۰ تا ۱۵۰ گفت‌وگو را از <strong>هشت کانال مختلف</strong> — سه شماره واتساپ،
+      سه شماره بله، یک تلگرام و یک دیوار — با تیمی پنج‌نفره مدیریت می‌کند. این حجم در نگاه اول کم است.
+      مشکل، حجم نیست؛ <strong>پراکندگی</strong> است.
+    </p>
+
+    <ul>
+      <li>هر اپراتور باید هشت پنجره و هشت جریان اعلان را هم‌زمان دنبال کند.</li>
+      <li>تاریخچه گفت‌وگو در حافظه افراد می‌ماند، نه در یک سیستم قابل جست‌وجو.</li>
+      <li>لید دیوار، لید واتساپ و پرسش بله هیچ‌کدام در یک قیف فروش واحد دیده نمی‌شوند.</li>
+      <li>هیچ گزارشی وجود ندارد که بگوید در یک ماه چند گفت‌وگو بی‌پاسخ مانده یا چند لید از دست رفته است.</li>
+    </ul>
+
+    <div class="callout">
+      <div class="title">پیشنهاد ما</div>
+      <p>
+        استقرار سامانه <strong>بیدار</strong> روی سرور اختصاصی خود وگی، به‌صورت
+        <strong>درون‌سازمانی</strong> و <strong>تحویل به شکل ایمیج داکر</strong>. تمام داده — مکالمات، اطلاعات تماس مشتریان، فایل‌های ارسالی
+        و دانشنامه — داخل محیط فناوری اطلاعات وگی باقی می‌ماند و هیچ نسخه‌ای از آن روی
+        سرورهای ما ذخیره نمی‌شود.
+      </p>
+    </div>
+
+    <h3>سه نتیجه قابل اندازه‌گیری</h3>
+    <div class="kpis">
+      <div class="kpi">
+        <div class="n">۱ صندوق</div>
+        <div class="l">هر هشت کانال در یک فهرست واحد، با مالکیت مشخص برای هر گفت‌وگو</div>
+      </div>
+      <div class="kpi">
+        <div class="n">پاسخ سریع‌تر</div>
+        <div class="l">کمک هوش مصنوعی برای پاسخ‌های تکراری، حتی در ساعات غیرکاری</div>
+      </div>
+      <div class="kpi">
+        <div class="n">قیف واحد</div>
+        <div class="l">لید از هر کانال، در یک مسیر مشخص تا انجام خدمت</div>
+      </div>
+    </div>
+
+    <div class="quote">
+      تفاوت اصلی این پیشنهاد: مدل استقرار درون‌سازمانی، شش نگرانی مطرح‌شده در درخواست شما را
+      نه با تعهد قراردادی، بلکه با معماری سیستم پاسخ می‌دهد.
+    </div>
+  </section>
+
+  <!-- ================= 1 ================= -->
+  <section class="section">
+    <h2><span class="num">۱</span> درک ما از کسب‌وکار شما</h2>
+
+    <p>
+      وگی یک پلتفرم خدماتی است که صاحبان حیوان خانگی را به ارائه‌دهندگان خدمت وصل می‌کند.
+      ویژگی‌های این حوزه، طراحی راه‌حل را جهت داده است:
+    </p>
+
+    <table>
+      <thead>
+        <tr><th style="width:38%">ویژگی حوزه</th><th>پیامد عملیاتی</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>چرخه تصمیم کوتاه و احساسی</td><td>پاسخ دیرهنگام یعنی از دست رفتن مشتری به رقیب</td></tr>
+        <tr><td>حجم بالای تصویر و ویدیو</td><td>مشتریان مدام عکس پت می‌فرستند؛ نیاز به سیاست نگهداری رسانه</td></tr>
+        <tr><td>تکرار خرید بالا</td><td>تاریخچه هر مشتری باید در دسترس هر اپراتور باشد، نه یک نفر</td></tr>
+        <tr><td>سؤال‌های تکراری (قیمت، نوبت، شرایط پانسیون)</td><td>بهترین گزینه برای پاسخ خودکار و دانشنامه</td></tr>
+        <tr><td>حساسیت به اعتماد</td><td>اطلاعات تماس و آدرس مشتری، دارایی برند است</td></tr>
+      </tbody>
+    </table>
+
+    <h3>وضعیت فعلی کانال‌ها</h3>
+    <table>
+      <thead>
+        <tr><th>کانال</th><th class="num">تعداد</th><th>نقش در قیف</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>واتساپ</td><td class="num">۳</td><td>گفت‌وگوی اصلی، پیگیری، ارسال تصویر</td></tr>
+        <tr><td>بله</td><td class="num">۳</td><td>مخاطب داخلی، پشتیبانی</td></tr>
+        <tr><td>دیوار</td><td class="num">۱</td><td>جذب لید سرد و تماس اول</td></tr>
+        <tr><td>تلگرام</td><td class="num">۱</td><td>اطلاع‌رسانی و کانال اجتماع</td></tr>
+        <tr class="total"><td>جمع</td><td class="num">۸</td><td>با تیم پنج‌نفره</td></tr>
+      </tbody>
+    </table>
+
+    <p>
+      <strong>حجم بار:</strong> ۱۰۰ تا ۱۵۰ پیام در روز، معادل حدود ۴٬۵۰۰ گفت‌وگو در ماه و
+      کمتر از ۰٫۰۰۲ پیام در ثانیه. این عدد برای انتخاب زیرساخت اهمیت دارد: بار وگی
+      حدود <strong>۲ درصد</strong> ظرفیت یک سرور متوسط است. یعنی می‌توان با هزینه معقول،
+      حاشیه امن زیاد داشت.
+    </p>
+  </section>
+
+  <!-- ================= 2 ================= -->
+  <section class="section">
+    <h2><span class="num">۲</span> شکاف فعلی و اثر تجاری آن</h2>
+
+    <table>
+      <thead>
+        <tr><th style="width:42%">شکاف</th><th>اثر تجاری</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>هشت کانال جدا، هشت اپلیکیشن جدا</td><td>اپراتور بین پنجره‌ها جابه‌جا می‌شود؛ پیام‌ها دیر دیده می‌شوند</td></tr>
+        <tr><td>بدون مالکیت مشخص برای هر گفت‌وگو</td><td>دو نفر یک پیام را جواب می‌دهند یا هیچ‌کس جواب نمی‌دهد</td></tr>
+        <tr><td>بدون تاریخچه واحد مشتری</td><td>هر تماس از صفر شروع می‌شود؛ تجربه مشتری افت می‌کند</td></tr>
+        <tr><td>بدون قیف فروش</td><td>نمی‌دانید کدام کانال مشتری واقعی می‌آورد</td></tr>
+        <tr><td>پاسخ‌های ناهمگون</td><td>هر اپراتور قیمت و شرایط را متفاوت می‌گوید</td></tr>
+        <tr><td>بدون گزارش عملکرد</td><td>برنامه‌ریزی شیفت و استخدام بر حدس استوار است</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 3 ================= -->
+  <section class="section break">
+    <h2><span class="num">۳</span> راه‌حل پیشنهادی</h2>
+
+    <h3>۳٫۱ معماری استقرار</h3>
+    <p>
+      سامانه از چند سرویس همکار تشکیل شده که همه روی <strong>یک سرور در اختیار وگی</strong>
+      اجرا می‌شوند:
+    </p>
+
+<div class="arch">
+      <div class="arch-layer one">
+        <div class="node ext">اینترنت</div>
+      </div>
+      <div class="arch-link"></div>
+
+      <div class="arch-layer one">
+        <div class="node accent">Nginx + TLS<span>HTTPS روی دامنه وگی</span></div>
+      </div>
+      <div class="arch-link"></div>
+
+      <div class="arch-layer three">
+        <div class="node">پنل وب<span>Next.js</span></div>
+        <div class="node">API<span>FastAPI</span></div>
+        <div class="node">Worker<span>AI و صف کارها</span></div>
+      </div>
+      <div class="arch-link"></div>
+
+      <div class="arch-layer one">
+        <div class="node data">PostgreSQL + Redis<span>پایگاه داده و صف</span></div>
+      </div>
+      <div class="arch-link"></div>
+
+      <div class="arch-layer four">
+        <div class="node">واتساپ<span>۳ شماره</span></div>
+        <div class="node">بله<span>۳ شماره</span></div>
+        <div class="node">دیوار<span>۱ حساب</span></div>
+        <div class="node off">تلگرام<span>اختیاری</span></div>
+      </div>
+
+      <div class="arch-legend">
+        همه اجزا روی یک ماشین مجازی اختصاصی در اختیار وگی اجرا می‌شوند · پایگاه داده و صف از اینترنت در دسترس نیستند
+      </div>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">یک نکته فنی که بر انتخاب زیرساخت اثر دارد</div>
+      <p>
+        کانکتورهای واتساپ و بله یک اتصال زنده و دائمی نگه می‌دارند و وضعیت رمزنگاری خود را
+        روی دیسک حفظ می‌کنند. به همین دلیل سامانه <strong>باید روی یک ماشین همیشه‌روشن</strong>
+        اجرا شود. هاست اشتراکی و سرویس‌های Serverless برای این کارکرد مناسب نیستند.
+      </p>
+    </div>
+
+    <h3>۳٫۲ اجزای سامانه</h3>
+    <table>
+      <thead>
+        <tr><th style="width:32%">جزء</th><th>نقش</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>پنل وب</td><td>رابط فارسی اپراتورها و مدیران</td></tr>
+        <tr><td>API</td><td>منطق کسب‌وکار، احراز هویت، گزارش‌ها</td></tr>
+        <tr><td>Worker</td><td>پردازش پس‌زمینه: پاسخ AI، کمپین‌ها، غنی‌سازی لید</td></tr>
+        <tr><td>کانکتور واتساپ</td><td>اتصال زنده، دریافت و ارسال</td></tr>
+        <tr><td>کانکتور بله</td><td>اتصال زنده، دریافت و ارسال</td></tr>
+        <tr><td>کانکتور دیوار</td><td>پایش چت‌های دیوار و پاسخ</td></tr>
+        <tr><td>پایگاه داده</td><td>نگهداری مکالمات، لیدها، کاربران، لاگ‌ها</td></tr>
+        <tr><td>صف و کش</td><td>صف کارها و به‌روزرسانی زنده پنل</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۳٫۳ قابلیت‌ها و کاربرد آن‌ها برای وگی</h3>
+    <table>
+      <thead>
+        <tr><th style="width:34%">قابلیت</th><th>در وگی چه می‌کند</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>صندوق ورودی تجمیعی</strong></td><td>هر هشت کانال در یک فهرست؛ تخصیص گفت‌وگو به اپراتور</td></tr>
+        <tr><td><strong>مدیریت لید</strong></td><td>ثبت خودکار لید از هر کانال با منبع، برچسب و امتیاز</td></tr>
+        <tr><td><strong>قیف فروش</strong></td><td>حرکت لید بین مراحل: تماس اول ← مشاوره ← رزرو ← انجام خدمت</td></tr>
+        <tr><td><strong>تاریخچه یکپارچه مشتری</strong></td><td>همه گفت‌وگوها و یادداشت‌ها ذیل یک مخاطب</td></tr>
+        <tr><td><strong>پاسخ پیشنهادی AI</strong></td><td>پیشنهاد پاسخ بر اساس دانشنامه، با تأیید اپراتور</td></tr>
+        <tr><td><strong>ارسال خودکار AI</strong></td><td>پاسخ خودکار به پرسش‌های تکراری در ساعات غیرکاری (قابل محدودسازی)</td></tr>
+        <tr><td><strong>دانشنامه سازمانی</strong></td><td>بارگذاری FAQ، قیمت‌ها، شرایط پانسیون و خدمات</td></tr>
+        <tr><td><strong>وظایف و اسپرینت تیمی</strong></td><td>پیگیری کارها با مالک و مهلت</td></tr>
+        <tr><td><strong>نقش‌ها و سطوح دسترسی</strong></td><td>چهار نقش: مالک، مدیر، اپراتور، فقط‌خواندنی</td></tr>
+        <tr><td><strong>لاگ حسابرسی</strong></td><td>ثبت رویدادها برای پاسخ‌گویی داخلی</td></tr>
+        <tr><td><strong>کمپین و پیام گروهی</strong></td><td>اطلاع‌رسانی به مشتریان موجود، با محدودیت‌های ایمنی</td></tr>
+        <tr><td><strong>گزارش و تحلیل</strong></td><td>حجم گفت‌وگو، زمان پاسخ، عملکرد اپراتور، منبع لید</td></tr>
+        <tr><td><strong>پشتیبانی درون‌پنل</strong></td><td>ثبت تیکت برای تیم فنی</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۳٫۴ مدل تحویل: فقط داکر</h3>
+    <p>
+      <strong>تحویل نرم‌افزار تنها به شکل ایمیج داکر انجام می‌شود.</strong> نصب مستقیم روی
+      سیستم‌عامل، تحویل سورس‌کد و اجرای دستی وابستگی‌ها در دامنه خدمات نیست.
+    </p>
+
+    <table>
+      <thead>
+        <tr><th style="width:30%">موضوع</th><th>شرایط</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>قالب تحویل</td><td>ایمیج داکر + فایل <code>docker-compose.yml</code> + فایل محیطی نمونه</td></tr>
+        <tr><td>پیش‌نیاز میزبان</td><td>Docker Engine ۲۴+ و Docker Compose v2</td></tr>
+        <tr><td>وابستگی‌ها</td><td>همه داخل ایمیج؛ نیازی به نصب پایتون، Node یا پایگاه داده روی میزبان نیست</td></tr>
+        <tr><td>نسخه‌بندی</td><td>تگ نسخه ثابت (immutable)؛ هر نسخه قابل بازگشت</td></tr>
+        <tr><td>نصب در محیط بدون اینترنت</td><td>بسته آفلاین ایمیج‌ها (tar) قابل ارائه است</td></tr>
+        <tr><td>به‌روزرسانی</td><td>دریافت نسخه جدید و بازگرداندن سرویس‌ها؛ بازگشت به نسخه قبل با تغییر تگ</td></tr>
+        <tr><td>سورس‌کد</td><td>تحویل نمی‌شود؛ حق استفاده سالانه اعطا می‌شود</td></tr>
+        <tr><td>پشتیبانی</td><td>تنها روی استقرار داکری ارائه می‌شود</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="title">چرا فقط داکر</div>
+      <p>
+        یکسان‌سازی محیط، حذف خطای «روی سیستم من کار می‌کرد»، امکان بازگشت سریع در چند دقیقه
+        و کاهش سطح حمله. هر استقرار غیر داکری از دامنه پشتیبانی خارج است.
+      </p>
+    </div>
+  </section>
+
+  <!-- ================= 4 ================= -->
+  <section class="section break">
+    <h2><span class="num">۴</span> امنیت، محرمانگی و مالکیت داده</h2>
+
+    <div class="callout">
+      <div class="title">این بخش پاسخ مستقیم به شش محور درخواست شماست</div>
+      <p>
+        اطلاعات حقوقی · حریم خصوصی · نگهداری و دسترسی · سطوح دسترسی ·
+        امنیت و مالکیت داده · شرایط قرارداد
+      </p>
+    </div>
+
+    <h3>۴٫۱ چرا مدل درون‌سازمانی</h3>
+    <p>در مدل ابری، امنیت داده یک <strong>تعهد</strong> است: مشتری باید به سیاست‌نامه و قرارداد اعتماد کند.
+      در مدل درون‌سازمانی، امنیت داده یک <strong>واقعیت معماری</strong> است:</p>
+    <ul>
+      <li>پایگاه داده روی سرور وگی است؛ ما به آن دسترسی پیش‌فرض نداریم.</li>
+      <li>نسخه پشتیبان روی فضای ذخیره‌سازی خود وگی می‌ماند.</li>
+      <li>با پایان همکاری، هیچ داده‌ای نزد ما باقی نمی‌ماند — چون از ابتدا نزد ما نبوده است.</li>
+      <li>«سوپر ادمین» سامانه نیز در اختیار تیم فناوری اطلاعات وگی است، نه ما.</li>
+    </ul>
+
+    <h3>۴٫۲ پاسخ به شش محور</h3>
+
+    <h4>۱) اطلاعات حقوقی و مستندات قانونی</h4>
+    <p>
+      بسته حقوقی شامل شناسنامه حقوقی شرکت، شرایط استفاده از سرویس، پیش‌نویس قرارداد همکاری،
+      توافق‌نامه سطح خدمات (SLA)، توافق‌نامه محرمانگی (NDA) و در صورت نیاز توافق‌نامه پردازش
+      داده (DPA) است. این بسته پیش از امضا در اختیار واحد حقوقی وگی قرار می‌گیرد.
+    </p>
+
+    <h4>۲) حریم خصوصی و محرمانگی</h4>
+    <p>
+      اصل کمینه‌سازی داده رعایت می‌شود: تنها داده‌ای ذخیره می‌شود که برای ارائه خدمت لازم است.
+      داده مشتریان فروخته، اجاره یا با هدف تبلیغاتی استفاده نمی‌شود. دسترسی کارکنان ما به داده
+      وگی در حالت عادی <strong>صفر</strong> است.
+    </p>
+
+    <h4>۳) نگهداری، ذخیره‌سازی و دسترسی</h4>
+    <ul>
+      <li><strong>محل نگهداری:</strong> سرور وگی، در محیط شبکه خودشان.</li>
+      <li><strong>رمزنگاری در انتقال:</strong> TLS روی همه ارتباطات پنل و API.</li>
+      <li><strong>رمزنگاری اعتبارنامه:</strong> نشست واتساپ و بله به‌صورت رمزنگاری‌شده نگهداری می‌شود.</li>
+      <li><strong>دوره نگهداری:</strong> پیام‌ها و رسانه‌ها قابل تنظیم است (پیشنهاد: ۹۰ تا ۳۶۵ روز).</li>
+    </ul>
+
+    <h4>۴) سطح دسترسی کارشناسان و مدیران</h4>
+    <table>
+      <thead>
+        <tr><th style="width:26%">نقش</th><th>اختیارات</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>مالک</strong></td><td>همه‌چیز؛ مدیریت کاربران و تنظیمات سازمان</td></tr>
+        <tr><td><strong>مدیر</strong></td><td>مدیریت گفت‌وگوها، لیدها، تیم و گزارش‌ها</td></tr>
+        <tr><td><strong>اپراتور</strong></td><td>گفت‌وگوهای تخصیص‌یافته و لیدهای خودش</td></tr>
+        <tr><td><strong>فقط‌خواندنی</strong></td><td>مشاهده بدون امکان تغییر</td></tr>
+      </tbody>
+    </table>
+    <p>
+      هر رویداد مهم در جدول لاگ حسابرسی ثبت می‌شود. دسترسی پشتیبانی ما فقط با
+      <strong>تأیید کتبی</strong>، <strong>زمان‌محدود</strong> و <strong>ثبت‌شده</strong> ممکن است.
+    </p>
+
+    <h4>۵) امنیت، مالکیت داده و خروجی/حذف</h4>
+    <p>
+      مالکیت کامل داده با وگی است. خروجی گرفتن از داده‌ها (لیدها، مکالمات، مخاطبین) به‌صورت فایل
+      قابل ارائه است. رویه حذف داده و بازیابی از نسخه پشتیبان مستند می‌شود و سخت‌سازی سرور طبق
+      چک‌لیست بخش ۵ انجام می‌گیرد.
+    </p>
+
+    <h4>۶) شرایط قرارداد و مسئولیت‌ها</h4>
+    <p>
+      دامنه خدمات، مرز مسئولیت‌ها، سطح خدمات، سقف مسئولیت، شرایط فسخ و محرمانگی در قرارداد
+      اصلی مشخص می‌شود — خلاصه آن در بخش ۱۱ آمده است.
+    </p>
+
+    <h3>۴٫۳ شفافیت کامل: چه چیزی از محیط شما خارج می‌شود؟</h3>
+    <p>
+      این جدول را عمداً در پروپوزال آورده‌ایم. هر سامانه‌ای که به کانال‌های بیرونی وصل می‌شود
+      داده‌ای ردوبدل می‌کند؛ تفاوت در صداقت درباره آن است.
+    </p>
+
+    <table>
+      <thead>
+        <tr><th>مسیر</th><th>داده خارج‌شده</th><th>مقصد</th><th>کنترل و گزینه</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>واتساپ</td><td>متن و رسانه پیام</td><td>زیرساخت متا</td><td>ذاتی کانال؛ استفاده از شماره اختصاصی توصیه می‌شود</td></tr>
+        <tr><td>بله</td><td>متن و رسانه پیام</td><td>زیرساخت بله</td><td>ذاتی کانال</td></tr>
+        <tr><td>دیوار</td><td>متن چت</td><td>دیوار</td><td>ذاتی کانال</td></tr>
+        <tr><td>پیامک ورود</td><td>شماره و کد یکبارمصرف</td><td>سرویس پیامک</td><td>قابل جایگزینی با درگاه دیگر</td></tr>
+        <tr><td><strong>هوش مصنوعی</strong></td><td><strong>متن مکالمه</strong></td><td><strong>سرویس مدل زبانی</strong></td><td><strong>سه گزینه — بخش ۴٫۴</strong></td></tr>
+        <tr><td>تلگرام</td><td>—</td><td>—</td><td>پشتیبانی بومی ندارد — بخش ۱۰</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۴٫۴ گزینه‌های هوش مصنوعی — انتخاب با وگی</h3>
+    <table>
+      <thead>
+        <tr><th style="width:30%">گزینه</th><th>توضیح</th><th style="width:24%">مناسب برای</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>الف) کلید API خود وگی</strong></td><td>قرارداد با ارائه‌دهنده مدل به نام وگی؛ ما واسطه نیستیم</td><td>حداکثر کنترل حقوقی</td></tr>
+        <tr><td><strong>ب) مدل محلی</strong></td><td>روی سرور وگی اجرا می‌شود؛ داده از محیط خارج نمی‌شود</td><td>حداکثر محرمانگی</td></tr>
+        <tr><td><strong>ج) AI خاموش</strong></td><td>پاسخ‌های آماده و الگوهای از پیش تعریف‌شده</td><td>ساده‌ترین و کم‌ریسک‌ترین شروع</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <div class="title">پیشنهاد عملی</div>
+      <p>
+        شروع با گزینه «الف» در حالت <strong>پیشنهاد پاسخ با تأیید اپراتور</strong> — نه ارسال
+        خودکار — و بازبینی پس از ۳۰ روز بر اساس کیفیت پاسخ‌ها. این مسیر هم ریسک را کم می‌کند،
+        هم تیم فرصت می‌کند دانشنامه را دقیق کند.
+      </p>
+    </div>
+
+    <h3>۴٫۵ پشتیبان‌گیری و بازیابی</h3>
+    <table>
+      <thead>
+        <tr><th style="width:30%">موضوع</th><th>سیاست پیشنهادی</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>پایگاه داده</td><td>پشتیبان روزانه؛ نگهداری ۷ نسخه روزانه + ۴ نسخه هفتگی</td></tr>
+        <tr><td>اعتبارنامه کانال‌ها</td><td>پشتیبان همراه پایگاه داده — این دو به هم وابسته‌اند</td></tr>
+        <tr><td>محل نگهداری</td><td>فضای ذخیره‌سازی جداگانه در اختیار وگی</td></tr>
+        <tr><td>آزمون بازیابی</td><td>یک بار در فصل، با حضور تیم وگی</td></tr>
+        <tr><td>مسئولیت اجرا</td><td>با تیم وگی؛ رویه و اسکریپت از ما</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 5 ================= -->
+  <section class="section break">
+    <h2><span class="num">۵</span> پیش‌نیازهای زیرساخت و سایزینگ</h2>
+
+    <h3>۵٫۱ مشخصات پیشنهادی سرور</h3>
+    <table>
+      <thead>
+        <tr><th style="width:26%">منبع</th><th class="num">حداقل فنی</th><th class="num">پیشنهاد ما</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>پردازنده</td><td class="num">۲ هسته</td><td class="num"><strong>۴ هسته</strong></td></tr>
+        <tr><td>حافظه</td><td class="num">۴ گیگابایت</td><td class="num"><strong>۸ گیگابایت</strong></td></tr>
+        <tr><td>دیسک</td><td class="num">۴۰ GB SSD</td><td class="num"><strong>۱۰۰ GB NVMe</strong></td></tr>
+        <tr><td>سیستم‌عامل</td><td class="num" colspan="2">Ubuntu 22.04 / 24.04 LTS</td></tr>
+        <tr><td>شبکه</td><td class="num">۱۰۰ Mbps</td><td class="num">۲۰۰ Mbps، بدون سقف حجم</td></tr>
+        <tr><td>دسترسی</td><td class="num" colspan="2">IP ثابت + دامنه</td></tr>
+      </tbody>
+    </table>
+    <p>
+      اگر سرور موجود دارید، تنها کافی است این مشخصات را داشته باشد. سامانه روی یک ماشین مجازی
+      اختصاصی نصب می‌شود؛ توصیه می‌کنیم با سرویس‌های دیگر شریک نشود.
+    </p>
+
+    <h3>۵٫۲ مصرف حافظه — به تفکیک</h3>
+    <p>تنها بخش غیرقابل پیش‌بینی، نشست‌های واتساپ است. بقیه اجزا رفتار ثابتی دارند.</p>
+
+    <table>
+      <thead>
+        <tr><th>جزء</th><th class="num">مصرف پایدار</th><th class="num">پیک</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>سیستم‌عامل و Docker</td><td class="num">۰٫۸ – ۱٫۲ GB</td><td class="num">—</td></tr>
+        <tr><td>پایگاه داده</td><td class="num">۰٫۳ – ۰٫۵ GB</td><td class="num">۰٫۸ GB</td></tr>
+        <tr><td>صف و کش</td><td class="num">۰٫۱ GB</td><td class="num">۰٫۲ GB</td></tr>
+        <tr><td>API</td><td class="num">۰٫۴ – ۰٫۶ GB</td><td class="num">۰٫۸ GB</td></tr>
+        <tr><td>Worker</td><td class="num">۰٫۳ – ۰٫۴ GB</td><td class="num">۰٫۶ GB</td></tr>
+        <tr><td>پنل وب</td><td class="num">۰٫۲۵ – ۰٫۴ GB</td><td class="num">۰٫۵ GB</td></tr>
+        <tr><td><strong>واتساپ (۳ نشست)</strong></td><td class="num"><strong>۰٫۴۵ GB</strong></td><td class="num"><strong>۱٫۵ GB</strong></td></tr>
+        <tr><td><strong>بله (۳ نشست)</strong></td><td class="num"><strong>۰٫۱۸ GB</strong></td><td class="num"><strong>۰٫۳ GB</strong></td></tr>
+        <tr><td>دیوار</td><td class="num">۰٫۰۸ GB</td><td class="num">۰٫۱۵ GB</td></tr>
+        <tr class="total"><td>جمع</td><td class="num">≈ ۳ GB</td><td class="num">≈ ۵٫۵ GB</td></tr>
+      </tbody>
+    </table>
+
+    <h4>مصرف هر نشست</h4>
+    <table>
+      <thead>
+        <tr><th>کانال</th><th class="num">پایدار</th><th class="num">پیک</th><th>علت پیک</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>واتساپ</td><td class="num">۸۰ – ۱۵۰ MB</td><td class="num">۳۰۰ – ۵۰۰ MB</td><td>همگام‌سازی اولیه تاریخچه، دریافت رسانه، اتصال مجدد</td></tr>
+        <tr><td>بله</td><td class="num">۳۰ – ۶۰ MB</td><td class="num">۱۰۰ MB</td><td>اتصال مجدد</td></tr>
+        <tr><td>دیوار</td><td class="num">—</td><td class="num">—</td><td>پایش دوره‌ای، سبک</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="title">نتیجه</div>
+      <p>
+        با ۸ گیگابایت حافظه، حاشیه امن دارید. با ۴ گیگابایت سامانه کار می‌کند، اما در زمان
+        اتصال مجدد هم‌زمان چند شماره، ریسک کمبود حافظه وجود دارد.
+      </p>
+    </div>
+
+    <h3>۵٫۳ مصرف دیسک — نکته‌ای که باید بدانید</h3>
+    <table>
+      <thead>
+        <tr><th style="width:44%">مورد</th><th>حجم</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>سیستم‌عامل و ایمیج‌های Docker</td><td>۱۵ – ۲۰ GB</td></tr>
+        <tr><td>پایگاه داده (متن پیام‌ها)</td><td>زیر ۱ GB در سال</td></tr>
+        <tr><td>اعتبارنامه نشست‌های واتساپ</td><td>حدود ۱۰۰ MB</td></tr>
+        <tr><td>گزارش‌های سیستمی</td><td>۵ – ۱۵ GB — نیازمند چرخش لاگ</td></tr>
+        <tr><td>نسخه پشتیبان</td><td>۲ تا ۳ برابر حجم پایگاه داده</td></tr>
+        <tr><td><strong>رسانه‌های دریافتی</strong></td><td><strong>متغیر — جدول زیر</strong></td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <div class="title">درباره رسانه‌ها — مهم برای کسب‌وکار پت</div>
+      <p>
+        در نسخه فعلی، تصویر، صوت، ویدیو و سند دریافتی از واتساپ به‌طور کامل دریافت و به شکل
+        base64 داخل پایگاه داده ذخیره می‌شود. برای کسب‌وکاری که مشتری مدام عکس پت می‌فرستد،
+        این یعنی رشد سریع دیسک و سنگین شدن پشتیبان‌گیری.
+      </p>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>سناریو</th><th class="num">حجم ماهانه</th><th class="num">حجم سالانه</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>۳۵ فایل در روز، میانگین ۵۰۰ کیلوبایت</td><td class="num">≈ ۰٫۷ GB</td><td class="num">≈ ۸٫۵ GB</td></tr>
+        <tr><td>۳۵ فایل در روز، میانگین ۲ مگابایت (عکس گوشی)</td><td class="num">≈ ۲٫۴ GB</td><td class="num">≈ ۲۹ GB</td></tr>
+      </tbody>
+    </table>
+
+    <p>به همین دلیل <strong>۱۰۰ گیگابایت</strong> پیشنهاد می‌کنیم، نه ۸۰. و سه اقدام را جزء کار استقرار می‌دانیم:</p>
+    <ol>
+      <li><strong>سقف حجم رسانه</strong> (مثلاً ۵ مگابایت) تا فایل‌های بزرگ پایگاه داده را متورم نکنند.</li>
+      <li><strong>سیاست نگهداری رسانه</strong> (پیشنهاد: ۹۰ روز) با حذف خودکار فایل‌های قدیمی.</li>
+      <li><strong>انتقال رسانه به فضای ذخیره‌سازی فایل</strong> به‌جای پایگاه داده، تا پشتیبان‌گیری سبک بماند.</li>
+    </ol>
+    <p>
+      این سه اقدام هم ریسک عملیاتی را کم می‌کند، هم دقیقاً همان اصل «کمینه‌سازی داده» است که
+      در بخش ۴ به آن تعهد دادیم.
+    </p>
+
+    <h3>۵٫۴ شبکه و دسترسی‌های لازم</h3>
+    <table>
+      <thead>
+        <tr><th style="width:22%">جهت</th><th>مورد نیاز</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>خروجی</strong></td><td>پورت ۴۴۳ به مقاصد واتساپ، بله، دیوار، سرویس مدل زبانی و سرویس پیامک</td></tr>
+        <tr><td><strong>ورودی</strong></td><td>پورت ۴۴۳ برای پنل وب روی دامنه وگی</td></tr>
+        <tr><td><strong>ممنوع</strong></td><td>دسترسی اینترنتی به پایگاه داده و صف — باید بسته باشد</td></tr>
+        <tr><td><strong>زمان سیستم</strong></td><td>منطقه زمانی تهران و همگام‌سازی ساعت (الزامی)</td></tr>
+      </tbody>
+    </table>
+    <p>
+      اختلاف ساعت سیستم باعث خطا در احراز هویت واتساپ می‌شود؛ این مورد در چک‌لیست نصب
+      کنترل می‌شود.
+    </p>
+
+    <h3>۵٫۵ چک‌لیست پیش از نصب</h3>
+    <ul class="checklist">
+      <li>سرور با مشخصات بخش ۵٫۱ آماده و در دسترس است</li>
+      <li>دسترسی مدیر (sudo) و پورت SSH در اختیار تیم نصب است</li>
+      <li>دامنه و گواهی TLS آماده است</li>
+      <li>خروجی ۴۴۳ به مقاصد لازم باز است</li>
+      <li>سه شماره واتساپ و سه شماره بله در دسترس‌اند (کد ورود قابل دریافت)</li>
+      <li>دسترسی به حساب دیوار و تلگرام موجود است</li>
+      <li>فهرست کاربران و نقش‌هایشان مشخص است</li>
+      <li>محتوای دانشنامه (قیمت‌ها، شرایط، ساعات کاری) آماده است</li>
+      <li>تصمیم درباره گزینه هوش مصنوعی گرفته شده است</li>
+      <li>سیاست نگهداری داده تأیید شده است</li>
+    </ul>
+  </section>
+
+  <!-- ================= 6 ================= -->
+  <section class="section">
+    <h2><span class="num">۶</span> برنامه اجرا</h2>
+
+    <table>
+      <thead>
+        <tr><th class="num" style="width:8%">#</th><th style="width:22%">مرحله</th><th>فعالیت</th><th class="num" style="width:14%">مدت</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="num">۱</td><td>آماده‌سازی</td><td>تحویل چک‌لیست، آماده‌سازی سرور، تصمیم‌های داده و AI</td><td class="num">۳ روز کاری</td></tr>
+        <tr><td class="num">۲</td><td>نصب و استقرار</td><td>دریافت ایمیج داکر، سخت‌سازی، پیکربندی TLS و پشتیبان‌گیری</td><td class="num">۲ روز کاری</td></tr>
+        <tr><td class="num">۳</td><td>اتصال کانال‌ها</td><td>۳ واتساپ، ۳ بله، ۱ دیوار (+ تلگرام در صورت تأیید)</td><td class="num">۳ روز کاری</td></tr>
+        <tr><td class="num">۴</td><td>پیکربندی سازمانی</td><td>نقش‌ها، دانشنامه، الگوهای پاسخ، قیف فروش، برچسب‌ها</td><td class="num">۴ روز کاری</td></tr>
+        <tr><td class="num">۵</td><td>انتقال داده</td><td>ورود مخاطبین و لیدهای موجود (در صورت وجود فایل)</td><td class="num">۲ روز کاری</td></tr>
+        <tr><td class="num">۶</td><td>آموزش</td><td>دو جلسه: اپراتورها و مدیران</td><td class="num">۲ روز کاری</td></tr>
+        <tr><td class="num">۷</td><td>آزمون پذیرش</td><td>اجرای سناریوهای واقعی و رفع ایراد</td><td class="num">۳ روز کاری</td></tr>
+        <tr><td class="num">۸</td><td>تحویل</td><td>شروع رسمی + دو هفته پشتیبانی فشرده</td><td class="num">۱۰ روز کاری</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>جمع:</strong> حدود ۳ تا ۴ هفته از تاریخ تأمین پیش‌نیازها.</p>
+  </section>
+
+  <!-- ================= 7 ================= -->
+  <section class="section">
+    <h2><span class="num">۷</span> آموزش و انتقال دانش</h2>
+
+    <table>
+      <thead>
+        <tr><th style="width:26%">مورد</th><th>محتوا</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>آموزش اپراتور</td><td>صندوق ورودی، پاسخ‌دهی، تخصیص، برچسب‌گذاری، استفاده صحیح از AI</td></tr>
+        <tr><td>آموزش مدیر</td><td>گزارش‌ها، قیف فروش، مدیریت تیم و دسترسی‌ها، دانشنامه</td></tr>
+        <tr><td>آموزش فنی</td><td>راه‌اندازی مجدد سرویس‌ها، پشتیبان‌گیری، بازیابی، مشاهده سلامت سیستم</td></tr>
+        <tr><td>مستندات</td><td>راهنمای فارسی اپراتور + سند عملیاتی فنی + ویدیوی کوتاه</td></tr>
+        <tr><td>تحویل</td><td>جلسه تحویل با حضور تیم وگی و تنظیم صورت‌جلسه</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 8 ================= -->
+  <section class="section break">
+    <h2><span class="num">۸</span> دامنه خدمات، مرز مسئولیت و SLA</h2>
+
+    <h3>۸٫۱ مرز مسئولیت — شفاف و بدون ابهام</h3>
+    <table>
+      <thead>
+        <tr><th style="width:52%">موضوع</th><th class="num">بیدار</th><th class="num">وگی</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>صحت و عملکرد نرم‌افزار</td><td class="num">✓</td><td class="num">—</td></tr>
+        <tr><td>نصب، پیکربندی و به‌روزرسانی</td><td class="num">✓</td><td class="num">—</td></tr>
+        <tr><td>پشتیبانی نرم‌افزاری و رفع ایراد</td><td class="num">✓</td><td class="num">—</td></tr>
+        <tr><td>سرور، سخت‌افزار، برق، اینترنت</td><td class="num">—</td><td class="num">✓</td></tr>
+        <tr><td>دسترس‌پذیری و امنیت شبکه داخلی</td><td class="num">—</td><td class="num">✓</td></tr>
+        <tr><td>اجرای پشتیبان‌گیری طبق رویه</td><td class="num">راهنما</td><td class="num">✓</td></tr>
+        <tr><td>مدیریت کاربران و دسترسی‌ها</td><td class="num">راهنما</td><td class="num">✓</td></tr>
+        <tr><td>محتوای دانشنامه و صحت پاسخ‌ها</td><td class="num">ابزار</td><td class="num">✓</td></tr>
+        <tr><td>مسدودسازی شماره توسط کانال‌ها</td><td class="num">—</td><td class="num">—</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۸٫۲ سطح خدمات</h3>
+    <table>
+      <thead>
+        <tr><th style="width:16%">سطح</th><th>تعریف</th><th class="num" style="width:26%">زمان پاسخ هدف</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>بحرانی</strong></td><td>توقف کامل سامانه یا از دسترس خارج شدن همه کانال‌ها</td><td class="num">۲ ساعت کاری</td></tr>
+        <tr><td><strong>بالا</strong></td><td>از کار افتادن یک کانال یا اختلال در ارسال</td><td class="num">۸ ساعت کاری</td></tr>
+        <tr><td><strong>عادی</strong></td><td>خطای نمایشی، درخواست تغییر تنظیمات</td><td class="num">۲ روز کاری</td></tr>
+        <tr><td><strong>مشاوره</strong></td><td>سؤال آموزشی یا بهینه‌سازی</td><td class="num">۳ روز کاری</td></tr>
+      </tbody>
+    </table>
+    <p>
+      ساعات پشتیبانی: شنبه تا چهارشنبه ۹ تا ۱۸، پنجشنبه ۹ تا ۱۳. خارج از این بازه، تنها برای
+      موارد بحرانی با هماهنگی قبلی.
+    </p>
+
+    <h3>۸٫۳ به‌روزرسانی</h3>
+    <p>
+      حداکثر چهار نسخه در سال، شامل اصلاحات امنیتی و بهبودها. هر به‌روزرسانی با هماهنگی قبلی،
+      در بازه کم‌ترافیک و با پشتیبان‌گیری پیش از اجرا انجام می‌شود.
+    </p>
+
+    <h3>۸٫۴ خارج از دامنه</h3>
+    <p>
+      توسعه قابلیت جدید، اتصال کانال تازه، تغییرات سفارشی رابط کاربری، مهاجرت سرور و
+      آموزش‌های اضافی، با برآورد جداگانه و تأیید کتبی انجام می‌شود.
+    </p>
+
+    <h3>۸٫۵ مدیریت تغییر: فیچر، رفع باگ و به‌روزرسانی</h3>
+    <table>
+      <thead>
+        <tr><th style="width:22%">نوع</th><th>تعریف</th><th style="width:30%">هزینه</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>رفع باگ</strong></td><td>رفتار نرم‌افزار با مستندات یا معیار پذیرش مغایر است</td><td>بدون هزینه، طبق SLA</td></tr>
+        <tr><td><strong>به‌روزرسانی دوره‌ای</strong></td><td>نسخه‌های برنامه‌ریزی‌شده شامل اصلاحات امنیتی و بهبود</td><td>شامل لایسنس</td></tr>
+        <tr><td><strong>فیچر جدید</strong></td><td>قابلیتی که در دامنه فعلی نیست</td><td>برآورد جداگانه، با تأیید کتبی</td></tr>
+        <tr><td><strong>تغییر پیکربندی</strong></td><td>تنظیمات، نقش‌ها، دانشنامه، الگوهای پاسخ</td><td>در حد متعارف شامل پشتیبانی</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>چرخه استاندارد تغییر:</strong></p>
+    <table>
+      <thead>
+        <tr><th class="num" style="width:7%">#</th><th style="width:27%">گام</th><th>خروجی</th><th class="num" style="width:16%">مسئول</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="num">۱</td><td>ثبت درخواست تغییر</td><td>شرح، دلیل کسب‌وکاری، معیار پذیرش</td><td class="num">وگی</td></tr>
+        <tr><td class="num">۲</td><td>تحلیل و طراحی</td><td>راه‌حل فنی، اثر بر اجزای موجود، برآورد زمان و هزینه</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۳</td><td>پیاده‌سازی</td><td>کد، بازبینی، آماده‌سازی نسخه</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۴</td><td>تست یکپارچگی</td><td>اطمینان از سازگاری با سرویس‌های همکار</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۵</td><td>تست عملکردی و end-to-end</td><td>اجرای سناریوی کامل کاربر</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۶</td><td>تست رگرسیون</td><td>اطمینان از خراب نشدن قابلیت‌های قبلی</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۷</td><td>تست تخصصی (در صورت نیاز)</td><td>امنیت، کارایی، دسترسی‌پذیری</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۸</td><td>تأیید پذیرش (UAT)</td><td>مقایسه با معیار پذیرش روی محیط staging</td><td class="num">مالک محصول وگی</td></tr>
+        <tr><td class="num">۹</td><td>انتشار</td><td>استقرار روی production از طریق CI/CD + برنامه بازگشت</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۱۰</td><td>مستندسازی و اطلاع‌رسانی</td><td>مستندات فنی، راهنمای کاربر، Release Notes، آموزش تیم پشتیبانی</td><td class="num">بیدار</td></tr>
+        <tr><td class="num">۱۱</td><td>پایش و بازخورد</td><td>بررسی لاگ، خطا، متریک عملکرد و رفتار کاربر؛ بهبود یا حذف</td><td class="num">طرفین</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="title">قواعد اجرایی</div>
+      <p>
+        هیچ تغییری بدون معیار پذیرش مشخص شروع نمی‌شود · هیچ نسخه‌ای بدون برنامه بازگشت
+        (Rollback) منتشر نمی‌شود · انتشار روی production تنها پس از تأیید UAT انجام می‌شود ·
+        تغییرات در بازه کم‌ترافیک و با پشتیبان‌گیری پیش از انتشار اجرا می‌شوند · اگر فیچری
+        پس از پایش ارزش مورد انتظار را ایجاد نکرد، حذف یا بازطراحی آن در دستور کار قرار می‌گیرد.
+      </p>
+    </div>
+  </section>
+
+  <!-- ================= 9 ================= -->
+  <section class="section break">
+    <h2><span class="num">۹</span> سرمایه‌گذاری</h2>
+
+    <h3>۹٫۱ اقلام</h3>
+    <table>
+      <thead>
+        <tr><th style="width:36%">قلم</th><th class="num" style="width:20%">مبلغ (تومان)</th><th>توضیح</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>لایسنس سالانه</strong></td><td class="num"><strong>۵۰٬۰۰۰٬۰۰۰</strong></td><td>۱۲ ماه؛ معادل ۱۰ ماه — <strong>دو ماه تخفیف</strong></td></tr>
+        <tr><td>یا پرداخت ماهانه</td><td class="num">۵٬۰۰۰٬۰۰۰</td><td>در ماه؛ معادل ۶۰٬۰۰۰٬۰۰۰ در سال</td></tr>
+        <tr><td><strong>استقرار و راه‌اندازی</strong><br /><span style="color:var(--muted);font-size:8.6pt">یک‌بار</span></td><td class="num"><strong>۳۵٬۰۰۰٬۰۰۰</strong></td><td>استقرار داکر، سخت‌سازی، اتصال ۸ کانال، پیکربندی، انتقال داده، آموزش، آزمون پذیرش</td></tr>
+        <tr class="total"><td>بسته سال اول (پیشنهادی)</td><td class="num">۸۵٬۰۰۰٬۰۰۰</td><td>استقرار + لایسنس ۱۲ ماه</td></tr>
+        <tr><td>تمدید سالانه</td><td class="num">۵۰٬۰۰۰٬۰۰۰</td><td>شامل پشتیبانی و به‌روزرسانی</td></tr>
+        <tr><td>توسعه سفارشی (مثلاً اتصال تلگرام)</td><td class="num">۱۸٬۰۰۰٬۰۰۰</td><td>یک‌بار؛ پشتیبانی سالانه ۳٬۶۰۰٬۰۰۰</td></tr>
+        <tr><td>کار خارج از دامنه</td><td class="num">۲٬۸۰۰٬۰۰۰</td><td>به ازای نفر-روز، با برآورد و تأیید قبلی</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۹٫۲ تعدیل نرخ ارز</h3>
+    <p>
+      مبالغ به تومان و بر مبنای نرخ ارز <strong>تاریخ قرارداد</strong> تعیین شده‌اند. در صورت
+      تغییر نرخ مرجع بیش از <strong>۱۵ درصد</strong> نسبت به تاریخ قرارداد یا آخرین بازنگری،
+      مبالغ دوره بعد به همان نسبت تعدیل می‌شود. تعدیل حداکثر <strong>یک بار در سال</strong>
+      اعمال و <strong>۳۰ روز پیش</strong> اعلام می‌شود. مبنای محاسبه، میانگین نرخ مرجع در روز
+      صدور فاکتور است.
+    </p>
+
+    <h3>۹٫۳ شرایط پرداخت</h3>
+    <ul>
+      <li>۴۰٪ هنگام امضای قرارداد، ۶۰٪ پس از تحویل و تأیید صورت‌جلسه.</li>
+      <li>تمدید سالانه، پیش‌پرداخت.</li>
+      <li>صدور فاکتور رسمی.</li>
+    </ul>
+
+    <h3>۹٫۴ هزینه‌های جاری سمت وگی (برآورد)</h3>
+    <table>
+      <thead>
+        <tr><th style="width:32%">مورد</th><th class="num" style="width:22%">برآورد ماهانه</th><th>توضیح</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>سرور</td><td class="num">۳ – ۶ م.ت</td><td>در صورت نداشتن سرور موجود؛ با سرور فعلی صفر</td></tr>
+        <tr><td>سرویس مدل زبانی</td><td class="num">۲ – ۸ م.ت</td><td>بسته به حجم و گزینه انتخابی بخش ۴٫۴</td></tr>
+        <tr><td>دامنه و گواهی TLS</td><td class="num">ناچیز</td><td>گواهی رایگان هم کافی است</td></tr>
+      </tbody>
+    </table>
+
+    <h3>۹٫۵ منطق قیمت‌گذاری</h3>
+    <p>
+      قیمت بر پایه سه اصل تعیین شده است: تعداد کاربر (نه تعداد کانال، چون کانال از نظر فنی
+      هزینه حاشیه‌ای ندارد)، سطح پشتیبانی، و کار واقعی استقرار که با هشت کانال قابل توجه است.
+      مدل لایسنس سالانه انتخاب شده تا هزینه وگی قابل پیش‌بینی باشد و ما نیز متعهد به نگهداری
+      و به‌روزرسانی بمانیم — اشتراک ماهانه برای نصب درون‌سازمانی، انگیزه پشتیبانی بلندمدت
+      ایجاد نمی‌کند.
+    </p>
+
+    <h3>۹٫۶ بازگشت سرمایه — یک محاسبه ساده</h3>
+    <p>
+      اگر هر گفت‌وگو به‌طور میانگین ارزشی معادل X برای وگی ایجاد کند و سامانه تنها
+      <strong>۵ درصد</strong> نرخ تبدیل را بهبود دهد، با ۴٬۵۰۰ گفت‌وگو در ماه، بازگشت سرمایه
+      در چند ماه محقق می‌شود. برای محاسبه دقیق، عدد میانگین ارزش مشتری وگی را لازم داریم؛
+      این محاسبه را در جلسه مشترک انجام می‌دهیم.
+    </p>
+  </section>
+
+  <!-- ================= 10 ================= -->
+  <section class="section break">
+    <h2><span class="num">۱۰</span> ریسک‌ها و محدودیت‌ها</h2>
+
+    <div class="callout danger">
+      <div class="title">این بخش را عمداً نوشته‌ایم</div>
+      <p>
+        اعتماد با صداقت ساخته می‌شود. هر موردی که در ادامه می‌خوانید، در جلسه فنی هم
+        با جزئیات بیشتری توضیح داده می‌شود.
+      </p>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th style="width:16%">موضوع</th><th style="width:42%">واقعیت</th><th>کاهش ریسک</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>واتساپ</strong></td>
+          <td>اتصال از طریق وب واتساپ انجام می‌شود، نه API رسمی متا. احتمال محدودیت یا مسدودسازی شماره وجود دارد.</td>
+          <td>شماره اختصاصی (نه شماره اصلی برند)؛ شروع تدریجی؛ پرهیز از ارسال انبوه؛ حفظ یک گوشی همراه متصل به‌عنوان پشتیبان</td>
+        </tr>
+        <tr>
+          <td><strong>دیوار</strong></td>
+          <td>خودکارسازی چت دیوار ممکن است خلاف شرایط استفاده دیوار باشد.</td>
+          <td>استفاده محافظه‌کارانه؛ حجم پایین؛ پذیرش ریسک توسط وگی</td>
+        </tr>
+        <tr>
+          <td><strong>بله</strong></td>
+          <td>وابسته به پایداری سرویس بله.</td>
+          <td>پایش خودکار و اتصال مجدد</td>
+        </tr>
+        <tr>
+          <td><strong>تلگرام</strong></td>
+          <td><strong>پشتیبانی بومی ندارد.</strong> نسخه فعلی تنها واتساپ، بله و دیوار را پوشش می‌دهد.</td>
+          <td>توسعه سفارشی (بخش ۹٫۱) یا ادامه مدیریت دستی</td>
+        </tr>
+        <tr>
+          <td><strong>هوش مصنوعی</strong></td>
+          <td>پاسخ AI ممکن است نادرست باشد.</td>
+          <td>حالت پیشنهاد با تأیید اپراتور؛ دانشنامه دقیق؛ بازبینی دوره‌ای</td>
+        </tr>
+        <tr>
+          <td><strong>رسانه‌ها</strong></td>
+          <td>ذخیره در پایگاه داده باعث رشد سریع دیسک می‌شود.</td>
+          <td>سیاست نگهداری و سقف حجم (بخش ۵٫۳)</td>
+        </tr>
+        <tr>
+          <td><strong>زیرساخت</strong></td>
+          <td>قطعی سرور یا اینترنت، سامانه را از دسترس خارج می‌کند.</td>
+          <td>سرور پایدار، پایش، پشتیبان‌گیری منظم</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 11 ================= -->
+  <section class="section">
+    <h2><span class="num">۱۱</span> خلاصه شرایط قرارداد</h2>
+
+    <table>
+      <thead>
+        <tr><th style="width:32%">موضوع</th><th>شرایط پیشنهادی</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>مالکیت داده</td><td>کامل با وگی</td></tr>
+        <tr><td>مالکیت نرم‌افزار</td><td>با بیدار؛ اعطای حق استفاده سالانه</td></tr>
+        <tr><td>قالب تحویل</td><td>ایمیج داکر؛ سورس‌کد تحویل نمی‌شود</td></tr>
+        <tr><td>محیط‌های مجاز</td><td>یک محیط عملیاتی + یک محیط آزمایشی</td></tr>
+        <tr><td>محرمانگی</td><td>تعهد متقابل؛ نامحدود زمانی برای داده مشتریان</td></tr>
+        <tr><td>دسترسی پشتیبانی</td><td>فقط با تأیید کتبی، زمان‌محدود و ثبت‌شده</td></tr>
+        <tr><td>سقف مسئولیت</td><td>معادل حق لایسنس ۱۲ ماه</td></tr>
+        <tr><td>فسخ</td><td>با ۳۰ روز اطلاع کتبی؛ تحویل خروجی داده</td></tr>
+        <tr><td>ممنوعیت‌ها</td><td>بازفروش، واگذاری، مهندسی معکوس</td></tr>
+        <tr><td>به‌روزرسانی</td><td>حداکثر ۴ بار در سال</td></tr>
+        <tr><td>حل اختلاف</td><td>مذاکره، سپس مرجع صالح</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 12 ================= -->
+  <section class="section">
+    <h2><span class="num">۱۲</span> مراحل بعدی</h2>
+
+    <table>
+      <thead>
+        <tr><th class="num" style="width:8%">گام</th><th>اقدام</th><th style="width:20%">مسئول</th><th class="num" style="width:18%">زمان</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="num">۱</td><td>جلسه فنی و حقوقی: بررسی این سند و شش محور امنیتی</td><td>طرفین</td><td class="num">هفته جاری</td></tr>
+        <tr><td class="num">۲</td><td>تکمیل چک‌لیست پیش‌نیازها</td><td>وگی</td><td class="num">۳ روز</td></tr>
+        <tr><td class="num">۳</td><td>نهایی‌سازی قیمت و امضای قرارداد</td><td>طرفین</td><td class="num">۱ هفته</td></tr>
+        <tr><td class="num">۴</td><td>شروع استقرار</td><td>بیدار</td><td class="num">طبق بخش ۶</td></tr>
+      </tbody>
+    </table>
+
+    <h3>فرم تأیید</h3>
+    <table class="sign-table">
+      <thead>
+        <tr><th style="width:34%">نام و سمت</th><th style="width:33%">امضا</th><th style="width:33%">تاریخ</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>نماینده وگی</td><td></td><td></td></tr>
+        <tr><td>نماینده بیدار</td><td></td><td></td></tr>
+      </tbody>
+    </table>
+
+    <div class="footer-note">
+      این سند محرمانه است و تنها برای ارزیابی همکاری تهیه شده است. اعداد و شرایط آن
+      اعتبار پیشنهادی دارد و در قرارداد نهایی تثبیت می‌شود.
+      <br />
+      بیدار — سامانه مدیریت ارتباطات مشتریان · سند BDR-VOGI-1405-01 · نسخه ۱٫۰
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
