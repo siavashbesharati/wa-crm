@@ -4,9 +4,9 @@ import re
 import unicodedata
 from datetime import datetime
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,6 +19,8 @@ router = APIRouter(prefix="/blog", tags=["blog"])
 BLOG_AUTHOR_ID = "main"
 MAX_AUTHOR_AVATAR_BYTES = 2 * 1024 * 1024
 AUTHOR_AVATAR_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+MAX_COVER_IMAGE_BYTES = 5 * 1024 * 1024
+COVER_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
 
 class BlogFAQItem(BaseModel):
@@ -146,12 +148,13 @@ def _validate_publishable(
     status: str,
     cover_image_url: str = "",
     cover_image_alt: str = "",
+    has_cover_image_data: bool = False,
 ) -> None:
     if not title.strip():
         raise HTTPException(status_code=422, detail="عنوان مطلب لازم است")
     if status == "published" and not content.strip():
         raise HTTPException(status_code=422, detail="برای انتشار، متن مطلب را وارد کنید")
-    if status == "published" and cover_image_url and not cover_image_alt.strip():
+    if status == "published" and (cover_image_url or has_cover_image_data) and not cover_image_alt.strip():
         raise HTTPException(status_code=422, detail="برای تصویر شاخص، متن جایگزین وارد کنید")
 
 
@@ -198,7 +201,7 @@ def _author_payload(profile: BlogAuthorProfile | None) -> dict:
     avatar_url = ""
     if profile.avatar_data:
         version = int(profile.updated_at.timestamp() * 1_000_000) if profile.updated_at else 0
-        avatar_url = f"/api/blog/author/avatar?v={version}"
+        avatar_url = f"/blog/author/avatar?v={version}"
     return {
         "name": profile.name,
         "job_title": profile.job_title,
@@ -208,6 +211,18 @@ def _author_payload(profile: BlogAuthorProfile | None) -> dict:
         "same_as": profile.same_as or [],
         "avatar_url": avatar_url,
     }
+
+
+def _cover_image_url(post: BlogPost) -> str:
+    version = int(post.updated_at.timestamp() * 1_000_000) if post.updated_at else 0
+    return f"/blog/image/{quote(post.slug, safe='')}?v={version}"
+
+
+def _post_payload(post: BlogPost) -> dict:
+    result = BlogPostOut.model_validate(post).model_dump()
+    if post.cover_image_data:
+        result["cover_image_url"] = _cover_image_url(post)
+    return result
 
 
 @router.get("", response_model=list[BlogPostSummary])
@@ -251,7 +266,8 @@ def list_admin_posts(
     db: Session = Depends(get_db),
     _auth: SuperAuthContext = Depends(get_super_auth),
 ):
-    return db.query(BlogPost).order_by(BlogPost.updated_at.desc()).all()
+    posts = db.query(BlogPost).order_by(BlogPost.updated_at.desc()).all()
+    return [_post_payload(post) for post in posts]
 
 
 @router.get("/admin/author", response_model=BlogAuthorOut)
@@ -331,7 +347,13 @@ def create_post(
     slug = _post_slug(title, body.slug)
     cover_image_url = _validate_url(body.cover_image_url, "تصویر شاخص")
     canonical_url = _validate_url(body.canonical_url, "نشانی canonical")
-    _validate_publishable(title, content, body.status, cover_image_url, body.cover_image_alt)
+    _validate_publishable(
+        title,
+        content,
+        body.status,
+        cover_image_url,
+        body.cover_image_alt,
+    )
     faq = _faq_payload(body.faq)
     _ensure_unique_slug(db, slug)
 
@@ -358,7 +380,56 @@ def create_post(
         db.rollback()
         raise HTTPException(status_code=409, detail="این نشانی قبلاً استفاده شده است") from exc
     db.refresh(post)
-    return post
+    return _post_payload(post)
+
+
+@router.post("/admin/posts/{post_id}/cover")
+async def upload_cover_image(
+    post_id: str,
+    file: UploadFile = File(...),
+    cover_image_alt: str = Form(default=""),
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    post = db.get(BlogPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="مطلب پیدا نشد")
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    if mime not in COVER_IMAGE_MIMES:
+        raise HTTPException(status_code=400, detail="فقط تصویر PNG، JPG، WebP یا GIF مجاز است")
+    cover_image_alt = cover_image_alt.strip() or post.cover_image_alt
+    if post.status == "published" and not cover_image_alt.strip():
+        raise HTTPException(status_code=422, detail="قبل از بارگذاری، متن جایگزین تصویر را وارد کنید")
+    content = await file.read(MAX_COVER_IMAGE_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="فایل خالی است")
+    if len(content) > MAX_COVER_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="حجم تصویر بیش از ۵ مگابایت است")
+    post.cover_image_data = content
+    post.cover_image_mime = mime
+    post.cover_image_url = ""
+    post.cover_image_alt = cover_image_alt[:240]
+    post.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(post)
+    return {"cover_image_url": _cover_image_url(post)}
+
+
+@router.delete("/admin/posts/{post_id}/cover")
+def delete_cover_image(
+    post_id: str,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    post = db.get(BlogPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="مطلب پیدا نشد")
+    post.cover_image_data = None
+    post.cover_image_mime = ""
+    post.cover_image_url = ""
+    post.updated_at = datetime.utcnow()
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/admin/posts/{post_id}", response_model=BlogPostOut)
@@ -387,7 +458,18 @@ def patch_post(
     cover_image_alt = data.get("cover_image_alt")
     if cover_image_alt is None:
         cover_image_alt = post.cover_image_alt
-    _validate_publishable(title, content or "", status, cover_image_url, cover_image_alt)
+    cover_image_data = post.cover_image_data
+    if "cover_image_url" in data and data["cover_image_url"] is not None:
+        if cover_image_url != post.cover_image_url:
+            cover_image_data = None
+    _validate_publishable(
+        title,
+        content or "",
+        status,
+        cover_image_url,
+        cover_image_alt,
+        bool(cover_image_data),
+    )
 
     if "slug" in data or "title" in data:
         slug = _post_slug(title, data.get("slug") or post.slug)
@@ -415,7 +497,10 @@ def patch_post(
         if field in data and data[field] is not None:
             setattr(post, field, data[field].strip())
     if "cover_image_url" in data and data["cover_image_url"] is not None:
-        post.cover_image_url = _validate_url(data["cover_image_url"], "تصویر شاخص")
+        if cover_image_url != post.cover_image_url or not cover_image_url:
+            post.cover_image_data = None
+            post.cover_image_mime = ""
+        post.cover_image_url = cover_image_url
     if "canonical_url" in data and data["canonical_url"] is not None:
         post.canonical_url = _validate_url(data["canonical_url"], "نشانی canonical")
     if "is_indexable" in data and data["is_indexable"] is not None:
@@ -429,7 +514,7 @@ def patch_post(
         db.rollback()
         raise HTTPException(status_code=409, detail="این نشانی قبلاً استفاده شده است") from exc
     db.refresh(post)
-    return post
+    return _post_payload(post)
 
 
 @router.delete("/admin/posts/{post_id}")
@@ -455,6 +540,25 @@ def get_public_post(slug: str, db: Session = Depends(get_db)):
     )
     if not post:
         raise HTTPException(status_code=404, detail="مطلب پیدا نشد")
-    result = BlogPostOut.model_validate(post).model_dump()
+    result = _post_payload(post)
     result["author"] = _author_payload(db.get(BlogAuthorProfile, BLOG_AUTHOR_ID))
     return result
+
+
+@router.get("/image/{slug}")
+def get_public_cover_image(slug: str, db: Session = Depends(get_db)):
+    post = (
+        db.query(BlogPost)
+        .filter(BlogPost.slug == slug, BlogPost.status == "published")
+        .first()
+    )
+    if not post or not post.cover_image_data:
+        raise HTTPException(status_code=404, detail="تصویر مطلب یافت نشد")
+    return Response(
+        content=bytes(post.cover_image_data),
+        media_type=post.cover_image_mime or "image/jpeg",
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

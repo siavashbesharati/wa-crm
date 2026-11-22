@@ -105,6 +105,7 @@ export default function SuperBlogPage() {
   const [saving, setSaving] = useState(false);
   const [authorSaving, setAuthorSaving] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
   const [preview, setPreview] = useState(false);
 
   const load = useCallback(async () => {
@@ -251,6 +252,75 @@ export default function SuperBlogPage() {
     }
   }
 
+  async function uploadCoverImage(file?: File) {
+    if (!file) return;
+    if (!editingId && !draft.title.trim()) {
+      toast.push("برای بارگذاری تصویر، ابتدا عنوان مطلب را وارد کنید", "err");
+      return;
+    }
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      toast.push("فقط تصویر PNG، JPG، WebP یا GIF مجاز است", "err");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.push("حجم تصویر بیش از ۵ مگابایت است", "err");
+      return;
+    }
+    setCoverUploading(true);
+    try {
+      let postId = editingId;
+      if (!postId) {
+        const created = await api<BlogPost>("/blog/admin/posts", {
+          method: "POST",
+          platform: true,
+          body: JSON.stringify({
+            ...draft,
+            cover_image_url: "",
+            title: draft.title.trim(),
+            status: "draft"
+          })
+        });
+        postId = created.id;
+        setEditingId(postId);
+        toast.push("پیش‌نویس برای افزودن تصویر ذخیره شد", "ok");
+        await load();
+      }
+      const form = new FormData();
+      form.append("file", file);
+      form.append("cover_image_alt", draft.cover_image_alt);
+      const result = await api<{ cover_image_url: string }>(
+        `/blog/admin/posts/${postId}/cover`,
+        { method: "POST", platform: true, body: form }
+      );
+      setDraft((current) => ({ ...current, cover_image_url: result.cover_image_url }));
+      toast.push("تصویر شاخص بارگذاری شد", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "بارگذاری تصویر ناموفق بود", "err");
+    } finally {
+      setCoverUploading(false);
+    }
+  }
+
+  async function removeCoverImage() {
+    if (!editingId) {
+      setDraft((current) => ({ ...current, cover_image_url: "" }));
+      return;
+    }
+    setCoverUploading(true);
+    try {
+      await api(`/blog/admin/posts/${editingId}/cover`, {
+        method: "DELETE",
+        platform: true
+      });
+      setDraft((current) => ({ ...current, cover_image_url: "" }));
+      toast.push("تصویر شاخص حذف شد", "ok");
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : "حذف تصویر ناموفق بود", "err");
+    } finally {
+      setCoverUploading(false);
+    }
+  }
+
   async function save(status: BlogPost["status"]) {
     if (!draft.title.trim()) {
       toast.push("عنوان مطلب را وارد کنید", "err");
@@ -266,7 +336,13 @@ export default function SuperBlogPage() {
     }
     setSaving(true);
     try {
-      const body = JSON.stringify({ ...draft, title: draft.title.trim(), status });
+      const { cover_image_url, ...draftWithoutCover } = draft;
+      const body = JSON.stringify({
+        ...draftWithoutCover,
+        ...(cover_image_url.startsWith("/blog/image/") ? {} : { cover_image_url }),
+        title: draft.title.trim(),
+        status
+      });
       if (editingId) {
         await api(`/blog/admin/posts/${editingId}`, {
           method: "PATCH",
@@ -550,13 +626,51 @@ export default function SuperBlogPage() {
                 <input
                   type="url"
                   dir="ltr"
-                  value={draft.cover_image_url}
+                  value={draft.cover_image_url.startsWith("/blog/image/") ? "" : draft.cover_image_url}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, cover_image_url: event.target.value }))
                   }
-                  placeholder="https://..."
+                  placeholder={
+                    draft.cover_image_url.startsWith("/blog/image/")
+                      ? "تصویر شاخص بارگذاری شده است"
+                      : "https://..."
+                  }
                 />
               </label>
+              <div className="super-blog-cover-actions">
+                {draft.cover_image_url ? (
+                  <img
+                    className="super-blog-cover-preview"
+                    src={mediaUrl(draft.cover_image_url)}
+                    alt={draft.cover_image_alt || "پیش‌نمایش تصویر شاخص"}
+                  />
+                ) : null}
+                <label className="btn secondary sm">
+                  {coverUploading ? "در حال بارگذاری…" : "بارگذاری تصویر از دستگاه"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    disabled={coverUploading}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      void uploadCoverImage(file);
+                    }}
+                  />
+                </label>
+                {draft.cover_image_url ? (
+                  <button
+                    type="button"
+                    className="super-blog-delete"
+                    disabled={coverUploading}
+                    onClick={() => void removeCoverImage()}
+                  >
+                    حذف تصویر شاخص
+                  </button>
+                ) : null}
+                {!editingId ? <small>برای بارگذاری تصویر، ابتدا پیش‌نویس را ذخیره کنید.</small> : null}
+                <small>PNG، JPG، WebP یا GIF — حداکثر ۵ مگابایت</small>
+              </div>
               <label className="super-blog-field">
                 متن جایگزین تصویر
                 <input

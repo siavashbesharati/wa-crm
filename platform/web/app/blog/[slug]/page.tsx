@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import {
   absoluteBlogMediaUrl,
   absoluteBlogUrl,
+  blogMediaPath,
   getPublicBlogPost
 } from "@/lib/blog";
 import { formatJalali } from "@/lib/jalali";
@@ -17,7 +18,10 @@ type PageProps = { params: Promise<{ slug: string }> };
 const loadPost = cache((slug: string) => getPublicBlogPost(slug));
 
 function jsonLd(value: unknown) {
-  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
 }
 
 function canonicalFor(slug: string, canonicalUrl: string) {
@@ -83,10 +87,10 @@ export default async function BlogArticlePage({ params }: PageProps) {
 
   const canonical = canonicalFor(post.slug, post.canonical_url);
   const authorImage = post.author.avatar_url
-    ? absoluteBlogMediaUrl(post.author.avatar_url)
+    ? blogMediaPath(post.author.avatar_url)
     : undefined;
   const coverImage = post.cover_image_url
-    ? absoluteBlogMediaUrl(post.cover_image_url)
+    ? blogMediaPath(post.cover_image_url)
     : undefined;
   const authorUrl = post.author.website || absoluteBlogUrl("/blog");
   const schemaGraph: Record<string, unknown>[] = [
@@ -95,7 +99,6 @@ export default async function BlogArticlePage({ params }: PageProps) {
       "@id": `${canonical}#article`,
       headline: post.seo_title.trim() || post.title,
       description: post.seo_description.trim() || post.excerpt,
-      articleBody: post.content,
       inLanguage: "fa-IR",
       mainEntityOfPage: { "@type": "WebPage", "@id": canonical },
       datePublished: post.published_at || post.created_at,

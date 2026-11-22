@@ -14,6 +14,7 @@ from app.routers.blog import (
     BlogPostCreate,
     BlogPostPublicOut,
     create_post,
+    get_public_cover_image,
     get_public_post,
     list_public_posts,
     update_admin_author,
@@ -105,6 +106,8 @@ class TestBlogRoutes(unittest.TestCase):
             seo_title="عنوان جست‌وجو",
             seo_description="توضیح جست‌وجو",
             faq=[{"question": "پرسش؟", "answer": "پاسخ."}],
+            cover_image_data=b"image-bytes",
+            cover_image_mime="image/png",
         )
         self.db.add_all([profile, post])
         self.db.commit()
@@ -115,6 +118,9 @@ class TestBlogRoutes(unittest.TestCase):
         self.assertEqual(article.author.name, "نویسنده")
         self.assertEqual(article.seo_title, "عنوان جست‌وجو")
         self.assertEqual(article.faq[0].question, "پرسش؟")
+        self.assertIn("/blog/image/public-article?", article.cover_image_url)
+        image = get_public_cover_image("public-article", db=self.db)
+        self.assertEqual(image.body, b"image-bytes")
 
     def test_super_admin_can_update_public_author_profile(self):
         result = update_admin_author(

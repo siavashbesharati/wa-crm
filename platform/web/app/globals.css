@@ -5309,6 +5309,28 @@ a.btn.wizard-btn:hover {
   opacity: 0;
   pointer-events: none;
 }
+.super-blog-cover-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.super-blog-cover-actions label { position: relative; overflow: hidden; }
+.super-blog-cover-actions input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.super-blog-cover-preview {
+  width: 100%;
+  max-height: 220px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  object-fit: cover;
+}
+.super-blog-cover-actions small { color: var(--muted); font-size: 11px; }
 .super-blog-author-picture small,
 .super-blog-profile-fields small,
 .super-blog-faq-head small {

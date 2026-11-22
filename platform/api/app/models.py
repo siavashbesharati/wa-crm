@@ -168,6 +168,8 @@ class BlogPost(Base):
     focus_keyword: Mapped[str] = mapped_column(String(120), default="")
     cover_image_url: Mapped[str] = mapped_column(Text, default="")
     cover_image_alt: Mapped[str] = mapped_column(String(240), default="")
+    cover_image_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    cover_image_mime: Mapped[str] = mapped_column(String(120), default="")
     canonical_url: Mapped[str] = mapped_column(Text, default="")
     is_indexable: Mapped[bool] = mapped_column(Boolean, default=True)
     faq: Mapped[list] = mapped_column(JSON, default=list)

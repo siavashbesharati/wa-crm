@@ -56,7 +56,14 @@ export function absoluteBlogUrl(path: string) {
 
 export function absoluteBlogMediaUrl(path: string) {
   if (/^https?:\/\//i.test(path)) return path;
-  return absoluteBlogUrl(path);
+  return absoluteBlogUrl(blogMediaPath(path));
+}
+
+export function blogMediaPath(path: string) {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (path.startsWith("/api/")) return path;
+  if (path.startsWith("/blog/")) return `/api${path}`;
+  return path;
 }
 
 export async function getPublicBlogPosts(): Promise<BlogPostSummary[]> {

@@ -401,5 +401,6 @@ export function mediaUrl(path: string | null | undefined): string {
   ) {
     return path;
   }
+  if (path.startsWith("/api/")) return path;
   return `${resolveApiBaseUrl()}${path.startsWith("/") ? "" : "/"}${path}`;
 }

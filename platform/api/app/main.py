@@ -153,6 +153,14 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE blog_posts ADD COLUMN cover_image_url TEXT DEFAULT ''"))
             if "cover_image_alt" not in cols:
                 conn.execute(text("ALTER TABLE blog_posts ADD COLUMN cover_image_alt VARCHAR(240) DEFAULT ''"))
+            if "cover_image_data" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE blog_posts ADD COLUMN cover_image_data {avatar_type}")
+                )
+            if "cover_image_mime" not in cols:
+                conn.execute(
+                    text("ALTER TABLE blog_posts ADD COLUMN cover_image_mime VARCHAR(120) DEFAULT ''")
+                )
             if "canonical_url" not in cols:
                 conn.execute(text("ALTER TABLE blog_posts ADD COLUMN canonical_url TEXT DEFAULT ''"))
             if "is_indexable" not in cols:
