@@ -619,6 +619,11 @@ class AiPolicyIn(BaseModel):
     pause_bot_on_escalate: bool = True
 
 
+class OrgAiCredentialIn(BaseModel):
+    api_key: str | None = Field(default=None, min_length=1, max_length=8192)
+    clear_api_key: bool = False
+
+
 class CampaignSegmentIn(BaseModel):
     tags: list[str] = Field(default_factory=list)
     stages: list[str] = Field(default_factory=list)

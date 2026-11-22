@@ -75,7 +75,11 @@ def _openai_embed(api_key: str, base_url: str, model: str, text: str) -> list[fl
 
 
 def embed_crm_text(
-    db: Session | None, text: str, *, prefer_local: bool = False
+    db: Session | None,
+    text: str,
+    *,
+    org_id: str | None = None,
+    prefer_local: bool = False,
 ) -> tuple[list[float], str]:
     """Embed CRM document text. Prefer OpenAI embeddings; fall back to local hash.
 
@@ -94,10 +98,18 @@ def embed_crm_text(
 
     if db is not None:
         try:
-            from app.services.ai_reply import get_platform_ai_settings
+            from app.services.ai_reply import get_org_ai_settings, get_platform_ai_settings
 
-            platform = get_platform_ai_settings(db)
-            override_key = (platform.get("api_key") or "").strip()
+            platform = (
+                get_org_ai_settings(db, org_id)
+                if org_id
+                else get_platform_ai_settings(db)
+            )
+            override_key = (
+                (platform.get("api_key") or "").strip()
+                if platform.get("provider") != "gemini"
+                else ""
+            )
             if override_key:
                 api_key = override_key
             override_base = (platform.get("base_url") or "").strip()

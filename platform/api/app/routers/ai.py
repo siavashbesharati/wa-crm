@@ -6,8 +6,23 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import AuthContext, get_auth, require_roles
 from app.models import AiPolicy, KnowledgeDoc, Lead, MemberRole, Message, OrgCoachProfile, CoachMessage
-from app.schemas import AiPolicyIn, KnowledgeIn, SuggestIn, SuggestOut, PirProfileIn, PirChatIn
-from app.services.ai_reply import generate_reply, retrieve_knowledge
+from app.schemas import (
+    AiPolicyIn,
+    KnowledgeIn,
+    OrgAiCredentialIn,
+    SuggestIn,
+    SuggestOut,
+    PirProfileIn,
+    PirChatIn,
+)
+from app.services.ai_reply import (
+    generate_reply,
+    get_platform_ai_settings,
+    llm_is_configured,
+    resolve_model,
+    retrieve_knowledge,
+)
+from app.services.wa_crypto import encrypt_text
 from app.services.embeddings import chunk_text, embed_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
@@ -75,6 +90,48 @@ def get_policy(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_
         plan_allows_auto=bool(limits.get("ai_auto_send", False)),
         plan_allows_suggest=bool(limits.get("ai_suggest", True)),
     )
+
+
+def _org_ai_credentials_out(db: Session, policy: AiPolicy | None) -> dict:
+    platform = get_platform_ai_settings(db)
+    provider = str(platform.get("provider") or "openai_compatible")
+    return {
+        "has_custom_api_key": bool(getattr(policy, "llm_api_key_enc", "") or ""),
+        "platform_key_configured": llm_is_configured(platform),
+        "provider": provider,
+        "model": resolve_model(platform),
+    }
+
+
+@router.get("/credentials")
+def get_ai_credentials(
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
+    return _org_ai_credentials_out(db, policy)
+
+
+@router.put("/credentials")
+def put_ai_credentials(
+    body: OrgAiCredentialIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    api_key = (body.api_key or "").strip()
+    if body.clear_api_key and api_key:
+        raise HTTPException(status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست")
+    if not body.clear_api_key and not api_key:
+        raise HTTPException(status_code=400, detail="کلید API را وارد کنید یا حذف کلید را انتخاب کنید")
+
+    policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
+    if not policy:
+        policy = AiPolicy(org_id=auth.org.id)
+    policy.llm_api_key_enc = "" if body.clear_api_key else encrypt_text(api_key)
+    db.add(policy)
+    db.commit()
+    db.refresh(policy)
+    return {"ok": True, **_org_ai_credentials_out(db, policy)}
 
 
 @router.put("/policy")

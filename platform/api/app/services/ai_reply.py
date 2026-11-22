@@ -130,6 +130,31 @@ def get_platform_ai_settings(db: Session) -> dict:
     return base
 
 
+def get_org_ai_settings(
+    db: Session,
+    org_id: str,
+    *,
+    policy: AiPolicy | None = None,
+    platform: dict | None = None,
+) -> dict:
+    """Apply an organization's encrypted API key over the platform provider defaults."""
+    resolved = dict(platform if platform is not None else get_platform_ai_settings(db))
+    if policy is None:
+        policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
+    encrypted_key = (getattr(policy, "llm_api_key_enc", "") or "").strip() if policy else ""
+    if not encrypted_key:
+        return resolved
+
+    from app.services.wa_crypto import decrypt_text
+
+    api_key = decrypt_text(encrypted_key, strict=True).strip()
+    if (resolved.get("provider") or "").strip().lower() == "gemini":
+        resolved["gemini_api_key"] = api_key
+    else:
+        resolved["api_key"] = api_key
+    return resolved
+
+
 def llm_is_configured(platform: dict) -> bool:
     provider = (platform.get("provider") or "openai_compatible").strip().lower()
     if provider == "gemini":
@@ -412,8 +437,8 @@ def generate_reply(
     history_limit: int = CHAT_HISTORY_LIMIT,
 ) -> dict:
     """Return {reply, confidence, sources, provider, model}. Fallback only when AI provider fails."""
-    platform = get_platform_ai_settings(db)
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
+    platform = get_org_ai_settings(db, org_id, policy=policy)
     fallback_text = resolve_fallback_message(
         db, org_id=org_id, policy=policy, platform=platform
     )
@@ -490,16 +515,13 @@ def playground_reply(
     temperature: float = 0.4,
 ) -> dict:
     """Super-admin playground — same prompt stack as production auto-reply."""
-    platform = get_platform_ai_settings(db)
-    if not llm_is_configured(platform):
-        raise ValueError("سرویس AI پیکربندی نشده — کلید و Base URL را در تنظیمات AI ذخیره کنید")
-
     policy: AiPolicy | None = None
     hits: list[tuple[KnowledgeChunk, float]] = []
     lead: Lead | None = None
     history_msgs: list[Message] = []
     if org_id:
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
+        platform = get_org_ai_settings(db, org_id, policy=policy)
         hits = retrieve_knowledge(db, org_id, message, k=4)
         if lead_id:
             lead = (
@@ -513,6 +535,11 @@ def playground_reply(
                 history_msgs = load_chat_history(
                     db, org_id=org_id, lead_id=lead.id, limit=CHAT_HISTORY_LIMIT
                 )
+    else:
+        platform = get_platform_ai_settings(db)
+
+    if not llm_is_configured(platform):
+        raise ValueError("سرویس AI پیکربندی نشده — کلید و Base URL را در تنظیمات AI ذخیره کنید")
 
     if system_prompt_override is not None and system_prompt_override.strip():
         platform = {**platform, "system_prompt": system_prompt_override.strip()}

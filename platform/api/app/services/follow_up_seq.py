@@ -122,7 +122,7 @@ def _compose_follow_up_text(
     from app.services.ai_reply import (
         format_chat_history,
         generate_llm_text,
-        get_platform_ai_settings,
+        get_org_ai_settings,
         llm_is_configured,
         load_chat_history,
     )
@@ -132,7 +132,7 @@ def _compose_follow_up_text(
         f"سلام مجدد، خواستم ببینم برای ادامه مسیر کمکی از دست ما برمیاد؟",
     )
     fallback = fallbacks[min(step, len(fallbacks) - 1)]
-    platform = get_platform_ai_settings(db)
+    platform = get_org_ai_settings(db, org_id)
     if not llm_is_configured(platform):
         return fallback
 

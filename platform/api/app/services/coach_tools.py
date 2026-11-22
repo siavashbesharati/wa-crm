@@ -59,10 +59,10 @@ TOOL_SPECS: list[dict[str, str]] = [
 ]
 
 
-def _pick_tools_llm(db: Session, message: str) -> tuple[list[str], int]:
+def _pick_tools_llm(db: Session, org_id: str, message: str) -> tuple[list[str], int]:
     """Ask LLM which tools to run. Returns (intent keys, limit)."""
     try:
-        from app.services.ai_reply import generate_llm_text, get_platform_ai_settings
+        from app.services.ai_reply import generate_llm_text, get_org_ai_settings
 
         catalog = "\n".join(f"- {t['name']}: {t['desc']}" for t in TOOL_SPECS)
         system = (
@@ -70,7 +70,7 @@ def _pick_tools_llm(db: Session, message: str) -> tuple[list[str], int]:
             'Reply ONLY JSON: {"tools":["query_hot_leads"],"limit":10}. '
             f"Available tools:\n{catalog}"
         )
-        platform = get_platform_ai_settings(db)
+        platform = get_org_ai_settings(db, org_id)
         result = generate_llm_text(
             platform,
             system_prompt=system,
@@ -103,7 +103,7 @@ def maybe_run_coach_tools(
         return ""
     if not oa.looks_analytical(message):
         return ""
-    intents, limit = _pick_tools_llm(db, message)
+    intents, limit = _pick_tools_llm(db, org_id, message)
     # Drop search_conversations — handled by CRM RAG in coach turn
     intents = [i for i in intents if i in oa.ANALYTICS_KINDS][:2]
     if not intents:

@@ -31,6 +31,13 @@ type Policy = {
   pause_bot_on_escalate: boolean;
 };
 
+type AiCredentials = {
+  has_custom_api_key: boolean;
+  platform_key_configured: boolean;
+  provider: string;
+  model: string;
+};
+
 function keywordsToText(list: string[] | undefined): string {
   return (list || []).join("\n");
 }
@@ -51,6 +58,8 @@ function textToKeywords(text: string): string[] {
 
 export default function AiSettingsPage() {
   const [policy, setPolicy] = useState<Policy | null>(null);
+  const [credentials, setCredentials] = useState<AiCredentials | null>(null);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [keywordsText, setKeywordsText] = useState("");
   const [loading, setLoading] = useState(true);
   const { busy, run } = useMutation();
@@ -60,7 +69,10 @@ export default function AiSettingsPage() {
     (async () => {
       setLoading(true);
       try {
-        const p = await api<Policy>("/ai/policy");
+        const [p, aiCredentials] = await Promise.all([
+          api<Policy>("/ai/policy"),
+          api<AiCredentials>("/ai/credentials")
+        ]);
         const mode: GroupReplyMode =
           p.group_reply_mode === "keywords" || p.group_auto_send_enabled
             ? "keywords"
@@ -71,6 +83,7 @@ export default function AiSettingsPage() {
           auto_apply_stage: !!p.auto_apply_stage,
           pause_bot_on_escalate: p.pause_bot_on_escalate !== false
         });
+        setCredentials(aiCredentials);
         setKeywordsText(keywordsToText(p.group_keywords));
       } catch (e) {
         toast.push(e instanceof Error ? e.message : "خطا", "err");
@@ -107,6 +120,43 @@ export default function AiSettingsPage() {
     if (!ok) return;
     setPolicy({ ...merged, ...body });
     setKeywordsText(keywordsToText(keywords));
+  }
+
+  async function saveApiKey() {
+    const apiKey = apiKeyDraft.trim();
+    if (!apiKey) {
+      toast.push("کلید API را وارد کنید", "err");
+      return;
+    }
+    const ok = await run(
+      () =>
+        api("/ai/credentials", {
+          method: "PUT",
+          body: JSON.stringify({ api_key: apiKey })
+        }),
+      { success: "کلید اختصاصی ذخیره شد" }
+    );
+    if (!ok) return;
+    setCredentials((current) =>
+      current ? { ...current, has_custom_api_key: true } : current
+    );
+    setApiKeyDraft("");
+  }
+
+  async function clearApiKey() {
+    const ok = await run(
+      () =>
+        api("/ai/credentials", {
+          method: "PUT",
+          body: JSON.stringify({ clear_api_key: true })
+        }),
+      { success: "کلید اختصاصی حذف شد؛ از کلید پلتفرم استفاده می‌شود" }
+    );
+    if (!ok) return;
+    setCredentials((current) =>
+      current ? { ...current, has_custom_api_key: false } : current
+    );
+    setApiKeyDraft("");
   }
 
   async function setAutoSendEnabled(enabled: boolean) {
@@ -156,6 +206,53 @@ export default function AiSettingsPage() {
               </Link>{" "}
               ویزارد پروفایل را کامل کنید تا نقش و دستور پاسخ‌گویی خودکار نوشته شود.
             </p>
+          </Card>
+
+          <Card title="کلید API اختصاصی (BYOK)">
+            <div className="ai-settings-stack">
+              <p className="hint" style={{ margin: 0 }}>
+                {credentials?.has_custom_api_key
+                  ? "کلید اختصاصی این کسب‌وکار فعال است و برای درخواست‌های AI سازمان استفاده می‌شود."
+                  : credentials?.platform_key_configured
+                    ? "در حال حاضر از کلید پیش‌فرض پلتفرم استفاده می‌شود."
+                    : "کلید AI پلتفرم تنظیم نشده است. برای استفاده از قابلیت‌های AI، کلید خود را وارد کنید."}
+              </p>
+              <p className="hint" style={{ margin: 0 }}>
+                ارائه‌دهنده و مدل ({credentials?.provider || "پلتفرم"} /{" "}
+                {credentials?.model || "مدل پیش‌فرض"}) از تنظیمات سوپرادمین می‌آیند؛ فقط کلید API
+                برای این کسب‌وکار جایگزین می‌شود. کلید ذخیره‌شده نمایش داده نمی‌شود و در پایگاه
+                داده رمزنگاری‌شده است.
+              </p>
+              <label className="full" style={{ display: "block" }}>
+                <strong>کلید API</strong>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  placeholder="کلید جدید را وارد کنید"
+                  style={{ width: "100%" }}
+                />
+              </label>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Button
+                  loading={busy}
+                  disabled={!apiKeyDraft.trim()}
+                  onClick={() => void saveApiKey()}
+                >
+                  ذخیره کلید اختصاصی
+                </Button>
+                {credentials?.has_custom_api_key ? (
+                  <Button
+                    variant="secondary"
+                    loading={busy}
+                    onClick={() => void clearApiKey()}
+                  >
+                    حذف کلید و استفاده از پیش‌فرض
+                  </Button>
+                ) : null}
+              </div>
+            </div>
           </Card>
 
           <Card title="نقش دستیار (این کسب‌وکار)">

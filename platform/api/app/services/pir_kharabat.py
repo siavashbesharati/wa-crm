@@ -18,7 +18,7 @@ from app.models import (
     Task,
     TaskStatus,
 )
-from app.services.ai_reply import generate_llm_text, get_platform_ai_settings, retrieve_knowledge
+from app.services.ai_reply import generate_llm_text, get_org_ai_settings, retrieve_knowledge
 
 COACH_HISTORY_LIMIT = 50
 COACH_CONTEXT_MSG_CHARS = 600
@@ -437,7 +437,7 @@ def run_coach_turn(
         f"(عنوان، لیست، **ضخیم**؛ بدون HTML خام):"
     )
 
-    platform = get_platform_ai_settings(db)
+    platform = get_org_ai_settings(db, org.id)
     try:
         result = generate_llm_text(platform, system_prompt=system, user_prompt=user_prompt, temperature=0.5)
         reply = (result.get("reply") or "").strip()

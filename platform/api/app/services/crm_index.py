@@ -210,7 +210,9 @@ def _upsert_chunk(
     if row and (row.content_hash or "") == digest and row.embedding:
         return row
 
-    vec, provider = embed_crm_text(db, content, prefer_local=prefer_local)
+    vec, provider = embed_crm_text(
+        db, content, org_id=org_id, prefer_local=prefer_local
+    )
     now = datetime.utcnow()
     payload_meta = {**(meta or {}), "embed_provider": provider}
 
@@ -464,7 +466,7 @@ def retrieve_crm_context(
         if provider.startswith("openai:"):
             prefer_local = False
             break
-    vec, _ = embed_crm_text(db, q, prefer_local=prefer_local)
+    vec, _ = embed_crm_text(db, q, org_id=org_id, prefer_local=prefer_local)
     scored: list[tuple[CrmIndexChunk, float]] = []
     for row in rows:
         emb = row.embedding or []

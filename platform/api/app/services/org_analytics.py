@@ -323,12 +323,22 @@ def looks_analytical(message: str) -> bool:
     return any(c in text for c in cues)
 
 
-def classify_analytics_intents_llm(db: Session, message: str) -> tuple[list[str], int]:
+def classify_analytics_intents_llm(
+    db: Session, message: str, *, org_id: str | None = None
+) -> tuple[list[str], int]:
     """Optional LLM JSON classifier when phrase matching finds nothing."""
     try:
-        from app.services.ai_reply import generate_llm_text, get_platform_ai_settings
+        from app.services.ai_reply import (
+            generate_llm_text,
+            get_org_ai_settings,
+            get_platform_ai_settings,
+        )
 
-        platform = get_platform_ai_settings(db)
+        platform = (
+            get_org_ai_settings(db, org_id)
+            if org_id
+            else get_platform_ai_settings(db)
+        )
         kinds = ", ".join(sorted(ANALYTICS_KINDS))
         system = (
             "You classify CRM coach questions. Reply ONLY with compact JSON: "
@@ -355,14 +365,18 @@ def classify_analytics_intents_llm(db: Session, message: str) -> tuple[list[str]
 
 
 def resolve_analytics_intents(
-    db: Session, message: str, *, use_llm_fallback: bool = True
+    db: Session,
+    message: str,
+    *,
+    org_id: str | None = None,
+    use_llm_fallback: bool = True,
 ) -> tuple[list[str], int]:
     """Phrase detect first; optional LLM fallback for analytical free-form Persian."""
     limit = parse_requested_limit(message, TOP_N)
     intents = detect_analytics_intents(message)[:2]
     if intents or not use_llm_fallback or not looks_analytical(message):
         return intents, limit
-    llm_intents, llm_limit = classify_analytics_intents_llm(db, message)
+    llm_intents, llm_limit = classify_analytics_intents_llm(db, message, org_id=org_id)
     if llm_intents:
         return llm_intents, llm_limit or limit
     return intents, limit
@@ -1100,7 +1114,7 @@ def analytics_for_message(
 ) -> str:
     """Detect intents (max 2), run tools, return formatted report or empty string."""
     intents, limit = resolve_analytics_intents(
-        db, message, use_llm_fallback=use_llm_fallback
+        db, message, org_id=org_id, use_llm_fallback=use_llm_fallback
     )
     if not intents:
         return ""

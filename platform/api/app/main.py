@@ -211,6 +211,8 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE ai_policies ADD COLUMN system_prompt TEXT DEFAULT ''"))
             if "fallback_message" not in cols:
                 conn.execute(text("ALTER TABLE ai_policies ADD COLUMN fallback_message TEXT DEFAULT ''"))
+            if "llm_api_key_enc" not in cols:
+                conn.execute(text("ALTER TABLE ai_policies ADD COLUMN llm_api_key_enc TEXT DEFAULT ''"))
             if "group_auto_send_enabled" not in cols:
                 conn.execute(
                     text(

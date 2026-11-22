@@ -13,7 +13,7 @@ from app.models import AiPolicy, Lead, Sprint, Task, TaskStatus
 from app.services.ai_reply import (
     format_chat_history,
     generate_llm_text,
-    get_platform_ai_settings,
+    get_org_ai_settings,
     llm_is_configured,
     load_chat_history,
 )
@@ -318,7 +318,7 @@ def generate_enrichment(
     lead: Lead,
     message: str,
 ) -> dict[str, Any]:
-    platform = get_platform_ai_settings(db)
+    platform = get_org_ai_settings(db, org_id)
     if not llm_is_configured(platform):
         return parse_enrichment(
             {
