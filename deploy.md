@@ -487,6 +487,7 @@ Before you go live, run through this:
 - `https://bidar-app.ir/robots.txt` allows the public blog and its images while keeping private app routes disallowed.
 - Public feeds are available at `/feed.xml`; only published, indexable articles are included in the sitemap.
 - Give each article a useful SEO description and cover-image alt text; set author details in Super Admin → Blog.
+- Google Tag Manager: the container script (`GTM-55PWGX3R` by default) is placed immediately after `<head>` on every page, as required by Google. Override it with `NEXT_PUBLIC_GTM_ID` in the root `.env` before `docker compose up -d --build`. The app also pushes an `ai_referral` dataLayer event (with `source` and `detection`) on `/product`, `/roadmap` and `/blog` routes; create a Custom Event trigger in GTM to forward it to GA4.
 
 ---
 

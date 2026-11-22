@@ -169,6 +169,8 @@ services:
     build:
       context: ./platform/web
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_GTM_ID: ${NEXT_PUBLIC_GTM_ID:-GTM-55PWGX3R}
     image: iranexpedia-web:latest
     container_name: iranexpedia-web
     restart: unless-stopped
