@@ -3904,8 +3904,8 @@ a.btn.wizard-btn:hover {
   text-underline-offset: 2px;
   word-break: break-all;
 }
-.bubble.in .chat-link { color: #027eb5; }
-.bubble.out .chat-link { color: var(--wa-out-link, #d1f4cc); }
+.bubble.in .chat-link { color: #0600ff; }
+.bubble.out .chat-link { color: #0600ff; }
 .bubble .chat-link:hover { opacity: 0.88; }
 .bubble-placeholder {
   opacity: 0.72;

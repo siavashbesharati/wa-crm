@@ -86,16 +86,16 @@ def _sanitize_lead_phone(
             if ir:
                 return ir
         return ""
+    if ch == "divar":
+        # Peer id is a UUID on external_chat_id; Lead.phone is varchar(32) in Postgres.
+        for candidate in (raw, ext):
+            if candidate and _looks_like_phone(candidate):
+                return re.sub(r"[\s\-()]", "", candidate)
+        return ""
     if raw and _looks_like_phone(raw):
         return re.sub(r"[\s\-()]", "", raw)
-    if raw and ch == "divar" and raw != (chat_name or "").strip():
-        return raw
     if ext and _looks_like_phone(ext):
         return re.sub(r"[\s\-()]", "", ext)
-    if ext and ch == "divar" and (_is_divar_style_id(ext) or ext != (chat_name or "").strip()):
-        if not _looks_like_phone(ext) and ext == (chat_name or "").strip():
-            return ""
-        return ext
     return ""
 
 
