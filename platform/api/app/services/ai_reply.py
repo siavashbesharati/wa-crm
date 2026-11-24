@@ -17,6 +17,7 @@ from app.models import (
     SenderType,
 )
 from app.services import gemini, openai_compat
+from app.services.channel_labels import format_channel_awareness_for_prompt
 from app.services.embeddings import cosine, embed_text
 
 AI_DEFAULTS_KEY = "ai_defaults"
@@ -335,6 +336,10 @@ def _compose_llm_prompts(
       3) user message + chat history
     """
     system_sections = [_platform_system_prompt(platform)]
+
+    channel_ctx = format_channel_awareness_for_prompt(lead)
+    if channel_ctx:
+        system_sections.append(channel_ctx)
 
     business_sections: list[str] = []
     role = _business_role_text(policy)

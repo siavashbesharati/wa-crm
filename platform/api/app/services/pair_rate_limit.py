@@ -139,11 +139,9 @@ def raise_too_soon(channel: Channel, retry_after_sec: int):
     """
     from fastapi import HTTPException
 
-    ch_fa = {
-        "whatsapp": "واتساپ",
-        "bale": "بله",
-        "divar": "دیوار",
-    }.get((channel or "").strip().lower(), "کانال")
+    from app.services.channel_labels import channel_label_fa
+
+    ch_fa = channel_label_fa(channel)
     wait = humanize_wait(retry_after_sec)
     raise HTTPException(
         status_code=429,
