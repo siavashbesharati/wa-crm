@@ -23,6 +23,7 @@ import {
   tasksBoardHref,
   activeSprintId,
   setupTaskHref,
+  syncOpenTaskWithList,
   type CrmTask,
   type CrmSprint,
   type LeadChoice,
@@ -111,10 +112,7 @@ export default function TasksListPage() {
   }, [leadFilter]);
 
   useEffect(() => {
-    setDetailTask((prev) => {
-      if (!prev) return prev;
-      return tasks.find((t) => t.id === prev.id) || null;
-    });
+    setDetailTask((prev) => syncOpenTaskWithList(prev, tasks));
   }, [tasks]);
 
   function openTask(t: CrmTask) {

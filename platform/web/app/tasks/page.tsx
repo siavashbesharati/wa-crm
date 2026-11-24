@@ -33,6 +33,7 @@ import {
   leadDisplayName,
   activeSprintId,
   setupTaskHref,
+  syncOpenTaskWithList,
   isSetupChannelTask,
   type CrmTask,
   type CrmSprint,
@@ -195,10 +196,7 @@ export default function TasksBoardPage() {
   }, [leads]);
 
   useEffect(() => {
-    setDetailTask((prev) => {
-      if (!prev) return prev;
-      return tasks.find((t) => t.id === prev.id) || null;
-    });
+    setDetailTask((prev) => syncOpenTaskWithList(prev, tasks));
   }, [tasks]);
 
   useEffect(() => {

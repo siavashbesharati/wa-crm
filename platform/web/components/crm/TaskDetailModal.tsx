@@ -29,6 +29,7 @@ import {
   type Member,
   type TaskAttachment
 } from "./shared";
+import { useToast } from "@/components/ui/Toast";
 import { PriorityChip, TagInput, formatBytes } from "./workItems";
 
 type Props = {
@@ -104,6 +105,7 @@ export function TaskDetailModal({
   const [memberOptions, setMemberOptions] = useState<Member[]>(members);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useMutation();
+  const toast = useToast();
 
   useEffect(() => {
     if (!open) return;
@@ -157,11 +159,11 @@ export function TaskDetailModal({
       );
       setTags(data.tags || []);
     } catch (e) {
-      void e;
+      toast.push(e instanceof Error ? e.message : "بارگذاری وظیفه ناموفق بود", "err");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     if (!open || !activeId) return;

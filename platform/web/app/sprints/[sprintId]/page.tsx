@@ -7,7 +7,7 @@ import Shell from "@/components/Shell";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import type { CrmSprint, CrmTask, Lead, Member } from "@/components/crm/shared";
-import { TASK_STATUS_LABELS } from "@/components/crm/shared";
+import { TASK_STATUS_LABELS, syncOpenTaskWithList } from "@/components/crm/shared";
 import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
@@ -55,7 +55,7 @@ export default function SprintDetailPage() {
   }, [load]);
 
   useEffect(() => {
-    setDetailTask((current) => current ? tasks.find((task) => task.id === current.id) || null : null);
+    setDetailTask((current) => syncOpenTaskWithList(current, tasks));
   }, [tasks]);
 
   if (loading && !sprint) {

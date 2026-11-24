@@ -14,6 +14,7 @@ import { formatJalali } from "@/lib/jalali";
 import {
   TASK_STATUS_LABELS,
   setupTaskHref,
+  syncOpenTaskWithList,
   isSetupChannelTask,
   type CrmTask,
   type Lead,
@@ -306,10 +307,7 @@ export default function HomePage() {
   }, [leads]);
 
   useEffect(() => {
-    setDetailTask((prev) => {
-      if (!prev) return prev;
-      return tasks.find((t) => t.id === prev.id) || null;
-    });
+    setDetailTask((prev) => syncOpenTaskWithList(prev, tasks));
   }, [tasks]);
 
   useEffect(() => {
@@ -375,6 +373,7 @@ export default function HomePage() {
           </div>
 
           <Card
+            className="card-head-title-centered"
             title={`وظایف امروز (${fmt(todayTasks.length)})`}
             help={{
               title: "وظایف امروز",

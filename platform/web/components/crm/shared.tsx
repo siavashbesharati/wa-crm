@@ -264,6 +264,12 @@ export function taskKey(id: string) {
   return `#${(id || "").slice(0, 6).toUpperCase()}`;
 }
 
+/** Keep modal open when the task list refresh fails or lags behind the open selection. */
+export function syncOpenTaskWithList(prev: CrmTask | null, tasks: CrmTask[]): CrmTask | null {
+  if (!prev) return prev;
+  return tasks.find((t) => t.id === prev.id) || prev;
+}
+
 export const TASK_HISTORY_LABELS: Record<string, string> = {
   created: "ایجاد شد",
   title: "عنوان",

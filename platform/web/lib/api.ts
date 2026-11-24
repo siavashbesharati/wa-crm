@@ -341,6 +341,9 @@ export async function api<T = unknown>(
   }
 
   if (!res.ok) {
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      throw new Error("سرور موقتاً در دسترس نیست — API را بررسی کنید و دوباره تلاش کنید");
+    }
     const detail = data.detail || data.message || "خطای سرور";
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
