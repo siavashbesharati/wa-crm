@@ -391,6 +391,13 @@ def process_message_ingest(
 
     ack_text, _changed = _apply_bot_intent(lead=lead, bot_cmd=bot_cmd, db=db)
 
+    if body.direction == "inbound" and body_text and body_text != "(sync)":
+        from app.services.lead_contact_capture import maybe_capture_lead_contact_from_inbound
+
+        captured = maybe_capture_lead_contact_from_inbound(lead, body_text)
+        if captured:
+            trace_event(trace_id, "lead_contact_captured", **captured)
+
     db.commit()
     db.refresh(msg)
     trace_event(trace_id, "message_saved", message_id=msg.id, lead_id=lead.id)

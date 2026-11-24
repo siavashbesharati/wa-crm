@@ -17,6 +17,11 @@ from app.services.ai_reply import (
     llm_is_configured,
     load_chat_history,
 )
+from app.services.channel_labels import resolve_lead_channel_slug
+from app.services.lead_contact_capture import (
+    apply_contact_fields_to_lead,
+    looks_like_person_name,
+)
 from app.services.crm_taxonomy import (
     ALLOWED_TAGS,
     FUNNEL_STAGES,
@@ -254,6 +259,11 @@ def parse_enrichment(raw: dict[str, Any] | None, *, message: str = "") -> dict[s
                 "priority": priority,
             }
 
+    contact_name = str(data.get("contact_name") or "").strip()[:200]
+    if contact_name and not looks_like_person_name(contact_name):
+        contact_name = ""
+    contact_phone = str(data.get("contact_phone") or "").strip()
+
     parsed = {
         "tags_add": tags_add,
         "tags_remove": tags_remove,
@@ -265,6 +275,8 @@ def parse_enrichment(raw: dict[str, Any] | None, *, message: str = "") -> dict[s
         "escalation": escalation,
         "confidence": confidence,
         "buying_intent": buying_intent,
+        "contact_name": contact_name,
+        "contact_phone": contact_phone,
     }
     return sanitize_enrichment(parsed, message=message)
 
@@ -308,6 +320,14 @@ def build_enrich_prompts(*, lead: Lead, history_text: str, message: str) -> tupl
         f"فقط از این برچسب‌ها استفاده کن: {allowed}\n"
         "اگر پیگیری فوری لازم نیست task را null بگذار."
     )
+    if resolve_lead_channel_slug(lead) == "divar":
+        user += (
+            "\n\nدیوار — اگر در آخرین پیام یا تاریخچه مشتری نام حقیقی یا موبایل ۰۹… داد، "
+            "حتماً در JSON این کلیدها را پر کن (در غیر این صورت null):\n"
+            '  "contact_name": "نام کوتاه فارسی یا null",\n'
+            '  "contact_phone": "09XXXXXXXXX یا null"\n'
+            "نام آگهی را contact_name نگذار؛ فقط نامی که خود مشتری گفت."
+        )
     return ENRICH_SYSTEM, user
 
 
@@ -504,6 +524,13 @@ def apply_enrichment_to_lead(
     policy: AiPolicy | None = None,
 ) -> dict[str, Any]:
     """Mutate lead from enrichment; caller commits. Returns applied summary."""
+    contact_applied = apply_contact_fields_to_lead(
+        lead,
+        contact_name=str(enrichment.get("contact_name") or "").strip() or None,
+        contact_phone=str(enrichment.get("contact_phone") or "").strip() or None,
+        force_name_on_divar=True,
+    )
+
     tags_before = list(lead.tags or [])
     new_tags = merge_tags(
         tags_before,
@@ -621,6 +648,7 @@ def apply_enrichment_to_lead(
     return {
         "tags": new_tags,
         "tags_added": [t for t in new_tags if t not in tags_before],
+        "contact_captured": contact_applied,
         "lead_score": score,
         "buying_intent": buying_intent,
         "suggested_stage": suggested or "",
