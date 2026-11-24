@@ -24,6 +24,7 @@ import { LeadModal } from "@/components/crm/LeadModal";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { api } from "@/lib/api";
+import { linkifyMessageText } from "@/lib/linkify";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 
@@ -864,7 +865,9 @@ export default function InboxPage() {
                                   dir="auto"
                                   className={isPlaceholderBody(m.body, m.media_type) ? "bubble-placeholder" : undefined}
                                 >
-                                  {displayMessageBody(m.body, m.media_type)}
+                                  {isPlaceholderBody(m.body, m.media_type)
+                                    ? displayMessageBody(m.body, m.media_type)
+                                    : linkifyMessageText(displayMessageBody(m.body, m.media_type))}
                                 </p>
                               )}
                               <span className="bubble-meta">

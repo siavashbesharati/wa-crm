@@ -3899,6 +3899,14 @@ a.btn.wizard-btn:hover {
   word-break: break-word;
   text-align: start;
 }
+.bubble .chat-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.bubble.in .chat-link { color: #027eb5; }
+.bubble.out .chat-link { color: var(--wa-out-link, #d1f4cc); }
+.bubble .chat-link:hover { opacity: 0.88; }
 .bubble-placeholder {
   opacity: 0.72;
   font-style: italic;
