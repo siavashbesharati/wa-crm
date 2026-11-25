@@ -137,6 +137,7 @@ class SessionHandle:
                 incoming.append(msg)
 
             # ingest oldest→newest
+            ingest_ok = True
             for msg in reversed(incoming):
                 payload = map_message(
                     account_id=self.account_id,
@@ -161,7 +162,17 @@ class SessionHandle:
                 try:
                     api.ingest(self.account_id, payload)
                 except Exception as exc:  # noqa: BLE001
+                    ingest_ok = False
                     log.warning("[%s] ingest failed: %s", self.account_id, exc)
+
+            if not ingest_ok and incoming:
+                log.warning(
+                    "[%s] keeping cursor for %s — ingest failed for %s message(s)",
+                    self.account_id,
+                    conv_id,
+                    len(incoming),
+                )
+                continue
 
             if messages:
                 top = str(messages[0].get("id") or "")

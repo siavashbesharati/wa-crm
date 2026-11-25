@@ -108,6 +108,19 @@ async def log_request_lifecycle(request: Request, call_next):
             type(exc).__name__,
             _redact_traceback(formatted_traceback),
         )
+        try:
+            from app.services.exception_log import record_exception
+
+            record_exception(
+                method=request.method,
+                path=path,
+                exception_type=type(exc).__name__,
+                message=str(exc)[:2000],
+                traceback_text=_redact_traceback(formatted_traceback),
+                status_code=500,
+            )
+        except Exception:
+            pass
         raise
     finally:
         ended_at = datetime.now(timezone.utc)

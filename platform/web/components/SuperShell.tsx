@@ -39,7 +39,8 @@ const MORE = [
   { href: "/super/ai", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/super/ai-playground", label: "زمین‌بازی AI", Icon: IconSpark },
   { href: "/super/blog", label: "وبلاگ", Icon: IconWiki },
-  { href: "/super/system", label: "سیستم", Icon: IconSettings }
+  { href: "/super/system", label: "سیستم", Icon: IconSettings },
+  { href: "/super/errors", label: "لاگ خطا", Icon: IconSupport }
 ] as const;
 
 const ALL_NAV = [...PRIMARY, ...MORE];

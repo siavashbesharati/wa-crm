@@ -747,3 +747,18 @@ class CampaignSend(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class ExceptionLog(Base):
+    """Recent API exceptions for super-admin triage (clearable)."""
+
+    __tablename__ = "exception_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    method: Mapped[str] = mapped_column(String(12), default="")
+    path: Mapped[str] = mapped_column(String(500), default="", index=True)
+    status_code: Mapped[int] = mapped_column(Integer, default=500)
+    exception_type: Mapped[str] = mapped_column(String(120), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    traceback: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

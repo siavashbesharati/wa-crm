@@ -675,6 +675,45 @@ def system_status(
     }
 
 
+@router.get("/exception-logs")
+def list_exception_logs(
+    limit: int = 80,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services.exception_log import list_exceptions
+
+    rows, total = list_exceptions(db, limit=limit, offset=offset)
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": r.id,
+                "method": r.method,
+                "path": r.path,
+                "status_code": r.status_code,
+                "exception_type": r.exception_type,
+                "message": r.message,
+                "traceback": r.traceback,
+                "created_at": r.created_at.isoformat() if r.created_at else "",
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.delete("/exception-logs")
+def delete_exception_logs(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services.exception_log import clear_exceptions
+
+    deleted = clear_exceptions(db)
+    return {"ok": True, "deleted": deleted}
+
+
 # ── Pricing plans CRUD ──────────────────────────────────────────────
 
 
