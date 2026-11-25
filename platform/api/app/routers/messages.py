@@ -397,6 +397,10 @@ def process_message_ingest(
         captured = maybe_capture_lead_contact_from_inbound(lead, body_text)
         if captured:
             trace_event(trace_id, "lead_contact_captured", **captured)
+            from app.services.lead_identity import merge_if_phone_collision
+
+            lead = merge_if_phone_collision(db, org_id, lead)
+            msg.lead_id = lead.id
 
     db.commit()
     db.refresh(msg)
@@ -610,8 +614,15 @@ def _touch_lead_from_ingest(
             lead.external_chat_id = external_chat_id
     if post_token and not lead.post_token:
         lead.post_token = post_token
-    if not lead.source_channel:
-        lead.source_channel = source_channel
+    ch_slug = (source_channel or "").strip().lower()
+    if ch_slug:
+        meta = dict(lead.ai_meta or {}) if isinstance(lead.ai_meta, dict) else {}
+        channels = {str(c).strip().lower() for c in (meta.get("contact_channels") or []) if c}
+        channels.add(ch_slug)
+        meta["contact_channels"] = sorted(channels)
+        lead.ai_meta = meta
+        if not lead.source_channel:
+            lead.source_channel = source_channel
     if not ingest_group:
         # Prefer human name over raw UUID chat id
         if body.ad_title and (not lead.name or lead.name == chat_name or lead.name == external_chat_id):
@@ -1099,6 +1110,14 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
         from app.services.bale_identity import heal_bale_link
 
         heal_bale_link(created_link, external_chat_id)
+
+    from app.services.lead_identity import merge_if_phone_collision, sync_lead_contact_channels
+    from app.services.phone import try_normalize_ir_mobile
+
+    if not ingest_group and try_normalize_ir_mobile(lead.phone or ""):
+        lead = merge_if_phone_collision(db, org_id, lead)
+    else:
+        sync_lead_contact_channels(db, org_id, lead)
     return lead
 
 
@@ -1366,16 +1385,21 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
             .first()
         )
         links = (
-            db.query(LeadAccountLink)
+            db.query(LeadAccountLink, ChannelAccount)
+            .join(ChannelAccount, ChannelAccount.id == LeadAccountLink.account_id)
             .filter(LeadAccountLink.org_id == auth.org.id, LeadAccountLink.lead_id == lead.id)
             .all()
         )
         bale_ext = (lead.external_chat_id or "").strip()
         if bale_ext.startswith("bale:"):
-            for row in links:
+            for row, _acc in links:
                 if heal_bale_link(row, bale_ext):
                     db.add(row)
                     healed = True
+        ai_meta = dict(getattr(lead, "ai_meta", None) or {})
+        contact_channels = list(ai_meta.get("contact_channels") or [])
+        if not contact_channels and lead.source_channel:
+            contact_channels = [lead.source_channel]
         out.append(
             {
                 "lead": {
@@ -1386,6 +1410,7 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
                     "external_chat_id": lead.external_chat_id,
                     "post_token": lead.post_token,
                     "source_channel": lead.source_channel,
+                    "contact_channels": contact_channels,
                     "stage": lead.stage,
                     "assignee_id": lead.assignee_id,
                     "tags": lead.tags or [],
@@ -1396,11 +1421,17 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
                 },
                 "accounts": [
                     {
-                        "account_id": l.account_id,
-                        "chat_name": l.chat_name,
-                        "external_chat_id": l.external_chat_id,
+                        "account_id": link.account_id,
+                        "chat_name": link.chat_name,
+                        "external_chat_id": link.external_chat_id,
+                        "channel": (
+                            acc.channel.value
+                            if isinstance(acc.channel, ChannelType)
+                            else str(acc.channel or "")
+                        ),
+                        "account_label": (acc.label or "").strip(),
                     }
-                    for l in links
+                    for link, acc in links
                 ],
                 "last_message": _to_out(last) if last else None,
             }

@@ -7,7 +7,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.models import AiEvent, CampaignSend, Lead, LeadAccountLink, Message, OutboundJob, Task
+from app.models import AiEvent, CampaignSend, ChannelAccount, ChannelType, Lead, LeadAccountLink, Message, OutboundJob, Task
 
 _PHONE_RE = re.compile(r"^\+?\d{8,15}$")
 
@@ -37,6 +37,16 @@ def is_pn_jid(value: str | None) -> bool:
 def looks_like_phone(value: str | None) -> bool:
     t = re.sub(r"[\s\-()]", "", str(value or ""))
     return bool(_PHONE_RE.match(t))
+
+
+_DIVAR_UUID = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.I,
+)
+
+
+def is_divar_peer_id(value: str | None) -> bool:
+    return bool(_DIVAR_UUID.match((value or "").strip()))
 
 
 def is_opaque_wa_name(value: str | None) -> bool:
@@ -231,8 +241,14 @@ def merge_lead_into(db: Session, *, winner: Lead, loser: Lead) -> Lead:
         winner.name = loser.name
     lose_ext = (loser.external_chat_id or "").strip()
     win_ext = (winner.external_chat_id or "").strip()
-    if (not win_ext or is_lid_jid(win_ext)) and lose_ext and not is_lid_jid(lose_ext):
-        winner.external_chat_id = lose_ext
+    if lose_ext and not is_lid_jid(lose_ext):
+        if not win_ext or is_lid_jid(win_ext):
+            winner.external_chat_id = lose_ext
+        elif is_pn_jid(win_ext) and (is_divar_peer_id(lose_ext) or lose_ext.startswith("bale:")):
+            # Channel-specific ids stay on lead_account_links; keep PN on lead row
+            pass
+        elif win_ext.startswith("bale:") and is_pn_jid(lose_ext):
+            winner.external_chat_id = lose_ext
     lose_lid = normalize_lid(getattr(loser, "wa_lid", None) or "") or (
         normalize_lid(lose_ext) if is_lid_jid(lose_ext) else ""
     )
@@ -241,6 +257,16 @@ def merge_lead_into(db: Session, *, winner: Lead, loser: Lead) -> Lead:
         winner.wa_lid = lose_lid
     if not winner.source_channel and loser.source_channel:
         winner.source_channel = loser.source_channel
+    wmeta = dict(winner.ai_meta or {}) if isinstance(winner.ai_meta, dict) else {}
+    lmeta = dict(loser.ai_meta or {}) if isinstance(loser.ai_meta, dict) else {}
+    chans = set(wmeta.get("contact_channels") or [])
+    chans.update(lmeta.get("contact_channels") or [])
+    if winner.source_channel:
+        chans.add(str(winner.source_channel).strip().lower())
+    if loser.source_channel:
+        chans.add(str(loser.source_channel).strip().lower())
+    wmeta["contact_channels"] = sorted(ch for ch in chans if ch)
+    winner.ai_meta = wmeta
     if loser.notes and not winner.notes:
         winner.notes = loser.notes
     # tags union
@@ -323,21 +349,90 @@ def find_wa_identity_candidates(
         )
 
     if ph and looks_like_phone(ph):
-        _add(db.query(Lead).filter(Lead.org_id == org_id, Lead.phone == ph).first())
-        pn = f"{ph}@s.whatsapp.net"
+        from app.services.phone import phone_aliases, try_normalize_ir_mobile
+
+        ir = try_normalize_ir_mobile(ph) or ph
+        aliases = phone_aliases(ir)
+        for row in (
+            db.query(Lead).filter(Lead.org_id == org_id, Lead.phone.in_(aliases)).all()
+        ):
+            _add(row)
+        pn = f"{re.sub(r'\D', '', ir)}@s.whatsapp.net"
         _add(
             db.query(Lead)
             .filter(Lead.org_id == org_id, Lead.external_chat_id == pn)
             .first()
         )
-        # Also match phone stored with +
-        _add(
-            db.query(Lead)
-            .filter(Lead.org_id == org_id, Lead.phone == f"+{ph}")
-            .first()
-        )
 
     return list(found.values())
+
+
+def find_leads_by_mobile(db: Session, org_id: str, phone: str) -> list[Lead]:
+    """All PV leads in org matching a normalized Iranian mobile (cross-channel)."""
+    from app.services.phone import phone_aliases, try_normalize_ir_mobile
+
+    ir = try_normalize_ir_mobile(phone or "")
+    if not ir:
+        return []
+    rows = (
+        db.query(Lead)
+        .filter(Lead.org_id == org_id, Lead.phone.in_(phone_aliases(ir)))
+        .all()
+    )
+    out: list[Lead] = []
+    for lead in rows:
+        ct = (lead.chat_type or "").strip().lower()
+        ext = (lead.external_chat_id or "").strip()
+        if ct == "group" or ext.endswith("@g.us"):
+            continue
+        out.append(lead)
+    return out
+
+
+def sync_lead_contact_channels(db: Session, org_id: str, lead: Lead) -> None:
+    """Derive contact_channels from linked channel accounts (+ existing meta)."""
+    links = (
+        db.query(LeadAccountLink, ChannelAccount)
+        .join(ChannelAccount, ChannelAccount.id == LeadAccountLink.account_id)
+        .filter(LeadAccountLink.org_id == org_id, LeadAccountLink.lead_id == lead.id)
+        .all()
+    )
+    channels: set[str] = set()
+    for _link, acc in links:
+        ch = acc.channel.value if isinstance(acc.channel, ChannelType) else str(acc.channel)
+        if ch:
+            channels.add(ch.strip().lower())
+    meta = dict(lead.ai_meta or {}) if isinstance(lead.ai_meta, dict) else {}
+    for c in meta.get("contact_channels") or []:
+        if c:
+            channels.add(str(c).strip().lower())
+    if lead.source_channel:
+        channels.add(str(lead.source_channel).strip().lower())
+    meta["contact_channels"] = sorted(channels)
+    lead.ai_meta = meta
+    lead.updated_at = datetime.utcnow()
+    db.add(lead)
+
+
+def merge_if_phone_collision(db: Session, org_id: str, lead: Lead) -> Lead:
+    """When mobile is known, collapse duplicate leads (Divar + WhatsApp + …) into one."""
+    from app.services.phone import try_normalize_ir_mobile
+
+    if not try_normalize_ir_mobile(lead.phone or ""):
+        return lead
+    matches = find_leads_by_mobile(db, org_id, lead.phone or "")
+    pool = {m.id: m for m in matches}
+    pool[lead.id] = lead
+    members = list(pool.values())
+    if len(members) < 2:
+        sync_lead_contact_channels(db, org_id, lead)
+        return lead
+    winner = pick_winner(db, members)
+    for m in members:
+        if m.id != winner.id:
+            merge_lead_into(db, winner=winner, loser=m)
+    sync_lead_contact_channels(db, org_id, winner)
+    return winner
 
 
 def apply_wa_identity(

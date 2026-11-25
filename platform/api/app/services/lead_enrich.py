@@ -530,6 +530,10 @@ def apply_enrichment_to_lead(
         contact_phone=str(enrichment.get("contact_phone") or "").strip() or None,
         force_name_on_divar=True,
     )
+    if contact_applied.get("phone"):
+        from app.services.lead_identity import merge_if_phone_collision
+
+        lead = merge_if_phone_collision(db, org_id, lead)
 
     tags_before = list(lead.tags or [])
     new_tags = merge_tags(
