@@ -97,23 +97,6 @@ function LeadDetailView({
     ) ||
     ((lead.tags || []).includes("needs_human") && sentiment === "negative");
 
-  const handoffPack = [
-    `نام: ${leadDisplayName(lead) || "—"}`,
-    phone ? `تلفن: ${phone}` : null,
-    `مرحله: ${lead.stage || "—"}`,
-    `امتیاز AI: ${Math.round(score)}`,
-    buyingIntent != null ? `قصد خرید: ${Math.round(buyingIntent)}٪` : null,
-    sentiment ? `احساس: ${SENTIMENT_LABELS_FA[sentiment] || sentiment}` : null,
-    (lead.tags || []).length
-      ? `برچسب‌ها: ${(lead.tags || []).map(tagLabel).join("، ")}`
-      : null,
-    lead.bot_paused ? "وضعیت ربات: متوقف" : "وضعیت ربات: فعال",
-    memorySummary ? `خلاصه AI: ${memorySummary}` : null,
-    lead.notes ? `یادداشت:\n${lead.notes.slice(0, 600)}` : null
-  ]
-    .filter(Boolean)
-    .join("\n");
-
   const identityValue = isGroup ? lead.group_id || "—" : contactId || "—";
   const multiIds =
     !isGroup && channelLinks.filter((x) => (x.external_chat_id || "").trim()).length >= 2;
@@ -320,26 +303,6 @@ function LeadDetailView({
           <div className="lead-modal-notes-box">{lead.notes}</div>
         </section>
       ) : null}
-
-      <details className="lead-modal-section lead-handoff-details">
-        <summary className="lead-handoff-summary">
-          <span className="lead-modal-section-label">بسته ارجاع به کارشناس</span>
-          <span className="lead-handoff-hint">کپی برای تیم</span>
-        </summary>
-        <div className="lead-handoff-card">
-          <pre className="lead-handoff-pack">{handoffPack}</pre>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              void navigator.clipboard?.writeText(handoffPack);
-            }}
-          >
-            کپی برای کارشناس
-          </Button>
-        </div>
-      </details>
     </div>
   );
 }
