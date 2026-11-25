@@ -7,7 +7,18 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.models import AiEvent, CampaignSend, ChannelAccount, ChannelType, Lead, LeadAccountLink, Message, OutboundJob, Task
+from app.models import (
+    AiEvent,
+    CampaignSend,
+    ChannelAccount,
+    ChannelType,
+    CrmIndexChunk,
+    Lead,
+    LeadAccountLink,
+    Message,
+    OutboundJob,
+    Task,
+)
 
 _PHONE_RE = re.compile(r"^\+?\d{8,15}$")
 
@@ -102,6 +113,41 @@ def _identity_score(db: Session, lead: Lead) -> int:
     return score
 
 
+def _repoint_crm_index_for_merge(
+    db: Session, org_id: str, winner_id: str, loser_id: str
+) -> None:
+    """Avoid FK violation on leads delete when CRM semantic index references loser."""
+    db.query(CrmIndexChunk).filter(
+        CrmIndexChunk.org_id == org_id,
+        CrmIndexChunk.lead_id == loser_id,
+    ).update({CrmIndexChunk.lead_id: winner_id}, synchronize_session=False)
+
+    for row in (
+        db.query(CrmIndexChunk)
+        .filter(
+            CrmIndexChunk.org_id == org_id,
+            CrmIndexChunk.entity_id == loser_id,
+            CrmIndexChunk.entity_type.in_(("lead", "conversation")),
+        )
+        .all()
+    ):
+        clash = (
+            db.query(CrmIndexChunk)
+            .filter(
+                CrmIndexChunk.org_id == org_id,
+                CrmIndexChunk.entity_type == row.entity_type,
+                CrmIndexChunk.entity_id == winner_id,
+            )
+            .first()
+        )
+        if clash:
+            db.delete(row)
+        else:
+            row.entity_id = winner_id
+            row.lead_id = winner_id
+            db.add(row)
+
+
 def pick_winner(db: Session, leads: list[Lead]) -> Lead:
     ranked = sorted(
         leads,
@@ -132,6 +178,8 @@ def merge_lead_into(db: Session, *, winner: Lead, loser: Lead) -> Lead:
     db.query(AiEvent).filter(AiEvent.org_id == org_id, AiEvent.lead_id == loser.id).update(
         {AiEvent.lead_id: winner.id}, synchronize_session=False
     )
+
+    _repoint_crm_index_for_merge(db, org_id, winner.id, loser.id)
 
     # Campaign sends: unique(campaign_id, lead_id) — drop loser rows that clash
     loser_sends = (
