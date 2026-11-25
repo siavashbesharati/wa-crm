@@ -689,6 +689,12 @@ def _chat_name_taken(
     return q.first()
 
 
+def _is_divar_peer_id(value: str | None) -> bool:
+    from app.services.lead_identity import is_divar_peer_id as _is_divar
+
+    return _is_divar(value)
+
+
 def _safe_fill_link_ids(
     db: Session,
     link: LeadAccountLink,
@@ -701,7 +707,10 @@ def _safe_fill_link_ids(
     """Fill missing link fields without violating UNIQUE(org, account, chat/ext)."""
     ext = (external_chat_id or "").strip() or None
     name = (chat_name or "").strip()
-    if ext and not (link.external_chat_id or "").strip():
+    if ext and _is_divar_peer_id(ext):
+        # Divar conversation id must stay on the account link for outbound send
+        link.external_chat_id = ext
+    elif ext and not (link.external_chat_id or "").strip():
         if not _ext_id_taken(
             db, org_id=org_id, account_id=account_id, external_chat_id=ext, exclude_link_id=link.id
         ):
@@ -830,8 +839,10 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
 
         # Bale user ids are not mobiles — never rewrite them to @s.whatsapp.net
         phone = try_normalize_ir_mobile(phone or "") or None
+    elif source_channel == "divar" or _is_divar_peer_id(external_chat_id):
+        pass  # Divar ingest always carries conversation UUID — keep it
     else:
-        # Prefer stable PN jid as external_chat_id when phone is known
+        # Prefer stable PN jid as external_chat_id when phone is known (WhatsApp)
         preferred = prefer_pn_external(phone, external_chat_id, wa_lid or None)
         if preferred:
             external_chat_id = preferred
@@ -1070,6 +1081,7 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
                     external_chat_id=external_chat_id,
                     wa_lid=wa_lid or None,
                     chat_name=chat_name,
+                    source_channel=source_channel,
                 )
         db.add(lead)
 
@@ -1117,10 +1129,16 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
     from app.services.lead_identity import merge_if_phone_collision, sync_lead_contact_channels
     from app.services.phone import try_normalize_ir_mobile
 
+    from app.services.lead_identity import heal_divar_peer_ids
+
+    if source_channel == "divar":
+        heal_divar_peer_ids(db, org_id, lead, incoming_ext=external_chat_id)
     if not ingest_group and try_normalize_ir_mobile(lead.phone or ""):
         lead = merge_if_phone_collision(db, org_id, lead)
     else:
         sync_lead_contact_channels(db, org_id, lead)
+    if source_channel == "divar":
+        heal_divar_peer_ids(db, org_id, lead, incoming_ext=external_chat_id)
     return lead
 
 

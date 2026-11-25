@@ -320,9 +320,13 @@ def handle_auto_reply(payload: dict) -> dict:
         account_id = msg.account_id or link.account_id
         target = _outbound_target(lead, link)
         from app.models import ChannelAccount
+        from app.services.lead_identity import heal_divar_peer_ids
         from app.services.wa_jid import channel_type_label, resolve_target_jid
 
         acc = db.get(ChannelAccount, account_id)
+        if channel_type_label(acc) == "divar":
+            heal_divar_peer_ids(db, org.id, lead)
+            db.flush()
         reply = result["reply"]
         job = OutboundJob(
             org_id=org.id,

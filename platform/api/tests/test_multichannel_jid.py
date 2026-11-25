@@ -43,6 +43,18 @@ class TestMultichannelJid(unittest.TestCase):
             "bale:user:381966434",
         )
 
+    def test_divar_ignores_wa_jid_on_lead_row(self):
+        lead = _lead(
+            source_channel="divar",
+            external_chat_id="09195410188@s.whatsapp.net",
+            phone="09195410188",
+        )
+        divar_id = "cf3a3890-c597-4986-883f-b279dd718e4a"
+        self.assertEqual(
+            resolve_target_jid(lead, _link(divar_id), account_channel="divar"),
+            divar_id,
+        )
+
     def test_bale_not_inferred_from_lead_when_divar_account(self):
         lead = _lead(source_channel="divar", external_chat_id="bale:user:1")
         self.assertEqual(

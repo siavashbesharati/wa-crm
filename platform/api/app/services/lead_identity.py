@@ -445,6 +445,50 @@ def find_leads_by_mobile(db: Session, org_id: str, phone: str) -> list[Lead]:
     return out
 
 
+def heal_divar_peer_ids(
+    db: Session,
+    org_id: str,
+    lead: Lead,
+    *,
+    incoming_ext: str | None = None,
+) -> bool:
+    """Restore Divar conversation UUID on link/lead after WA identity rewrite."""
+    from app.models import ChannelAccount, ChannelType
+
+    changed = False
+    divar_ext = ""
+    for cand in (incoming_ext, lead.external_chat_id):
+        t = (cand or "").strip()
+        if is_divar_peer_id(t):
+            divar_ext = t
+            break
+    rows = (
+        db.query(LeadAccountLink, ChannelAccount)
+        .join(ChannelAccount, ChannelAccount.id == LeadAccountLink.account_id)
+        .filter(LeadAccountLink.org_id == org_id, LeadAccountLink.lead_id == lead.id)
+        .all()
+    )
+    for link, acc in rows:
+        ch = acc.channel.value if isinstance(acc.channel, ChannelType) else str(acc.channel or "")
+        if ch != "divar":
+            continue
+        lext = (link.external_chat_id or "").strip()
+        if is_divar_peer_id(lext):
+            divar_ext = divar_ext or lext
+        elif is_divar_peer_id(incoming_ext) and (incoming_ext or "").strip():
+            link.external_chat_id = (incoming_ext or "").strip()
+            db.add(link)
+            divar_ext = (incoming_ext or "").strip()
+            changed = True
+    if not divar_ext:
+        return changed
+    cur = (lead.external_chat_id or "").strip()
+    if not is_divar_peer_id(cur) or is_pn_jid(cur):
+        lead.external_chat_id = divar_ext
+        changed = True
+    return changed
+
+
 def heal_lead_row_external_id(lead: Lead) -> bool:
     """When a lead spans multiple channels, keep WA PN/LID on the row — not Bale/Divar ids."""
     meta = dict(lead.ai_meta or {}) if isinstance(lead.ai_meta, dict) else {}
@@ -491,6 +535,8 @@ def sync_lead_contact_channels(db: Session, org_id: str, lead: Lead) -> None:
     meta["contact_channels"] = sorted(channels)
     lead.ai_meta = meta
     heal_lead_row_external_id(lead)
+    if "divar" in channels:
+        heal_divar_peer_ids(db, org_id, lead)
     lead.updated_at = datetime.utcnow()
     db.add(lead)
 
@@ -516,6 +562,31 @@ def merge_if_phone_collision(db: Session, org_id: str, lead: Lead) -> Lead:
     return winner
 
 
+def apply_divar_identity(
+    lead: Lead,
+    *,
+    phone: str | None,
+    external_chat_id: str | None,
+    chat_name: str | None = None,
+) -> None:
+    """Keep Divar conversation UUID on the lead row — never a WhatsApp PN JID."""
+    from app.services.phone import try_normalize_ir_mobile
+
+    ext = (external_chat_id or "").strip()
+    if is_divar_peer_id(ext):
+        cur = (lead.external_chat_id or "").strip()
+        if not cur or is_divar_peer_id(cur) or cur.endswith("@s.whatsapp.net") or cur.endswith("@c.us"):
+            lead.external_chat_id = ext
+    if phone and looks_like_phone(phone):
+        digits = re.sub(r"\D", "", phone)
+        if looks_like_phone(digits):
+            lead.phone = try_normalize_ir_mobile(digits) or digits
+    elif phone and looks_like_phone(lead.phone or ""):
+        pass
+    if chat_name and not is_opaque_wa_name(chat_name) and is_opaque_wa_name(lead.name):
+        lead.name = chat_name[:200]
+
+
 def apply_wa_identity(
     lead: Lead,
     *,
@@ -523,8 +594,19 @@ def apply_wa_identity(
     external_chat_id: str | None,
     wa_lid: str | None,
     chat_name: str | None = None,
+    source_channel: str | None = None,
 ) -> None:
     """Upgrade lead fields toward PN + store LID."""
+    ch = (source_channel or lead.source_channel or "").strip().lower()
+    ext_in = (external_chat_id or "").strip()
+    if ch == "divar" or is_divar_peer_id(ext_in) or is_divar_peer_id(getattr(lead, "external_chat_id", None)):
+        apply_divar_identity(
+            lead,
+            phone=phone,
+            external_chat_id=external_chat_id,
+            chat_name=chat_name,
+        )
+        return
     if (external_chat_id or "").startswith("bale:") or (lead.external_chat_id or "").startswith("bale:"):
         from app.services.bale_identity import heal_bale_lead, is_opaque_bale_name
 
@@ -540,7 +622,9 @@ def apply_wa_identity(
     preferred = prefer_pn_external(phone, external_chat_id, lid or None)
     if preferred:
         cur = (lead.external_chat_id or "").strip()
-        if not cur or is_lid_jid(cur) or (is_pn_jid(preferred) and not is_pn_jid(cur)):
+        if is_divar_peer_id(cur) or is_divar_peer_id(external_chat_id):
+            pass
+        elif not cur or is_lid_jid(cur) or (is_pn_jid(preferred) and not is_pn_jid(cur)):
             lead.external_chat_id = preferred
     if phone and looks_like_phone(phone):
         digits = re.sub(r"\D", "", phone)
