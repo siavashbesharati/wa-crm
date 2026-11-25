@@ -15,6 +15,8 @@ from app.deps import AuthContext, get_auth, require_roles
 from app.models import (
     AiEvent,
     CampaignSend,
+    ChannelAccount,
+    ChannelType,
     CrmIndexChunk,
     Lead,
     LeadAccountLink,
@@ -97,11 +99,41 @@ def _heal_lead_phone_vs_contact_id(lead: Lead) -> bool:
     return changed
 
 
-def _to_out(lead: Lead) -> LeadOut:
+def _lead_channel_links(db: Session, org_id: str, lead_id: str) -> list[dict]:
+    rows = (
+        db.query(LeadAccountLink, ChannelAccount)
+        .join(ChannelAccount, ChannelAccount.id == LeadAccountLink.account_id)
+        .filter(LeadAccountLink.org_id == org_id, LeadAccountLink.lead_id == lead_id)
+        .all()
+    )
+    out: list[dict] = []
+    for link, acc in rows:
+        ch = acc.channel.value if isinstance(acc.channel, ChannelType) else str(acc.channel or "")
+        out.append(
+            {
+                "account_id": link.account_id,
+                "channel": (ch or "").strip().lower(),
+                "external_chat_id": link.external_chat_id,
+                "account_label": (acc.label or "").strip(),
+            }
+        )
+    return out
+
+
+def _to_out(lead: Lead, db: Session | None = None, org_id: str | None = None) -> LeadOut:
     _heal_lead_phone_vs_contact_id(lead)
     from app.services.bale_identity import heal_bale_lead
+    from app.services.lead_identity import heal_lead_row_external_id, sync_lead_contact_channels
 
     heal_bale_lead(lead)
+    if db is not None and org_id:
+        sync_lead_contact_channels(db, org_id, lead)
+        heal_lead_row_external_id(lead)
+    meta = dict(getattr(lead, "ai_meta", None) or {})
+    contact_channels = list(meta.get("contact_channels") or [])
+    if not contact_channels and lead.source_channel:
+        contact_channels = [str(lead.source_channel).strip().lower()]
+    links = _lead_channel_links(db, org_id, lead.id) if db is not None and org_id else []
     return LeadOut(
         id=lead.id,
         name=lead.name,
@@ -118,6 +150,8 @@ def _to_out(lead: Lead) -> LeadOut:
         wa_lid=getattr(lead, "wa_lid", None) or "",
         post_token=lead.post_token or "",
         source_channel=lead.source_channel or "",
+        contact_channels=contact_channels,
+        channel_links=links,
         chat_type=lead.chat_type,
         stage=lead.stage,
         board_order=int(getattr(lead, "board_order", 0) or 0),
@@ -281,7 +315,7 @@ def list_leads(
             healed = True
     if healed:
         db.commit()
-    return [_to_out(r) for r in rows]
+    return [_to_out(r, db, auth.org.id) for r in rows]
 
 
 @router.post("/merge-wa-duplicates")
@@ -498,7 +532,7 @@ def create_lead(body: LeadIn, auth: AuthContext = Depends(get_auth), db: Session
         enqueue_lead_refresh(auth.org.id, lead.id)
     except Exception:  # noqa: BLE001
         pass
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.patch("/{lead_id}", response_model=LeadOut)
@@ -562,7 +596,7 @@ def patch_lead(
         enqueue_lead_refresh(auth.org.id, lead.id)
     except Exception:  # noqa: BLE001
         pass
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.post("/board-order")
@@ -656,7 +690,7 @@ def get_lead(
     )
     if not lead:
         raise HTTPException(status_code=404, detail="مخاطب یافت نشد")
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.get("/{lead_id}/avatar")
@@ -700,7 +734,7 @@ async def upload_lead_avatar(
     db.add(lead)
     db.commit()
     db.refresh(lead)
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.delete("/{lead_id}/avatar", response_model=LeadOut)
@@ -719,7 +753,7 @@ def delete_lead_avatar(
     db.add(lead)
     db.commit()
     db.refresh(lead)
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.post("/{lead_id}/assign", response_model=LeadOut)
@@ -739,7 +773,7 @@ def assign_lead(
     db.add(lead)
     db.commit()
     db.refresh(lead)
-    return _to_out(lead)
+    return _to_out(lead, db, auth.org.id)
 
 
 @router.get("/{lead_id}/tasks", response_model=list[TaskOut])

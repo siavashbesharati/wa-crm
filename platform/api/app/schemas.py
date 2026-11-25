@@ -298,6 +298,13 @@ class LeadIn(BaseModel):
         return _coerce_exact_date(value)
 
 
+class LeadChannelLinkOut(BaseModel):
+    account_id: str
+    channel: str = ""
+    external_chat_id: str | None = None
+    account_label: str = ""
+
+
 class LeadOut(BaseModel):
     id: str
     name: str
@@ -314,6 +321,8 @@ class LeadOut(BaseModel):
     wa_lid: str = ""
     post_token: str = ""
     source_channel: str = ""
+    contact_channels: list[str] = Field(default_factory=list)
+    channel_links: list[LeadChannelLinkOut] = Field(default_factory=list)
     chat_type: str
     stage: str
     board_order: int = 0

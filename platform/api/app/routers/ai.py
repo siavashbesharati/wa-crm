@@ -577,14 +577,16 @@ def run_auto_reply_for_lead(
     )
     target = _outbound_target(lead, link)
 
-    from app.services.wa_jid import resolve_target_jid
+    from app.models import ChannelAccount
+    from app.services.wa_jid import channel_type_label, resolve_target_jid
 
+    acc = db.get(ChannelAccount, account_id)
     job = OutboundJob(
         org_id=auth.org.id,
         account_id=account_id,
         lead_id=lead_id,
         target_name=target,
-        target_jid=resolve_target_jid(lead, link),
+        target_jid=resolve_target_jid(lead, link, account_channel=channel_type_label(acc)),
         body=result["reply"],
         sender_type=SenderType.ai,
         created_by_id=auth.user.id,

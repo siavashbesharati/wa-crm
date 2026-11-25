@@ -20,6 +20,8 @@ export type Lead = {
   wa_lid?: string;
   post_token?: string;
   source_channel?: string;
+  contact_channels?: string[];
+  channel_links?: LeadChannelLink[];
   chat_type?: string;
   stage: string;
   board_order?: number;
@@ -43,6 +45,13 @@ export type Lead = {
   };
   assignee_id: string | null;
   bot_paused?: boolean;
+};
+
+export type LeadChannelLink = {
+  account_id: string;
+  channel?: string;
+  external_chat_id?: string | null;
+  account_label?: string;
 };
 
 /** Minimal lead shape used by lazy contact pickers. */
@@ -128,7 +137,37 @@ export function leadPhone(l: { phone?: string }) {
   return p;
 }
 
+export function leadContactChannels(l: {
+  source_channel?: string;
+  contact_channels?: string[];
+  ai_meta?: { contact_channels?: string[] };
+  channel_links?: LeadChannelLink[];
+}): string[] {
+  const fromRow = (l.contact_channels || []).map((c) => c.trim().toLowerCase()).filter(Boolean);
+  if (fromRow.length) return fromRow;
+  const fromMeta = (l.ai_meta?.contact_channels || [])
+    .map((c) => String(c).trim().toLowerCase())
+    .filter(Boolean);
+  if (fromMeta.length) return fromMeta;
+  const fromLinks = (l.channel_links || [])
+    .map((x) => (x.channel || "").trim().toLowerCase())
+    .filter(Boolean);
+  if (fromLinks.length) return [...new Set(fromLinks)];
+  const sc = (l.source_channel || "").trim().toLowerCase();
+  return sc ? [sc] : [];
+}
+
+export function leadSourceLabelsFa(l: Parameters<typeof leadContactChannels>[0]): string {
+  const channels = leadContactChannels(l);
+  if (!channels.length) return "";
+  return channels.map((c) => LEAD_SOURCE_LABELS[c] || c).join("، ");
+}
+
 export function leadContactId(l: Lead) {
+  const links = l.channel_links || [];
+  if (links.length === 1 && (links[0].external_chat_id || "").trim()) {
+    return (links[0].external_chat_id || "").trim();
+  }
   const lid = (l.wa_lid || "").trim();
   const ext = (l.external_chat_id || "").trim();
   const p = (l.phone || "").trim();

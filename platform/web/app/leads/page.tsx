@@ -26,6 +26,7 @@ import {
   LeadAvatar,
   leadPhone,
   leadContactId,
+  leadContactChannels,
   leadDisplayName,
   LtrText,
   tasksByTagHref,
@@ -501,7 +502,17 @@ export default function LeadsPage() {
                                 </LtrText>
                               </td>
                               <td>
-                                {l.source_channel ? (
+                                {leadContactChannels(l).length ? (
+                                  leadContactChannels(l).map((ch) =>
+                                    CHANNEL_LABELS[ch] ? (
+                                      <ChannelBadge key={ch} channel={ch} />
+                                    ) : (
+                                      <span key={ch} className="muted-cell">
+                                        {LEAD_SOURCE_LABELS[ch] || ch}
+                                      </span>
+                                    )
+                                  )
+                                ) : l.source_channel ? (
                                   CHANNEL_LABELS[l.source_channel] ? (
                                     <ChannelBadge channel={l.source_channel} />
                                   ) : (

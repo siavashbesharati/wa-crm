@@ -319,15 +319,19 @@ def handle_auto_reply(payload: dict) -> dict:
 
         account_id = msg.account_id or link.account_id
         target = _outbound_target(lead, link)
-        from app.services.wa_jid import resolve_target_jid
+        from app.models import ChannelAccount
+        from app.services.wa_jid import channel_type_label, resolve_target_jid
 
+        acc = db.get(ChannelAccount, account_id)
         reply = result["reply"]
         job = OutboundJob(
             org_id=org.id,
             account_id=account_id,
             lead_id=lead.id,
             target_name=target,
-            target_jid=resolve_target_jid(lead, link),
+            target_jid=resolve_target_jid(
+                lead, link, account_channel=channel_type_label(acc)
+            ),
             body=reply,
             sender_type=SenderType.ai,
             status=OutboundStatus.queued,
@@ -528,7 +532,7 @@ def handle_campaign_send(payload: dict) -> dict:
             SenderType,
         )
         from app.services.queue import enqueue
-        from app.services.wa_jid import resolve_outbound_target, resolve_target_jid
+        from app.services.wa_jid import channel_type_label, resolve_outbound_target, resolve_target_jid
         from app.services.policy_gates import within_business_hours
 
         camp = db.get(Campaign, campaign_id)
@@ -613,6 +617,7 @@ def handle_campaign_send(payload: dict) -> dict:
                     .first()
                 )
             account_id = (link.account_id if link else None) or acc.id
+            job_acc = db.get(ChannelAccount, account_id)
             target = resolve_outbound_target(lead, link)
             body = render_campaign_body(body_tpl, lead)
             job = OutboundJob(
@@ -620,7 +625,9 @@ def handle_campaign_send(payload: dict) -> dict:
                 account_id=account_id,
                 lead_id=lead.id,
                 target_name=target,
-                target_jid=resolve_target_jid(lead, link),
+                target_jid=resolve_target_jid(
+                    lead, link, account_channel=channel_type_label(job_acc)
+                ),
                 body=body,
                 sender_type=SenderType.agent,
                 created_by_id=camp.created_by_id,

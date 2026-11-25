@@ -13,6 +13,7 @@ import {
   leadHref,
   leadDisplayName,
   leadPhone,
+  leadContactChannels,
   tagLabel,
   SENTIMENT_LABELS_FA,
   type CrmTask,
@@ -35,6 +36,7 @@ type Thread = {
     phone: string;
     stage: string;
     source_channel?: string;
+    contact_channels?: string[];
     external_chat_id?: string | null;
     tags?: string[];
     lead_score?: number;
@@ -47,8 +49,19 @@ type Thread = {
       escalation?: boolean;
     };
   };
-  accounts: { account_id: string; chat_name: string }[];
-  last_message: { body: string; direction: string; created_at: string } | null;
+  accounts: {
+    account_id: string;
+    chat_name: string;
+    external_chat_id?: string | null;
+    channel?: string;
+    account_label?: string;
+  }[];
+  last_message: {
+    body: string;
+    direction: string;
+    created_at: string;
+    account_id?: string;
+  } | null;
 };
 
 function threadLead(t: Thread): Lead {
@@ -59,6 +72,13 @@ function threadLead(t: Thread): Lead {
     group_id: "",
     external_chat_id: t.lead.external_chat_id,
     source_channel: t.lead.source_channel,
+    contact_channels: t.lead.contact_channels,
+    channel_links: t.accounts.map((a) => ({
+      account_id: a.account_id,
+      channel: a.channel,
+      external_chat_id: a.external_chat_id,
+      account_label: a.account_label
+    })),
     stage: t.lead.stage,
     tags: t.lead.tags || [],
     notes: t.lead.notes || "",
@@ -68,6 +88,7 @@ function threadLead(t: Thread): Lead {
 
 type Message = {
   id: string;
+  account_id?: string;
   body: string;
   direction: string;
   sender_type: string;
@@ -86,8 +107,26 @@ type SuggestDraft = {
   sources: string[];
 };
 
+function threadChannels(t: Thread): string[] {
+  const fromLead = leadContactChannels(threadLead(t));
+  if (fromLead.length) return fromLead;
+  return (t.accounts || [])
+    .map((a) => (a.channel || "").trim().toLowerCase())
+    .filter(Boolean);
+}
+
 function channelOf(t: Thread) {
-  return (t.lead.source_channel || "").toLowerCase();
+  return threadChannels(t)[0] || "";
+}
+
+function pickAccountId(t: Thread, msgs?: Message[]): string | null {
+  const accounts = t.accounts || [];
+  if (!accounts.length) return null;
+  const fromMsg = [...(msgs || [])].reverse().find((m) => m.account_id)?.account_id;
+  if (fromMsg && accounts.some((a) => a.account_id === fromMsg)) return fromMsg;
+  const fromLast = t.last_message?.account_id;
+  if (fromLast && accounts.some((a) => a.account_id === fromLast)) return fromLast;
+  return accounts[0].account_id;
 }
 
 function formatTime(iso?: string) {
@@ -239,6 +278,7 @@ export default function InboxPage() {
   const searchParams = useSearchParams();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [active, setActive] = useState<Thread | null>(null);
+  const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -363,7 +403,7 @@ export default function InboxPage() {
     const needle = q.trim().toLowerCase();
     return threads.filter((t) => {
       const ch = channelOf(t);
-      if (channelFilter !== "all" && ch !== channelFilter) return false;
+      if (channelFilter !== "all" && !threadChannels(t).includes(channelFilter)) return false;
       if (!needle) return true;
       return (
         leadDisplayName(threadLead(t)).toLowerCase().includes(needle) ||
@@ -393,14 +433,17 @@ export default function InboxPage() {
       setTypingKind("");
     }
     try {
-      setMessages(await api<Message[]>(`/messages/inbox?lead_id=${t.lead.id}`));
+      const msgs = await api<Message[]>(`/messages/inbox?lead_id=${t.lead.id}`);
+      setMessages(msgs);
+      const accountId = pickAccountId(t, msgs);
+      setActiveAccountId(accountId);
       // Subscribe so we receive their composing / online updates
-      if (!opts?.quiet && t.accounts[0]?.account_id) {
+      if (!opts?.quiet && accountId) {
         void api("/messages/presence/subscribe", {
           method: "POST",
           body: JSON.stringify({
             lead_id: t.lead.id,
-            account_id: t.accounts[0].account_id
+            account_id: accountId
           })
         }).catch(() => undefined);
       }
@@ -468,8 +511,8 @@ export default function InboxPage() {
   }
 
   function broadcastOwnTyping(state: "composing" | "paused") {
-    if (!active?.lead.id || !active.accounts[0]?.account_id) return;
-    const accountId = active.accounts[0].account_id;
+    if (!active?.lead.id || !activeAccountId) return;
+    const accountId = activeAccountId;
     const leadId = active.lead.id;
     void api("/messages/typing", {
       method: "POST",
@@ -545,7 +588,7 @@ export default function InboxPage() {
 
   async function send() {
     if (!active || !text.trim()) return;
-    if (!active.accounts[0]) {
+    if (!activeAccountId) {
       toast.push("اکانت کانال برای این گفتگو موجود نیست", "err");
       return;
     }
@@ -558,7 +601,7 @@ export default function InboxPage() {
         api("/messages/send", {
           method: "POST",
           body: JSON.stringify({
-            account_id: active.accounts[0].account_id,
+            account_id: activeAccountId,
             lead_id: active.lead.id,
             target_name: leadDisplayName(threadLead(active)),
             body,
@@ -741,7 +784,13 @@ export default function InboxPage() {
                             {t.last_message?.direction === "outbound" ? "شما: " : ""}
                             {t.last_message?.body || "بدون پیام"}
                           </span>
-                          <ChannelBadge channel={ch} />
+                          <span className="chat-row-channels">
+                            {(threadChannels(t).length ? threadChannels(t) : ch ? [ch] : []).map(
+                              (c) => (
+                                <ChannelBadge key={c} channel={c} />
+                              )
+                            )}
+                          </span>
                         </span>
                       </span>
                     </button>
@@ -779,7 +828,11 @@ export default function InboxPage() {
                       {leadDisplayName(threadLead(active))}
                     </Link>
                     <div className="chat-head-sub">
-                      <ChannelBadge channel={channelOf(active)} />
+                      <span className="chat-head-channels">
+                        {threadChannels(active).map((c) => (
+                          <ChannelBadge key={c} channel={c} />
+                        ))}
+                      </span>
                       {leadPhone(threadLead(active)) ? (
                         <span dir="ltr">{leadPhone(threadLead(active))}</span>
                       ) : null}

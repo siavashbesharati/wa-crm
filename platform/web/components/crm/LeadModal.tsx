@@ -15,6 +15,8 @@ import {
   STAGE_DOT,
   leadPhone,
   leadContactId,
+  leadContactChannels,
+  leadSourceLabelsFa,
   leadDisplayName,
   LEAD_SOURCE_LABELS,
   LtrText,
@@ -65,13 +67,13 @@ function LeadDetailView({
 }) {
   const phone = leadPhone(lead);
   const contactId = leadContactId(lead);
+  const contactChannels = leadContactChannels(lead);
+  const channelLinks = lead.channel_links || [];
   const isGroup = lead.chat_type === "group";
   const email = (lead.email || "").trim();
   const birthdateLabel = lead.birthdate ? formatJalali(lead.birthdate) : "";
   const location = (lead.city || "").trim();
-  const sourceLabel = lead.source_channel
-    ? LEAD_SOURCE_LABELS[lead.source_channel] || lead.source_channel
-    : "";
+  const sourceLabel = leadSourceLabelsFa(lead);
   const hasLeadProfile = !!(
     sourceLabel ||
     email ||
@@ -113,6 +115,8 @@ function LeadDetailView({
     .join("\n");
 
   const identityValue = isGroup ? lead.group_id || "—" : contactId || "—";
+  const multiIds =
+    !isGroup && channelLinks.filter((x) => (x.external_chat_id || "").trim()).length >= 2;
 
   return (
     <div className="lead-modal-view">
@@ -132,7 +136,11 @@ function LeadDetailView({
               <span className={`stage-dot ${STAGE_DOT[lead.stage] || "new"}`} />
               {lead.stage || "—"}
             </span>
-            {lead.source_channel ? <ChannelBadge channel={lead.source_channel} /> : null}
+            {contactChannels.length
+              ? contactChannels.map((ch) => <ChannelBadge key={ch} channel={ch} />)
+              : lead.source_channel
+                ? <ChannelBadge channel={lead.source_channel} />
+                : null}
             <Badge tone={isGroup ? "accent" : "default"}>
               {isGroup ? "گروه" : "مخاطب"}
             </Badge>
@@ -164,12 +172,28 @@ function LeadDetailView({
               <LtrText className="lead-fact-ltr">{phone || "—"}</LtrText>
             </dd>
           </div>
-          <div className="lead-fact">
-            <dt>{isGroup ? "شناسه گروه" : "شناسه مخاطب"}</dt>
-            <dd>
-              <LtrText className="lead-fact-ltr">{identityValue}</LtrText>
-            </dd>
-          </div>
+          {multiIds ? (
+            channelLinks
+              .filter((x) => (x.external_chat_id || "").trim())
+              .map((x) => (
+                <div className="lead-fact" key={`${x.account_id}:${x.external_chat_id}`}>
+                  <dt>
+                    شناسه{" "}
+                    {x.channel ? LEAD_SOURCE_LABELS[x.channel] || x.channel : "کانال"}
+                  </dt>
+                  <dd>
+                    <LtrText className="lead-fact-ltr">{x.external_chat_id || "—"}</LtrText>
+                  </dd>
+                </div>
+              ))
+          ) : (
+            <div className="lead-fact">
+              <dt>{isGroup ? "شناسه گروه" : "شناسه مخاطب"}</dt>
+              <dd>
+                <LtrText className="lead-fact-ltr">{identityValue}</LtrText>
+              </dd>
+            </div>
+          )}
           <div className="lead-fact">
             <dt>ربات</dt>
             <dd className={lead.bot_paused ? "lead-fact-warn" : undefined}>

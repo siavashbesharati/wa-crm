@@ -155,14 +155,17 @@ def _queue_bot_command_ack(
         target = (target_name or "").strip() or _outbound_target(lead, link)
         if not target:
             return ""
-        from app.services.wa_jid import resolve_target_jid
+        from app.services.wa_jid import channel_type_label, resolve_target_jid
 
+        acc = db.get(ChannelAccount, account_id)
         job = OutboundJob(
             org_id=org_id,
             account_id=account_id,
             lead_id=lead_id,
             target_name=target,
-            target_jid=resolve_target_jid(lead, link),
+            target_jid=resolve_target_jid(
+                lead, link, account_channel=channel_type_label(acc)
+            ),
             body=body,
             sender_type=SenderType.system,
             status=OutboundStatus.queued,
@@ -1239,7 +1242,7 @@ def _wa_link_and_jid(
     lead_id: str,
     account_id: str | None = None,
 ) -> tuple[Lead, ChannelAccount, LeadAccountLink | None, str]:
-    from app.services.wa_jid import resolve_target_jid
+    from app.services.wa_jid import channel_type_label, resolve_target_jid
 
     lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == org_id).first()
     if not lead:
@@ -1269,7 +1272,7 @@ def _wa_link_and_jid(
     if not acc:
         raise HTTPException(status_code=404, detail="اکانت واتساپ یافت نشد")
 
-    jid = resolve_target_jid(lead, link)
+    jid = resolve_target_jid(lead, link, account_channel=channel_type_label(acc))
     if not jid:
         raise HTTPException(status_code=400, detail="شناسه چت واتساپ موجود نیست")
     return lead, acc, link, jid
@@ -1374,8 +1377,14 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
 
     out = []
     healed = False
+    from app.services.lead_identity import heal_lead_row_external_id, sync_lead_contact_channels
+
     for lead in leads:
         if heal_bale_lead(lead):
+            db.add(lead)
+            healed = True
+        sync_lead_contact_channels(db, auth.org.id, lead)
+        if heal_lead_row_external_id(lead):
             db.add(lead)
             healed = True
         last = (
@@ -1479,7 +1488,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
     if not acc:
         raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
 
-    from app.services.wa_jid import resolve_target_jid
+    from app.services.wa_jid import channel_type_label, resolve_target_jid
 
     link = None
     lead = None
@@ -1496,7 +1505,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
                 .first()
             )
 
-    target_jid = resolve_target_jid(lead, link)
+    target_jid = resolve_target_jid(lead, link, account_channel=channel_type_label(acc))
     job = OutboundJob(
         org_id=auth.org.id,
         account_id=body.account_id,

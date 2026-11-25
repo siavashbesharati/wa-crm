@@ -223,8 +223,10 @@ def handle_follow_up_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         return {"status": "skipped", "reason": "no_account_link"}
     account_id = account_id or link.account_id
 
-    from app.services.wa_jid import resolve_outbound_target, resolve_target_jid
+    from app.models import ChannelAccount
+    from app.services.wa_jid import channel_type_label, resolve_outbound_target, resolve_target_jid
 
+    acc = db.get(ChannelAccount, account_id)
     body = _compose_follow_up_text(
         db,
         org_id=org_id,
@@ -238,7 +240,7 @@ def handle_follow_up_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         account_id=account_id,
         lead_id=lead_id,
         target_name=target,
-        target_jid=resolve_target_jid(lead, link),
+        target_jid=resolve_target_jid(lead, link, account_channel=channel_type_label(acc)),
         body=body,
         sender_type=SenderType.ai,
         status=OutboundStatus.queued,

@@ -289,14 +289,22 @@ def merge_lead_into(db: Session, *, winner: Lead, loser: Lead) -> Lead:
         winner.name = loser.name
     lose_ext = (loser.external_chat_id or "").strip()
     win_ext = (winner.external_chat_id or "").strip()
+    lose_is_channel = lose_ext.startswith("bale:") or is_divar_peer_id(lose_ext)
+    win_is_channel = win_ext.startswith("bale:") or is_divar_peer_id(win_ext)
+
     if lose_ext and not is_lid_jid(lose_ext):
         if not win_ext or is_lid_jid(win_ext):
-            winner.external_chat_id = lose_ext
-        elif is_pn_jid(win_ext) and (is_divar_peer_id(lose_ext) or lose_ext.startswith("bale:")):
+            if not lose_is_channel:
+                winner.external_chat_id = lose_ext
+        elif is_pn_jid(win_ext) and lose_is_channel:
             # Channel-specific ids stay on lead_account_links; keep PN on lead row
             pass
         elif win_ext.startswith("bale:") and is_pn_jid(lose_ext):
             winner.external_chat_id = lose_ext
+        elif win_is_channel and lose_is_channel:
+            # One person, two channels — do not flip Bale/Divar id on the lead row
+            pass
+    heal_lead_row_external_id(winner)
     lose_lid = normalize_lid(getattr(loser, "wa_lid", None) or "") or (
         normalize_lid(lose_ext) if is_lid_jid(lose_ext) else ""
     )
@@ -437,6 +445,30 @@ def find_leads_by_mobile(db: Session, org_id: str, phone: str) -> list[Lead]:
     return out
 
 
+def heal_lead_row_external_id(lead: Lead) -> bool:
+    """When a lead spans multiple channels, keep WA PN/LID on the row — not Bale/Divar ids."""
+    meta = dict(lead.ai_meta or {}) if isinstance(lead.ai_meta, dict) else {}
+    channels = {str(c).strip().lower() for c in (meta.get("contact_channels") or []) if c}
+    ext = (lead.external_chat_id or "").strip()
+    multi = len(channels) > 1
+    bad = ext.startswith("bale:") or is_divar_peer_id(ext)
+    if not multi and not bad:
+        return False
+    if multi and bad:
+        preferred = prefer_pn_external(lead.phone, None, getattr(lead, "wa_lid", None))
+        nxt = (preferred or "").strip()
+        if nxt and not nxt.startswith("bale:") and not is_divar_peer_id(nxt):
+            lead.external_chat_id = nxt
+            return True
+        lid = normalize_lid(getattr(lead, "wa_lid", None) or "")
+        if lid:
+            lead.external_chat_id = lid
+            return True
+        lead.external_chat_id = None
+        return True
+    return False
+
+
 def sync_lead_contact_channels(db: Session, org_id: str, lead: Lead) -> None:
     """Derive contact_channels from linked channel accounts (+ existing meta)."""
     links = (
@@ -458,6 +490,7 @@ def sync_lead_contact_channels(db: Session, org_id: str, lead: Lead) -> None:
         channels.add(str(lead.source_channel).strip().lower())
     meta["contact_channels"] = sorted(channels)
     lead.ai_meta = meta
+    heal_lead_row_external_id(lead)
     lead.updated_at = datetime.utcnow()
     db.add(lead)
 
