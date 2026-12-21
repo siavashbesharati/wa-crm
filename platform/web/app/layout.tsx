@@ -2,6 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "@majidh1/jalalidatepicker/dist/jalalidatepicker.min.css";
 import "./globals.css";
 import "@fortawesome/fontawesome-free/css/all.min.css";
+// Self-hosted Vazirmatn: the desktop exe must work offline, so the CDN link
+// below is desktop-excluded and this import carries both builds instead.
+import "vazirmatn/Vazirmatn-Variable-font-face.css";
 import Providers from "@/components/Providers";
 import Analytics from "@/components/Analytics";
 import { IS_DESKTOP } from "@/lib/build-target";
@@ -92,10 +95,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               dangerouslySetInnerHTML={{
                 __html: `window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());`
               }}
-            />
-            <link
-              href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"
-              rel="stylesheet"
             />
           </>
         )}
