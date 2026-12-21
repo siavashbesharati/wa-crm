@@ -24,6 +24,8 @@ type ReleasesOut = {
   releases: Release[];
 };
 
+const LATEST_DOWNLOAD_URL = "/api/desktop/download/latest";
+
 function sizeLabel(bytes: number) {
   if (!bytes) return "—";
   const mb = bytes / 1024 / 1024;
@@ -47,8 +49,8 @@ export default function SuperDesktopPage() {
     })();
   }, [toast]);
 
-  async function copyLink(release: Release) {
-    const url = `${window.location.origin}${release.download_url}`;
+  async function copyLink(downloadPath: string) {
+    const url = `${window.location.origin}${downloadPath}`;
     try {
       await navigator.clipboard.writeText(url);
       toast.push("لینک دانلود کپی شد", "ok");
@@ -133,7 +135,7 @@ export default function SuperDesktopPage() {
                       <a className="btn btn-sm" href={release.download_url}>
                         دانلود
                       </a>{" "}
-                      <button type="button" className="btn btn-sm" onClick={() => copyLink(release)}>
+                      <button type="button" className="btn btn-sm" onClick={() => copyLink(release.download_url)}>
                         کپی لینک
                       </button>
                     </td>
@@ -152,13 +154,13 @@ export default function SuperDesktopPage() {
             }}
           >
             <div dir="ltr" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-              <a className="btn" href={releases[0].download_url} style={{ fontWeight: 700 }}>
+              <a className="btn" href={LATEST_DOWNLOAD_URL} style={{ fontWeight: 700 }}>
                 ↓ {releases[0].filename}
               </a>
               <span style={{ opacity: 0.75 }}>
                 {sizeLabel(releases[0].size_bytes)} · {releases[0].kind === "exe" ? "تک‌فایل، دو کلیک" : "zip، باید استخراج شود"}
               </span>
-              <button type="button" className="btn btn-sm" onClick={() => copyLink(releases[0])}>
+              <button type="button" className="btn btn-sm" onClick={() => copyLink(LATEST_DOWNLOAD_URL)}>
                 کپی لینک
               </button>
             </div>

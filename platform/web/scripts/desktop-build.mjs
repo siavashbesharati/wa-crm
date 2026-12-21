@@ -1,10 +1,12 @@
-// Desktop build: stash the routes that cannot exist without a Node server, run
-// `next build` in export mode, then restore them no matter how the build failed.
+// Desktop build: stash the routes that belong to the hosted site (super-admin
+// console, blog/SEO routes), run `next build` in export mode, then restore them
+// no matter how the build failed.
 //
-// These are not broken code — they are the hosted site's SEO surface. A static export
-// cannot render a dynamic [slug] route whose slugs are unknown at build time, and it has
-// no /_next/image or streaming response to serve an RSS feed from. On a customer laptop
-// there is no public blog to index, so the routes are absent rather than server-rendered.
+// These are not broken code — they are the hosted site's admin and SEO surface. A
+// static export cannot render a dynamic [slug] route whose slugs are unknown at build
+// time, and it has no /_next/image or streaming response to serve an RSS feed from. On
+// a customer laptop there is no public blog to index and no super-admin console, so the
+// routes are absent rather than static pages.
 //
 //   node scripts/desktop-build.mjs
 //
@@ -21,10 +23,12 @@ const WEB_ROOT = realpathSync.native(path.resolve(fileURLToPath(import.meta.url)
 const STASH = path.join(WEB_ROOT, ".desktop-stash");
 
 const EXCLUDED = [
+  "app/admin",
   "app/blog",
   "app/feed.xml",
-  "app/sitemap.ts",
   "app/robots.ts",
+  "app/sitemap.ts",
+  "app/super",
 ];
 
 function nextBinary() {

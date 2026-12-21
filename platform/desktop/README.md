@@ -119,7 +119,7 @@ first real run is a one-command test on any Windows 10/11 machine.
 | installer, updater UI, tray/Tauri shell | the one-line install is enough to test with a real customer | §6 |
 | Vazirmatn self-hosted | the export drops the jsdelivr `<link>`; Windows falls back to Tahoma | — |
 
-The `/super` admin panel and the marketing pages are still exported. `/super` is not part of the
-desktop product (desktop login always resolves to the local owner), and both add weight and confuse
-the product; pruning `/super` by route list belongs with the blog exclusion already in
-`platform/web/scripts/desktop-build.mjs`.
+The `/super` admin panel is hosted-only: `desktop-build.mjs` stashes it (along with the legacy
+`/admin` redirect) before the static export, so the desktop exe has no super-admin route and the
+desktop API does not mount `/api/admin`. The marketing pages are still exported and add weight;
+pruning them belongs with the hosted-route exclusion in `platform/web/scripts/desktop-build.mjs`.

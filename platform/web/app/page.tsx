@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api, getPlatformSession, getSession } from "@/lib/api";
+import { IS_DESKTOP } from "@/lib/build-target";
 
 const ME_TIMEOUT_MS = 4000;
 
@@ -30,7 +31,7 @@ export default function Home() {
         if (!cancelled) router.replace("/home");
         return;
       }
-      if (getPlatformSession()) {
+      if (!IS_DESKTOP && getPlatformSession()) {
         if (!cancelled) router.replace("/super/businesses");
         return;
       }

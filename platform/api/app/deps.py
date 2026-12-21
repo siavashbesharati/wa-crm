@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import MemberRole, Membership, Organization, User
 from app.plans import plan_limits
@@ -83,6 +84,8 @@ def get_super_auth(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> SuperAuthContext:
+    if get_settings().is_desktop:
+        raise HTTPException(status_code=404, detail="Not Found")
     payload = _bearer_payload(authorization)
     if payload.get("scope") != "platform" or payload.get("role") != "super_admin":
         raise HTTPException(status_code=403, detail="فقط سوپر ادمین")

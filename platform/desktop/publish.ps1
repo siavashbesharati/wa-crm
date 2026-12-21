@@ -55,7 +55,7 @@ try {
     } elseif ($LASTEXITCODE -ne 0) { throw 'Cannot inspect staged changes' }
     Run git @('push', 'origin', $Branch)
     if (-not $SkipServer) {
-        Run ssh @($Server, "set -eu; cd '$ServerRepo'; test -z `"`$(git status --porcelain)`"; git pull --ff-only origin '$Branch'; bash platform/desktop/fetch-release.sh; docker compose build api; docker compose up -d --no-deps api")
+        Run ssh @($Server, "set -eu; cd '$ServerRepo'; test -z `"`$(git status --porcelain)`"; git pull --ff-only origin '$Branch'; bash platform/desktop/fetch-release.sh; docker compose build api web; docker compose up -d --no-deps api web")
     }
     Write-Host "Published $($exe.Name)" -ForegroundColor Green
     Write-Host 'Download: https://bidar-app.ir/api/desktop/download/latest'

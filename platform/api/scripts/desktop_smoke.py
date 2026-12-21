@@ -153,6 +153,12 @@ def identity_checks(c, settings) -> str | None:
             r.status_code in (404, 405),
             str(r.status_code),
         )
+        r = c.get("/api/admin/me")
+        check(
+            "super-admin API absent in desktop edition",
+            r.status_code == 404,
+            str(r.status_code),
+        )
         r = c.post("/api/router/otp/request", json={"phone": "09121110000"})
         check(
             "hosted router endpoints are absent in desktop edition",

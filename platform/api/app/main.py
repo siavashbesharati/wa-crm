@@ -154,7 +154,6 @@ app.add_middleware(
 )
 
 ROUTERS = [
-    admin.router,
     auth.router,
     avatars.router,
     orgs.router,
@@ -179,6 +178,9 @@ ROUTERS = [
     blog.router,
     router_gateway.router,
 ]
+# Super-admin API belongs to the hosted deployment only.
+if not settings.is_desktop:
+    ROUTERS.insert(0, admin.router)
 
 
 def _mount_routers() -> None:
