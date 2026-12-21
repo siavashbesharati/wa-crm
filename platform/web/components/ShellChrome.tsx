@@ -3,7 +3,15 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { clearSession, getSession, logoutOrg, ORG_KEY, isNetworkErrorMessage, mediaUrl } from "@/lib/api";
+import {
+  clearSession,
+  getSession,
+  logoutOrg,
+  ORG_KEY,
+  isNetworkErrorMessage,
+  mediaUrl,
+  resolveApiBaseUrl
+} from "@/lib/api";
 import { getCachedOrgMe, loadOrgMe } from "@/lib/me-cache";
 import { IS_DESKTOP } from "@/lib/build-target";
 import { useEffect, useState, type ReactNode } from "react";
@@ -15,6 +23,7 @@ import {
   IconCampaigns,
   IconChannels,
   IconClose,
+  IconDownload,
   IconGroups,
   IconHome,
   IconInbox,
@@ -358,6 +367,19 @@ export default function ShellChrome({
         </nav>
 
         <div className="sidebar-foot">
+          {!IS_DESKTOP ? (
+            <a
+              className="btn secondary"
+              href={`${resolveApiBaseUrl()}/desktop/download/latest`}
+              download
+              title="دانلود نسخه دسکتاپ ویندوز"
+            >
+              <span className="nav-ico" aria-hidden>
+                <IconDownload size={16} />
+              </span>
+              <span className="label">دانلود نسخه دسکتاپ</span>
+            </a>
+          ) : null}
           <Link
             className={`billing-cta-btn${daysRemaining === 0 ? " expired" : ""}`}
             href="/billing"

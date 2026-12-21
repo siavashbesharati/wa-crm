@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { resolveApiBaseUrl } from "@/lib/api";
 import { IS_DESKTOP } from "@/lib/build-target";
 import {
   IconChannels,
   IconCampaigns,
   IconBilling,
+  IconDownload,
   IconGroups,
   IconHome,
   IconInbox,
@@ -181,6 +183,22 @@ export function BottomNav({
                   </Link>
                 );
               })}
+              {!IS_DESKTOP ? (
+                <a
+                  className="more-sheet-row"
+                  href={`${resolveApiBaseUrl()}/desktop/download/latest`}
+                  download
+                  onClick={() => setMoreOpen(false)}
+                >
+                  <span className="more-sheet-ico" aria-hidden>
+                    <IconDownload size={20} />
+                  </span>
+                  <span className="more-sheet-label">دانلود نسخه دسکتاپ</span>
+                  <span className="more-sheet-chevron" aria-hidden>
+                    ‹
+                  </span>
+                </a>
+              ) : null}
               {onLogout ? (
                 <button
                   type="button"
