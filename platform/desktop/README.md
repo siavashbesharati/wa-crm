@@ -11,6 +11,8 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `build.ps1` | Windows | the same product as a frozen `bidar.exe` via PyInstaller |
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
+| `publish.ps1` | Windows | pull → build exe → GitHub Release → ssh the server to pull it |
+| `fetch-release.sh` | this Linux server | pulls the newest GitHub Release into `BIDAR_RELEASES_DIR` |
 
 ## Recommended route: build on the server
 
@@ -47,6 +49,25 @@ git clone <repo> ; cd bidar
 
 Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it only if a single signed
 `bidar.exe` matters more than building without a Windows box.
+
+## Publishing the exe from a Windows checkout
+
+```powershell
+.\platform\desktop\publish.ps1
+```
+
+1. `git pull --ff-only` the current branch (refuses a dirty tree, so the exe matches a commit).
+2. `build.ps1` → `dist\desktop\bidar-desktop-<ver>-win-x64-<stamp>.exe` + `.sha256`, hash re-checked.
+3. `gh release create` — the exe and sidecar are uploaded to a GitHub Release (`--latest`).
+4. `scp` + `ssh`: the **server** runs `fetch-release.sh` with its own `gh auth token` and pulls that
+   release into `/var/lib/bidar/releases` (sha256 checked; nothing is pushed from Windows to the server).
+
+Switches: `-SkipBuild` (reuse the newest `dist\desktop` exe), `-SkipWeb`, `-SkipRelease`, `-SkipServer`,
+`-Branch <name>`, `-Server root@host`, `-RemoteDir /var/lib/bidar/releases`.
+
+For the download to appear in the panel (`/super/desktop`, sidebar "نسخه دسکتاپ") the API container
+must be running this branch with the releases directory bind-mounted as `BIDAR_RELEASES_DIR`; until
+that is deployed, step 4 places the file on disk but nothing serves it yet.
 
 ## What the customer does
 
