@@ -8,7 +8,7 @@ PyInstaller cannot cross-compile, so nothing here works from Linux/macOS.
   .\platform\desktop\build.ps1 -OutDir D:\out
 
 Output: <OutDir>\bidar-desktop-<version>-win-x64-<stamp>.exe plus its SHA-256 sidecar. One file the
-user double-clicks — no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
+user double-clicks - no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
 exe, so replacing the file is an update. See platform/desktop/README.md.
 #>
 
@@ -66,7 +66,7 @@ foreach ($probe in @(
     (Join-Path $WebDir "package.json"),
     (Join-Path $DesktopDir "bidar.spec")
 )) {
-    if (-not (Test-Path $probe)) { Fail "missing $probe — is this a full checkout?" }
+    if (-not (Test-Path $probe)) { Fail "missing $probe - is this a full checkout?" }
 }
 
 if ($Clean) {
@@ -109,12 +109,12 @@ Run $VenvPy @("-m", "PyInstaller", "--noconfirm", "--clean",
              (Join-Path $DesktopDir "bidar.spec")) $DesktopDir
 
 # onefile: PyInstaller writes dist\bidar.exe and no _internal folder. The UI export is inside the
-# exe, so the only cheap proof it got bundled is size — a runtime-only exe is far smaller than one
+# exe, so the only cheap proof it got bundled is size - a runtime-only exe is far smaller than one
 # carrying 11 MB of HTML/JS plus the Postgres/Redis-free app.
 $ExeOut = Join-Path $PyiDist "bidar.exe"
 if (-not (Test-Path $ExeOut)) { Fail "PyInstaller finished without $PyiDist\bidar.exe" }
 $ExeMB = [math]::Round((Get-Item $ExeOut).Length / 1MB, 1)
-if ($ExeMB -lt 40) { Fail "bidar.exe is only $ExeMB MB — the UI export or the runtime is missing from it" }
+if ($ExeMB -lt 40) { Fail "bidar.exe is only $ExeMB MB - the UI export or the runtime is missing from it" }
 
 # ---------------------------------------------------------------- package
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
