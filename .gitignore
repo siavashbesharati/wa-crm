@@ -41,3 +41,11 @@ Thumbs.db
 
 # desktop/schema-migration scratch (architecture/desktop-distribution.md §4a)
 platform/api/backups/
+
+# static export for the desktop build (platform/web/scripts/desktop-build.mjs)
+platform/web/out/
+platform/web/.desktop-stash/
+
+# Windows packaging output (platform/desktop/build.ps1)
+.build/
+dist/desktop/

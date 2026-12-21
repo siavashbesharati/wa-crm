@@ -31,6 +31,9 @@ export type Lead = {
   ai_meta?: {
     sentiment?: string;
     suggested_stage?: string;
+    // app/routers/messages.py writes the merged channel set back onto ai_meta, so this
+    // is returned by the API and read by leadContactChannels() below.
+    contact_channels?: string[];
     last_enriched_at?: string;
     confidence?: number;
     escalation?: boolean;

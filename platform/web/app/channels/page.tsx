@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
@@ -52,7 +52,7 @@ type BalePairStatus = {
   message?: string;
 };
 
-export default function ChannelsPage() {
+function ChannelsPageInner() {
   const searchParams = useSearchParams();
   const connectHint = (searchParams.get("connect") || "").toLowerCase();
   const autoConnectRef = useRef(false);
@@ -1055,4 +1055,16 @@ function IconBell({ off = false }: { off?: boolean }) {
 
 function IconTrash() {
   return <i className="fa-solid fa-trash-can" style={{ fontSize: 15 }} aria-hidden />;
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function ChannelsPage() {
+  return (
+    <Suspense fallback={null}>
+      <ChannelsPageInner />
+    </Suspense>
+  );
 }

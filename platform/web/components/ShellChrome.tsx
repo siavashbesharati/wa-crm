@@ -5,6 +5,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { clearSession, getSession, logoutOrg, ORG_KEY, isNetworkErrorMessage, mediaUrl } from "@/lib/api";
 import { getCachedOrgMe, loadOrgMe } from "@/lib/me-cache";
+import { IS_DESKTOP } from "@/lib/build-target";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageLoading } from "@/components/ui/Spinner";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -79,6 +80,14 @@ const NAV_GROUPS: {
     ]
   }
 ];
+
+/** desktop-build.mjs excludes app/blog from the export, so the entry would only 404. */
+const VISIBLE_NAV_GROUPS = IS_DESKTOP
+  ? NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.href !== "/blog")
+    }))
+  : NAV_GROUPS;
 
 function isNavActive(pathname: string, href: string) {
   if (href === "/home") return pathname === "/home" || pathname === "/";
@@ -326,7 +335,7 @@ export default function ShellChrome({
         </Link>
 
         <nav className="nav">
-          {NAV_GROUPS.map((group) => (
+          {VISIBLE_NAV_GROUPS.map((group) => (
             <div key={group.label} className="nav-group">
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => (

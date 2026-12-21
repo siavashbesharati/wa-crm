@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
@@ -65,7 +65,7 @@ function taskDateKey(task: CrmTask) {
   return dateParam(jalali);
 }
 
-export default function TasksCalendarPage() {
+function TasksCalendarPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
@@ -362,5 +362,17 @@ export default function TasksCalendarPage() {
         defaultDueAt={createDueAt}
       />
     </Shell>
+  );
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function TasksCalendarPage() {
+  return (
+    <Suspense fallback={null}>
+      <TasksCalendarPageInner />
+    </Suspense>
   );
 }

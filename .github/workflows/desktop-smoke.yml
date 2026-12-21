@@ -3,9 +3,9 @@ name: desktop smoke (SQLite, no Postgres, no Redis)
 on:
   workflow_dispatch: {}
   push:
-    branches: [feat/desktop-packaging]
+    branches: [feat/desktop-edition]
   pull_request:
-    branches: [feat/desktop-packaging]
+    branches: [feat/desktop-edition]
 
 jobs:
   windows:

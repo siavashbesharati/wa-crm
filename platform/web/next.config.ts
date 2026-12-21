@@ -2,10 +2,16 @@ import type { NextConfig } from "next";
 import path from "path";
 
 const appRoot = path.join(__dirname);
+// BIDAR_WEB_TARGET=export builds the desktop app's UI: static files that the packaged
+// FastAPI process serves on the same origin, with no Node runtime on the customer's
+// laptop. Anything that needs a server (rewrites, image optimization) is dropped only in
+// this mode, so the hosted build keeps its current behaviour.
+const staticExport = (process.env.BIDAR_WEB_TARGET || "").trim().toLowerCase() === "export";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   // Local dev: browser uses /api (see lib/api.ts); Next proxies to the API container.
   async rewrites() {
+    if (staticExport) return [];
     const apiOrigin = (process.env.INTERNAL_API_URL || "http://127.0.0.1:8000").replace(
       /\/api\/?$/,
       ""
@@ -19,7 +25,10 @@ const nextConfig: NextConfig = {
   // with only the files needed at runtime, ready to copy into a small
   // Docker image. Set to false in CI/dev to keep the dev server fast.
   // (Toggle via NEXT_OUTPUT_STANDALONE=1 in the build environment.)
-  output: process.env.NEXT_OUTPUT_STANDALONE === "1" ? "standalone" : undefined,
+  output: staticExport ? "export" : process.env.NEXT_OUTPUT_STANDALONE === "1" ? "standalone" : undefined,
+  // The /_next/image endpoint does not exist in a static export; the only next/image
+  // usages are two local favicons.
+  images: staticExport ? { unoptimized: true } : {},
   turbopack: {
     root: appRoot
   }

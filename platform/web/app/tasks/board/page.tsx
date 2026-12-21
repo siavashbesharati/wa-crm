@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-export default function TasksBoardRedirect() {
+function TasksBoardRedirectInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -26,4 +26,16 @@ export default function TasksBoardRedirect() {
   }, [router, searchParams]);
 
   return null;
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function TasksBoardRedirect() {
+  return (
+    <Suspense fallback={null}>
+      <TasksBoardRedirectInner />
+    </Suspense>
+  );
 }

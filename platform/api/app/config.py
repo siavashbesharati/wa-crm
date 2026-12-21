@@ -166,7 +166,13 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     web_base_url: str = "http://localhost:3000"
     # sms.ir verify OTP
-    sms_ir_api_key: str = "pkHIVpf02aAHthp4eP3DYGdWtw5bc6tL4C9EcvXbjisVPo8g"
+    # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
+    # file. A frozen .exe embeds every source default, and EDITION=desktop never sends
+    # SMS anyway (app/services/sms.py refuses before reading this field). The production
+    # deployment supplies it through docker-compose (see server-brain
+    # architecture/desktop-distribution.md §18c) — the literal that used to sit here was
+    # load-bearing, so wire the env var before deploying this file to the server.
+    sms_ir_api_key: str = ""
     sms_ir_template_id: int = 846743
     sms_ir_otp_param: str = "OTP"
     # Optional HTTPS proxy for sms.ir (e.g. http://127.6.4.1:10809) when VPN blocks Iranian APIs

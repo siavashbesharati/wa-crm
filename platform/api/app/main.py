@@ -548,3 +548,11 @@ def health():
         "schema_version": schema_state.get("to_version") or 0,
         "sse_subscribers": sse_hub.subscriber_count(),
     }
+
+
+# Last on purpose: the desktop export registers a catch-all GET, and every /api route above
+# must win against it. Server edition never reaches this, so the hosted API is unchanged.
+if settings.is_desktop:
+    from app.services.static_web import mount_static_web
+
+    _web_root = mount_static_web(app)
