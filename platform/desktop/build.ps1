@@ -114,7 +114,8 @@ if ($SkipWeb) {
 } else {
     Step "Building the static UI export"
     # The UI reads these at build time: footer version display + updater comparison.
-    $env:NEXT_PUBLIC_APP_VERSION = $Version.TrimStart('v')    $env:NEXT_PUBLIC_BUILD_STAMP = $Stamp
+    $env:NEXT_PUBLIC_APP_VERSION = $Version.TrimStart('v')
+    $env:NEXT_PUBLIC_BUILD_STAMP = $Stamp
     if (-not (Test-Path (Join-Path $WebDir "node_modules"))) {
         Run "npm.cmd" @("ci") $WebDir
     }
