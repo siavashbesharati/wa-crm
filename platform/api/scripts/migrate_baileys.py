@@ -35,7 +35,7 @@ def main() -> None:
             alters = []
             if "connector_type" not in acc_cols:
                 alters.append(
-                    "ALTER TABLE channel_accounts ADD COLUMN connector_type VARCHAR(40) DEFAULT 'extension'"
+                    "ALTER TABLE channel_accounts ADD COLUMN connector_type VARCHAR(40) DEFAULT 'baileys'"
                 )
             if "pairing_state" not in acc_cols:
                 alters.append(

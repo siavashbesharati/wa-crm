@@ -61,7 +61,7 @@ Callback: `GET /api/payments/zibal/callback` → ریدایرکت به `/onboard
 
 | Workers | `python -m app.workers.runner` | auto-reply |
 
-| Extension | `WAchromeExtension` / dist | دیوار (+ واتساپ legacy) |
+
 
 
 

@@ -96,8 +96,7 @@ def _create_draft_business(db: Session, phone: str) -> tuple[User, Organization,
             min_confidence=float(defaults.get("default_min_confidence") or 0.55),
         )
     )
-    # Channel accounts are created when the extension connects with a seat token
-    # (ensureChannelAccount) — not pre-seeded, so orgs start empty.
+    # Channel accounts are created explicitly from the Channels page, so new orgs start empty.
     return user, org, membership
 
 

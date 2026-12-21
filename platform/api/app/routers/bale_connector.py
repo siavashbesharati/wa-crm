@@ -254,7 +254,6 @@ def ingest(
         acc.org_id,
         body,
         None,
-        allow_baileys_extension=True,
         allow_divar_api=True,
         allow_bale_api=True,
     )

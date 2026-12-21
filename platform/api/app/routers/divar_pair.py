@@ -36,7 +36,7 @@ def _account_out(r: ChannelAccount, *, live_online: bool | None = None) -> Chann
         external_id=r.external_id or "",
         phone=r.external_id or "",
         status=status,
-        connector_type=getattr(r, "connector_type", None) or "extension",
+        connector_type=getattr(r, "connector_type", None) or "divar_api",
         pairing_state=getattr(r, "pairing_state", None) or "disconnected",
         wa_jid="",
     )

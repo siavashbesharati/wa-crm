@@ -15,15 +15,15 @@ def process_message_ingest(
     body: MessageIngestIn,
     background_tasks: BackgroundTasks | None = None,
     *,
-    allow_baileys_extension: bool = False,
+    allow_baileys_connector: bool = False,
     allow_divar_api: bool = False,
     allow_bale_api: bool = False,
 ) -> MessageIngestOut:
     """
     Persist inbound/outbound channel messages and run bot/AI post-handlers.
 
-    Public JWT ingest must not feed baileys/divar_api/bale_api accounts unless the
-    matching server connector sets allow_* flags.
+    Public JWT ingest must not feed server-connected accounts unless the
+    matching connector route explicitly enables its channel.
     """
     from app.routers import messages as messages_router
 
@@ -39,7 +39,7 @@ def process_message_ingest(
     channel = str(getattr(acc.channel, "value", acc.channel) or "")
 
     if (
-        not allow_baileys_extension
+        not allow_baileys_connector
         and connector == "baileys"
         and channel == "whatsapp"
     ):

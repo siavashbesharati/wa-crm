@@ -39,8 +39,6 @@ class MemberRole(str, enum.Enum):
 
 
 class ConnectorRole(str, enum.Enum):
-    connector = "connector"
-    agent = "agent"
     baileys = "baileys"
     divar = "divar"
     bale = "bale"
@@ -353,7 +351,7 @@ class ConnectorSession(Base):
     account_id: Mapped[str] = mapped_column(ForeignKey("channel_accounts.id"), index=True)
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     device_id: Mapped[str] = mapped_column(String(80), index=True)
-    role: Mapped[ConnectorRole] = mapped_column(Enum(ConnectorRole), default=ConnectorRole.agent)
+    role: Mapped[ConnectorRole] = mapped_column(Enum(ConnectorRole), default=ConnectorRole.baileys)
     status: Mapped[str] = mapped_column(String(40), default="online")
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

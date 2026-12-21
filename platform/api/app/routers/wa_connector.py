@@ -43,7 +43,7 @@ def _baileys_account(db: Session, account_id: str) -> ChannelAccount:
     acc = db.get(ChannelAccount, account_id)
     if not acc:
         raise HTTPException(status_code=404, detail="account not found")
-    if (acc.connector_type or "extension") != "baileys":
+    if (acc.connector_type or "baileys") != "baileys":
         raise HTTPException(status_code=400, detail="account is not baileys connector")
     if acc.channel != ChannelType.whatsapp:
         raise HTTPException(status_code=400, detail="account is not whatsapp")
@@ -261,7 +261,7 @@ def ingest(
         acc.org_id,
         body,
         None,
-        allow_baileys_extension=True,
+        allow_baileys_connector=True,
     )
 
 

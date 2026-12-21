@@ -53,7 +53,7 @@ def _account_out(
         external_id=r.external_id or "",
         phone=r.external_id or "",
         status=status,
-        connector_type=getattr(r, "connector_type", None) or "extension",
+        connector_type=getattr(r, "connector_type", None) or "baileys",
         pairing_state=pairing_state,
         wa_jid=getattr(r, "wa_jid", None) or "",
     )
@@ -161,7 +161,7 @@ def create_account(
     ),
     db: Session = Depends(get_db),
 ):
-    # Channels are unlimited; plan limits concurrent extension seats instead.
+    # Channels are unlimited; plan limits team seats instead.
     _ = plan_limits(auth.org.plan)
 
     ch = _parse_channel(body.channel)
@@ -171,7 +171,7 @@ def create_account(
     label = (body.label or external_id or ch.value).strip()
     connector_type = (body.connector_type or "").strip().lower()
     if connector_type not in ("baileys", "divar_api", "bale_api"):
-        # Default by channel — Chrome extension connector removed
+        # Default to the matching server-side connector for the selected channel.
         if ch == ChannelType.whatsapp:
             connector_type = "baileys"
         elif ch == ChannelType.divar:
@@ -287,17 +287,14 @@ def pick_session(db: Session, org_id: str, account_id: str) -> ConnectorSession 
         ConnectorSession.last_seen_at >= cutoff,
         ConnectorSession.status == "online",
     )
-    ctype = (getattr(acc, "connector_type", None) or "extension") if acc else "extension"
+    ctype = (getattr(acc, "connector_type", None) or "baileys") if acc else "baileys"
     if ctype == "baileys":
         return base.filter(ConnectorSession.role == ConnectorRole.baileys).first()
     if ctype == "divar_api":
         return base.filter(ConnectorSession.role == ConnectorRole.divar).first()
     if ctype == "bale_api":
         return base.filter(ConnectorSession.role == ConnectorRole.bale).first()
-    connector = base.filter(ConnectorSession.role == ConnectorRole.connector).first()
-    if connector:
-        return connector
-    return base.filter(ConnectorSession.role == ConnectorRole.agent).first()
+    return None
 
 
 @router.get("/events/stream")
@@ -307,7 +304,7 @@ async def events_stream(
     device_id: str = Query(default=""),
 ):
     """
-    SSE stream. Prefer org-wide (no account_id) so one extension gets WA+Divar nudges.
+    SSE stream. Prefer org-wide (no account_id) so clients can receive WA/Divar/Bale nudges.
     Optional account_id scopes to a single channel account.
     Emits: hello, job_ready, keepalives.
 
@@ -427,7 +424,7 @@ def claim_jobs(
         raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
 
     # Server connectors own their outbound queues
-    ctype = (getattr(acc, "connector_type", None) or "extension")
+    ctype = (getattr(acc, "connector_type", None) or "baileys")
     if ctype == "baileys":
         session = (
             db.query(ConnectorSession)
@@ -481,9 +478,8 @@ def claim_jobs(
     if preferred and preferred.device_id != device_id:
         if preferred.role in (ConnectorRole.baileys, ConnectorRole.divar, ConnectorRole.bale):
             return {"jobs": []}
-        if preferred.role == ConnectorRole.connector or session.role != ConnectorRole.connector:
-            if preferred.id != session.id:
-                return {"jobs": []}
+        if preferred.id != session.id:
+            return {"jobs": []}
 
     # Reclaim stale claimed jobs (>5 min)
     stale_cutoff = datetime.utcnow() - timedelta(minutes=5)

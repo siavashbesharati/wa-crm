@@ -294,7 +294,7 @@ def process_message_ingest(
     background_tasks: BackgroundTasks | None = None,
 ) -> MessageIngestOut:
     """
-    Incoming message handler (shared by extension + Baileys connector).
+    Incoming message handler shared by the business API and server connector routes.
 
     Always persists inbound text. Then decides purpose:
       - stop/handoff → set lead.bot_paused=True, optional ack, no AI
@@ -458,7 +458,7 @@ def ingest(
         auth.org.id,
         body,
         background_tasks,
-        allow_baileys_extension=False,
+
     )
 
 

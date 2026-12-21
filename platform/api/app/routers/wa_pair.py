@@ -109,7 +109,7 @@ def _pair_status_out(acc: ChannelAccount) -> WaPairStatusOut:
         status=acc.status or "disconnected",
         qr_payload=acc.qr_payload or "",
         wa_jid=acc.wa_jid or "",
-        connector_type=acc.connector_type or "extension",
+        connector_type=acc.connector_type or "baileys",
         phone=phone,
     )
 
@@ -126,7 +126,7 @@ def _account_out(r: ChannelAccount, *, live_online: bool | None = None) -> Chann
         external_id=r.external_id or "",
         phone=r.phone or (r.external_id if r.channel == ChannelType.whatsapp else ""),
         status=status,
-        connector_type=getattr(r, "connector_type", None) or "extension",
+        connector_type=getattr(r, "connector_type", None) or "baileys",
         pairing_state=getattr(r, "pairing_state", None) or "disconnected",
         wa_jid=getattr(r, "wa_jid", None) or "",
     )
@@ -146,7 +146,7 @@ def _get_org_account(db: Session, org_id: str, account_id: str) -> ChannelAccoun
 def _require_baileys_wa(acc: ChannelAccount) -> None:
     if acc.channel != ChannelType.whatsapp:
         raise HTTPException(status_code=400, detail="فقط واتساپ قابل جفت‌سازی است")
-    if (acc.connector_type or "extension") != "baileys":
+    if (acc.connector_type or "baileys") != "baileys":
         raise HTTPException(status_code=400, detail="این اکانت روی Baileys نیست")
 
 
@@ -227,7 +227,7 @@ def pair_logout(
     db: Session = Depends(get_db),
 ):
     acc = _get_org_account(db, auth.org.id, account_id)
-    if (acc.connector_type or "extension") != "baileys":
+    if (acc.connector_type or "baileys") != "baileys":
         raise HTTPException(status_code=400, detail="این اکانت روی Baileys نیست")
     acc.pairing_state = "disconnected"
     acc.qr_payload = ""

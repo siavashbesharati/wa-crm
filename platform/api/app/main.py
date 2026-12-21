@@ -385,7 +385,7 @@ def _ensure_db_columns() -> None:
             if "connector_type" not in cols:
                 conn.execute(
                     text(
-                        "ALTER TABLE channel_accounts ADD COLUMN connector_type VARCHAR(40) DEFAULT 'extension'"
+                        "ALTER TABLE channel_accounts ADD COLUMN connector_type VARCHAR(40) DEFAULT 'baileys'"
                     )
                 )
             if "pairing_state" not in cols:
