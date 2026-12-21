@@ -33,7 +33,7 @@ _DEFAULT_DIR = "/var/lib/bidar/releases"
 
 # New exe releases use bidar-app.vN.exe; legacy timestamped names stay readable.
 _APP_ARTIFACT = re.compile(
-    r"^bidar-app\.(?P<version>v[0-9]+(?:\.[0-9]+)*)\.(?P<ext>exe)$"
+    r"^bidar-app\.(?P<version>[vD][0-9]+(?:\.[0-9]+)*)\.(?P<ext>exe)$"
 )
 _ARTIFACT = re.compile(
     r"^bidar-desktop-(?P<version>[0-9][0-9A-Za-z.\-]{0,31})-win-x64-(?P<stamp>\d{8}-\d{4})\.(?P<ext>exe|zip)$"
@@ -74,11 +74,11 @@ def _sha256(path: Path) -> str:
 
 
 def _version_key(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.lstrip("v").split("."))
+    return tuple(int(part) for part in version.lstrip("vD").split("."))
 
 
 def _release_sort_key(item: dict) -> tuple:
-    if item["version"].startswith("v"):
+    if not item["stamp"]:  # bidar-app.* releases carry no stamp; legacy bidar-desktop-* do
         return (1, _version_key(item["version"]), item["built_at"], item["kind"] == "exe")
     return (0, (), item["stamp"], item["kind"] == "exe")
 
