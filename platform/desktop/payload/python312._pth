@@ -1,0 +1,8 @@
+# Bidar runtime paths. A ._pth file makes Python ignore PYTHONPATH and any Python the
+# customer already installed, and every entry below is relative to python.exe, so the
+# folder can live in %LOCALAPPDATA%, on D:, or on a USB stick and still start.
+python312.zip
+.
+.\platform\api
+.\platform\desktop
+.\Lib\site-packages

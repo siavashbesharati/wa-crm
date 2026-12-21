@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { IS_DESKTOP } from "@/lib/build-target";
 import {
   IconChannels,
   IconCampaigns,
@@ -35,7 +36,7 @@ export const PRIMARY_TABS = [
   { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox, featured: false }
 ] as const;
 
-export const MORE_LINKS = [
+const BASE_MORE_LINKS = [
   { href: "/leads", label: "مخاطبین", Icon: IconPeople },
   { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
   { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
@@ -49,6 +50,11 @@ export const MORE_LINKS = [
   { href: "/support", label: "پشتیبانی", Icon: IconSupport },
   { href: "/billing", label: "اشتراک", Icon: IconBilling }
 ] as const;
+
+/** app/blog is not in the desktop export, so its bottom-nav entry would only ever 404. */
+export const MORE_LINKS = IS_DESKTOP
+  ? BASE_MORE_LINKS.filter((link) => link.href !== "/blog")
+  : BASE_MORE_LINKS;
 
 function isActive(pathname: string, href: string) {
   if (href === "/home") return pathname === "/home" || pathname === "/";

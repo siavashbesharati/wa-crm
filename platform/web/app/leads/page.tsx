@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
@@ -36,7 +36,7 @@ import {
   type Member
 } from "@/components/crm/shared";
 
-export default function LeadsPage() {
+function LeadsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -738,5 +738,17 @@ export default function LeadsPage() {
           />
         </>      )}
     </Shell>
+  );
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function LeadsPage() {
+  return (
+    <Suspense fallback={null}>
+      <LeadsPageInner />
+    </Suspense>
   );
 }

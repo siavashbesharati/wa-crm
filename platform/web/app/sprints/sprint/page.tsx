@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
@@ -15,8 +15,8 @@ import { useToast } from "@/components/ui/Toast";
 import { api } from "@/lib/api";
 import { formatJalali } from "@/lib/jalali";
 
-export default function SprintDetailPage() {
-  const { sprintId } = useParams<{ sprintId: string }>();
+function SprintDetailPageInner() {
+  const sprintId = useSearchParams().get("sprint") || "";
   const [sprint, setSprint] = useState<CrmSprint | null>(null);
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -173,5 +173,17 @@ export default function SprintDetailPage() {
         onChanged={load}
       />
     </Shell>
+  );
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function SprintDetailPage() {
+  return (
+    <Suspense fallback={null}>
+      <SprintDetailPageInner />
+    </Suspense>
   );
 }

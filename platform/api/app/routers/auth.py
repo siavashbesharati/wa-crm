@@ -124,9 +124,29 @@ def _token_out(
     )
 
 
+@router.post("/local/session", response_model=TokenOut)
+def local_session(db: Session = Depends(get_db)):
+    """Desktop edition entry point — the machine is the credential.
+
+    Creates the install's business on first run and hands back a session signed with
+    the per-install secret in the data directory. No SMS, no password (§5).
+    """
+    if not settings.is_desktop:
+        raise HTTPException(status_code=404, detail="در دسترس نیست")
+
+    from app.services.local_identity import ensure_local_owner
+
+    user, org, mship = ensure_local_owner(db)
+    if getattr(org, "status", "active") == "suspended":
+        raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
+    return _token_out(db, user, org, mship)
+
+
 @router.post("/otp/request")
 def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
     """Unified phone OTP — works for both existing and new numbers."""
+    if settings.is_desktop:
+        raise HTTPException(status_code=404, detail="در نسخه دسکتاپ ورود با پیامک وجود ندارد")
     phone = _normalize_phone(body.phone)
     if len(phone) < 8:
         raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")

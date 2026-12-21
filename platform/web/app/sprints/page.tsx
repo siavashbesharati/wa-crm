@@ -228,7 +228,7 @@ export default function SprintsPage() {
                       ) : null}
                     </div>
                     <div className="row-actions sprint-actions">
-                      <Link className="btn secondary sm" href={`/sprints/${sprint.id}`}>
+                      <Link className="btn secondary sm" href={`/sprints/sprint?sprint=${sprint.id}`}>
                         وظایف اسپرینت
                       </Link>
                       <Button variant="secondary" size="sm" onClick={() => startEditing(sprint)}>

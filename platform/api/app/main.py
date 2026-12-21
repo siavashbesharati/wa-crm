@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.database import Base, engine
@@ -25,6 +26,7 @@ from app.routers import (
     campaigns,
     channels,
     dashboard,
+    desktop,
     divar_connector,
     divar_pair,
     leads,
@@ -166,6 +168,7 @@ ROUTERS = [
     campaigns.router,
     sprints.router,
     dashboard.router,
+    desktop.router,
     payments.router,
     support.router,
     wa_connector.router,
@@ -494,6 +497,41 @@ Base.metadata.create_all(bind=engine)
 _ensure_db_columns()
 _ensure_pgvector()
 
+from app.schema_migrations import run_schema_migrations, state as schema_state  # noqa: E402
+
+try:
+    run_schema_migrations(engine)
+except Exception:  # noqa: BLE001
+    # The backup has been restored and schema_state["read_only"] is set. Starting in
+    # read-only beats not starting: the customer can still export and call for help.
+    logger.exception("schema migration failed — continuing in read-only mode")
+
+
+@app.middleware("http")
+async def block_writes_when_schema_broken(request: Request, call_next):
+    # Read-only must still let the app open and read: blocking login would turn a
+    # recoverable migration failure into a customer who cannot see their own data.
+    allowed_when_read_only = (
+        "/api/health",
+        "/api/auth/local/session",
+        "/api/auth/refresh",
+        "/api/auth/demo/login",
+    )
+    if (
+        schema_state.get("read_only")
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.url.path not in allowed_when_read_only
+    ):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "پایگاه داده پس از به‌روزرسانی ناسالم ماند و برنامه فقط خواندنی است. "
+                "پشتیبان سالم در مسیر backups نگه داشته شده است.",
+                "backup": schema_state.get("backup", ""),
+            },
+        )
+    return await call_next(request)
+
 try:
     from app.plans import ensure_default_plans
 
@@ -507,5 +545,16 @@ def health():
     return {
         "ok": True,
         "env": settings.app_env,
+        "edition": settings.edition,
+        "read_only": bool(schema_state.get("read_only")),
+        "schema_version": schema_state.get("to_version") or 0,
         "sse_subscribers": sse_hub.subscriber_count(),
     }
+
+
+# Last on purpose: the desktop export registers a catch-all GET, and every /api route above
+# must win against it. Server edition never reaches this, so the hosted API is unchanged.
+if settings.is_desktop:
+    from app.services.static_web import mount_static_web
+
+    _web_root = mount_static_web(app)

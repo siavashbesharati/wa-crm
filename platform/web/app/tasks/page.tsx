@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
@@ -63,7 +63,7 @@ function sameCalendarDay(a: string | null | undefined, b: string | null | undefi
   );
 }
 
-export default function TasksBoardPage() {
+function TasksBoardPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const leadFilter = searchParams.get("lead") || "";
@@ -532,5 +532,17 @@ export default function TasksBoardPage() {
         defaultSprintId={sprintFilter && sprintFilter !== "__none__" ? sprintFilter : ""}
       />
     </Shell>
+  );
+}
+
+/**
+ * output: export prerenders this page, and useSearchParams() has no value during a static
+ * render, so Next requires the consumer to sit inside a Suspense boundary.
+ */
+export default function TasksBoardPage() {
+  return (
+    <Suspense fallback={null}>
+      <TasksBoardPageInner />
+    </Suspense>
   );
 }

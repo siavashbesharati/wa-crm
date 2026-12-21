@@ -9,6 +9,7 @@ import { AuthLayout, AuthStepHeader, AuthEntering, type AuthLayoutHandle } from 
 import { OtpBoxes, ResendCountdown } from "@/components/auth/OtpBoxes";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { IS_DESKTOP } from "@/lib/build-target";
 
 type Step = "phone" | "otp";
 const OTP_TTL = 60;
@@ -227,8 +228,12 @@ export default function BusinessLoginPage() {
       footer={
         <>
           <Link className="auth-link-btn" href="/product">آشنایی با بیدار</Link>
-          <span aria-hidden> · </span>
-          <Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>
+          {!IS_DESKTOP && (
+            <>
+              <span aria-hidden> · </span>
+              <Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>
+            </>
+          )}
         </>
       }
     >
