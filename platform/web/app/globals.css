@@ -11145,3 +11145,48 @@ a.btn.wizard-btn.secondary:hover {
 .more-sheet-version {
   padding: 8px 16px 2px;
 }
+
+/* Update banner — fixed bottom card when a desktop update is available */
+.update-banner {
+  position: fixed;
+  inset-inline: 16px;
+  bottom: 16px;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+.update-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.update-banner-btn {
+  flex-shrink: 0;
+  padding: 7px 16px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.update-banner-progress {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.update-banner-close {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  opacity: 0.55;
+  padding: 4px;
+}
+.update-banner-close:hover {
+  opacity: 1;
+}

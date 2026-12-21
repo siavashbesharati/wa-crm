@@ -129,7 +129,11 @@ def run_api(port: int) -> int:
     url = f"http://127.0.0.1:{port}/"
     threading.Thread(target=_wait_then_open, args=(url, port), daemon=True).start()
     print(f"بیدار | bidar — {url}  (data: {settings.data_dir})")
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
+    server = uvicorn.Server(config)
+    # The self-updater flips should_exit to restart into a freshly downloaded build.
+    app.state.uvicorn_server = server
+    server.run()
     return 0
 
 

@@ -17,13 +17,18 @@ import hashlib
 import logging
 import os
 import re
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
+import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel
 
-from app.config import get_settings
+from app.config import desktop_data_dir, get_settings
 
 logger = logging.getLogger("desktop_releases")
 router = APIRouter(prefix="/desktop", tags=["desktop"])
@@ -250,3 +255,179 @@ def install_script(request: Request) -> PlainTextResponse:
         media_type="text/plain; charset=utf-8",
         headers={"X-Bidar-Install-Command": one_line, "Cache-Control": "no-store"},
     )
+
+
+# ------------------------------------------------------------- self-update (frozen exe only)
+# The packaged exe updates itself: download the newest release from the update server into the
+# data dir, verify its checksum, then a detached helper waits for this process to exit, swaps
+# the exe file and relaunches it. Only meaningful when frozen (sys.executable is the exe).
+_UPDATE_SERVER_ENV = "BIDAR_UPDATE_SERVER"
+_UPDATE_SERVER_DEFAULT = "https://bidar-app.ir"
+
+_UPDATE_LOCK = threading.Lock()
+_UPDATE_STATE: dict = {
+    "state": "idle",  # idle | checking | downloading | ready | restarting | failed
+    "version": "",
+    "error": "",
+    "received": 0,
+    "total": 0,
+    "path": "",
+}
+
+
+def _update_server() -> str:
+    return (os.environ.get(_UPDATE_SERVER_ENV) or _UPDATE_SERVER_DEFAULT).rstrip("/")
+
+
+def _exe_version() -> str:
+    if getattr(sys, "frozen", False):
+        match = _APP_ARTIFACT.match(Path(sys.executable).name)
+        if match:
+            return match.group("version")
+    return ""
+
+
+def _is_newer(candidate: str, current: str) -> bool:
+    if not candidate:
+        return False
+    if not current:
+        return True
+    try:
+        return _version_key(candidate) > _version_key(current)
+    except ValueError:
+        return False
+
+
+def _fetch_latest_release() -> dict:
+    response = requests.get(f"{_update_server()}/api/desktop/releases", timeout=15)
+    response.raise_for_status()
+    data = response.json()
+    for item in data.get("releases") or []:
+        if item.get("kind") == "exe" and item.get("version") == data.get("latest"):
+            return item
+    raise HTTPException(status_code=502, detail="no exe release on the update server")
+
+
+def _download_worker(release: dict) -> None:
+    dest_dir = desktop_data_dir() / "downloads"
+    dest = dest_dir / release["filename"]
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    total = int(release.get("size_bytes") or 0)
+    hasher = hashlib.sha256()
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        with _UPDATE_LOCK:
+            _UPDATE_STATE["total"] = total
+        response = requests.get(
+            f"{_update_server()}{release['download_url']}", stream=True, timeout=60
+        )
+        response.raise_for_status()
+        with tmp.open("wb") as fh:
+            for chunk in response.iter_content(chunk_size=256 * 1024):
+                fh.write(chunk)
+                hasher.update(chunk)
+                with _UPDATE_LOCK:
+                    _UPDATE_STATE["received"] += len(chunk)
+        want = (release.get("sha256") or "").lower()
+        digest = hasher.hexdigest()
+        if want and digest != want:
+            raise RuntimeError("دانلود ناموفق: checksum فایل درست نیست")
+        if total and tmp.stat().st_size != total:
+            raise RuntimeError("دانلود ناقص بود")
+        tmp.replace(dest)
+        with _UPDATE_LOCK:
+            _UPDATE_STATE.update(state="ready", path=str(dest), version=release["version"])
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        with _UPDATE_LOCK:
+            _UPDATE_STATE.update(state="failed", error=str(exc) or "download failed")
+
+
+class _InstallBody(BaseModel):
+    version: str = ""
+    current: str = ""
+
+
+@router.post("/update/install")
+def install_update(body: _InstallBody | None = None) -> dict:
+    if not getattr(sys, "frozen", False):
+        raise HTTPException(status_code=400, detail="بروزرسانی فقط در نسخه دسکتاپ است")
+    with _UPDATE_LOCK:
+        if _UPDATE_STATE["state"] in ("downloading", "ready", "restarting"):
+            return {"ok": True, "state": _UPDATE_STATE["state"], "version": _UPDATE_STATE["version"]}
+        _UPDATE_STATE.update(state="checking", error="")
+    release = _fetch_latest_release()
+    current = (body.current if body else "") or _exe_version()
+    target = (body.version if body else "") or release["version"]
+    if target != release["version"] and not _is_newer(target, current):
+        with _UPDATE_LOCK:
+            _UPDATE_STATE.update(state="idle")
+        raise HTTPException(status_code=409, detail="نسخه درخواستی روی سرور نیست")
+    if not _is_newer(release["version"], current):
+        with _UPDATE_LOCK:
+            _UPDATE_STATE.update(state="idle", version="")
+        return {"ok": True, "state": "idle", "update_available": False}
+    with _UPDATE_LOCK:
+        _UPDATE_STATE.update(
+            state="downloading", version=release["version"], received=0, total=int(release.get("size_bytes") or 0)
+        )
+    threading.Thread(target=_download_worker, args=(release,), daemon=True).start()
+    return {"ok": True, "state": "downloading", "version": release["version"]}
+
+
+@router.get("/update/status")
+def update_status() -> dict:
+    with _UPDATE_LOCK:
+        state = dict(_UPDATE_STATE)
+    total = state.get("total") or 0
+    received = state.get("received") or 0
+    state.pop("path", None)
+    state["progress"] = round(received * 100 / total) if total else None
+    return {"ok": True, **state}
+
+
+def _spawn_replacement(new_path: Path) -> None:
+    exe = Path(sys.executable)
+    script = new_path.parent / "apply-update.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$exe = '{exe}'\n"
+        f"$new = '{new_path}'\n"
+        f"Wait-Process -Id {os.getpid()} -Timeout 90 -ErrorAction SilentlyContinue\n"
+        "for ($i = 0; $i -lt 60; $i++) {\n"
+        "    try { Copy-Item -LiteralPath $new -Destination $exe -Force; break }\n"
+        "    catch { Start-Sleep -Seconds 1 }\n"
+        "}\n"
+        "Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue\n"
+        "Start-Process -FilePath $exe\n",
+        encoding="utf-8-sig",
+    )
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        cwd=str(script.parent),
+        creationflags=0x00000008 | 0x00000200 if os.name == "nt" else 0,  # DETACHED | NEW_GROUP
+        close_fds=True,
+    )
+
+
+@router.post("/update/apply")
+def apply_update() -> dict:
+    if not getattr(sys, "frozen", False):
+        raise HTTPException(status_code=400, detail="بروزرسانی فقط در نسخه دسکتاپ است")
+    with _UPDATE_LOCK:
+        if _UPDATE_STATE["state"] != "ready":
+            raise HTTPException(status_code=409, detail="نسخه دانلودشده‌ای آماده نیست")
+        new_path = Path(_UPDATE_STATE["path"])
+        _UPDATE_STATE["state"] = "restarting"
+    _spawn_replacement(new_path)
+    # Graceful stop: uvicorn finishes in-flight requests, the process exits, the helper
+    # swaps the exe and relaunches. A hard exit stays as the fallback because the helper
+    # waits for the process either way.
+    from app.main import app as app_obj  # deferred: app.main imports this module
+
+    server = getattr(app_obj.state, "uvicorn_server", None)
+    if server is not None:
+        threading.Timer(1.5, setattr, args=(server, "should_exit", True)).start()
+    else:
+        threading.Timer(1.5, os._exit, args=(0,)).start()
+    return {"ok": True, "restarting": True}
