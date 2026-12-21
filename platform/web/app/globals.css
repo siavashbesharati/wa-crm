@@ -32,6 +32,8 @@
   --danger: #b42318;
   --danger-soft: rgba(180, 35, 24, 0.08);
   --success: #067647;
+  --auth-submit-bg: #067647;
+  --auth-submit-hover: #045c36;
   --success-soft: rgba(6, 118, 71, 0.09);
   --warning: #b54708;
   --warning-soft: rgba(181, 71, 8, 0.09);
@@ -5882,14 +5884,14 @@ a.btn.wizard-btn:hover {
   min-height: 48px;
   border-radius: 10px !important;
   font-weight: 700 !important;
-  background: var(----primary) !important;
+  background: var(--auth-submit-bg) !important;
   border-color: transparent !important;
   color: #fff !important;
   box-shadow: none !important;
 }
 .auth-submit:hover:not(:disabled),
 .auth-screen .btn.auth-submit:hover:not(:disabled) {
-  background: var(--accent-hover) !important;
+  background: var(--auth-submit-hover) !important;
   filter: none;
 }
 .auth-link-btn {
