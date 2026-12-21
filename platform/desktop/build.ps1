@@ -74,11 +74,6 @@ if (-not $Version) {
     elseif (Test-Path $VersionFile) { $Version = "v" + (Get-Content $VersionFile -Raw).Trim() }
 }
 if ($Version -notmatch '^[vD][0-9]+(\.[0-9]+)*$') { Fail "-Version must look like D271, v1 or v1.2 (got '$Version')" }
-# Keep the hosted demo footer in step with the exe version this build embeds.
-$versionFileValue = $Version.TrimStart('v')
-if ((Test-Path -LiteralPath $VersionFile) -and ((Get-Content -LiteralPath $VersionFile -Raw).Trim() -ne $versionFileValue)) {
-    Set-Content -LiteralPath $VersionFile -Value $versionFileValue -Encoding ascii -NoNewline
-}
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 Step "Version $Version (stamp $Stamp)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }

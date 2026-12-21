@@ -156,13 +156,13 @@ Redis: `redis:7-alpine`, volume `redisdata`.
 ```bash
 cd /var/www/wa-crm
 git pull   # via git@github-wacrm:…
-docker compose up -d --build
+bash platform/desktop/deploy-server.sh
 ```
 
 One-liner from your PC:
 
 ```bash
-ssh root@87.107.110.202 "cd /var/www/wa-crm && docker compose up -d --build"
+ssh root@87.107.110.202 "cd /var/www/wa-crm && bash platform/desktop/deploy-server.sh"
 ```
 
 Health:

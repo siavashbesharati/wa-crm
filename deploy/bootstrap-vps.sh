@@ -18,6 +18,7 @@ else
 fi
 
 echo "==> Starting Docker stack..."
+export NEXT_PUBLIC_APP_VERSION="D$(git rev-list --count HEAD)"
 docker compose up -d --build
 
 echo "==> Done. Check:"

@@ -11,8 +11,8 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `build.ps1` | Windows | the same product as a frozen, windowed `bidar-app.v1.exe` (or `-Version v2`, ...) via PyInstaller |
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
-| `publish.ps1` | Windows | pull → build exe → GitHub Release → ssh the server to pull it |
-| `fetch-release.sh` | this Linux server | pulls the newest GitHub Release into `BIDAR_RELEASES_DIR` |
+| `publish.ps1` | Windows | pull → build exe → `scp` exe directly to the server → rebuild containers |
+| `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
 
 ## Recommended route: build on the server
 
@@ -57,13 +57,16 @@ Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it when a singl
 ```
 
 1. `git pull --ff-only` the current branch (refuses a dirty tree, so the exe matches a commit).
-2. `build.ps1` → `dist\desktop\bidar-app.v1.exe` + `.sha256` (pass `-Version v2` for the next release), hash re-checked.
-3. `gh release create` — the exe and sidecar are uploaded to a GitHub Release (`--latest`).
-4. `scp` + `ssh`: the **server** runs `fetch-release.sh` with its own `gh auth token` and pulls that
-   release into `/var/lib/bidar/releases` (sha256 checked; nothing is pushed from Windows to the server).
+2. `build.ps1` → `dist\desktop\bidar-app.D<commit-count>.exe` + `.sha256`, hash re-checked.
+3. The exe is **not** added to git; the current branch is pushed as-is so the server builds the
+   same commit.
+4. `scp` uploads the exe and sidecar directly to `platform/desktop/releases` on the server (the
+   directory mounted as `BIDAR_RELEASES_DIR`), verifies the sha256, runs `fetch-release.sh`, and
+   `deploy-server.sh` rebuilds/restarts `api` and `web` with the latest commit-count version.
 
-Switches: `-SkipBuild` (reuse the newest `dist\desktop` exe), `-SkipWeb`, `-SkipRelease`, `-SkipServer`,
-`-Branch <name>`, `-Server root@host`, `-RemoteDir /var/lib/bidar/releases`.
+Switches: `-SkipBuild` (reuse the newest `dist\desktop` exe), `-SkipWeb`, `-SkipServer`,
+`-Branch <name>`, `-Server root@host`, `-RemoteDir /path/on/server` (default
+`<ServerRepo>/platform/desktop/releases`).
 
 For the download to appear in the panel (`/super/desktop`, sidebar "نسخه دسکتاپ") the API container
 must be running this branch with the releases directory bind-mounted as `BIDAR_RELEASES_DIR`; until

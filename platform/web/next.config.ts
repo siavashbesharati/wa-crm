@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
 
@@ -12,12 +13,30 @@ const appRoot = fs.realpathSync.native(path.join(__dirname));
 // this mode, so the hosted build keeps its current behaviour.
 const staticExport = (process.env.BIDAR_WEB_TARGET || "").trim().toLowerCase() === "export";
 // Version shown in the UI footer and used by the desktop updater. build.ps1 injects the
-// exe's own version via NEXT_PUBLIC_APP_VERSION; every other build reads the VERSION file.
-const fileVersion = fs.readFileSync(path.join(appRoot, "VERSION"), "utf8").trim();
+// exe's own version via NEXT_PUBLIC_APP_VERSION; hosted builds default to the latest git
+// commit count, with VERSION only as a fallback when .git is outside the build context.
+function detectVersion(): string {
+  const explicit = (process.env.NEXT_PUBLIC_APP_VERSION || "").trim();
+  if (explicit) return explicit;
+  const repoRoot = path.resolve(appRoot, "..", "..");
+  if (fs.existsSync(path.join(repoRoot, ".git"))) {
+    try {
+      const count = execFileSync("git", ["rev-list", "--count", "HEAD"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim();
+      if (/^[0-9]+$/.test(count)) return `D${count}`;
+    } catch {
+      /* fall back to the tracked VERSION file when git is unavailable */
+    }
+  }
+  return fs.readFileSync(path.join(appRoot, "VERSION"), "utf8").trim();
+}
+const defaultVersion = detectVersion();
 const nextConfig: NextConfig = {
   env: {
-    NEXT_PUBLIC_APP_VERSION:
-      (process.env.NEXT_PUBLIC_APP_VERSION || "").trim() || fileVersion,
+    NEXT_PUBLIC_APP_VERSION: defaultVersion,
     NEXT_PUBLIC_BUILD_STAMP: (process.env.NEXT_PUBLIC_BUILD_STAMP || "").trim()
   },
   reactStrictMode: true,

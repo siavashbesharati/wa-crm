@@ -15,9 +15,12 @@ WORKDIR /app
 ENV NEXT_OUTPUT_STANDALONE=1 \
     NEXT_TELEMETRY_DISABLED=1
 
-# NEXT_PUBLIC_* values are inlined at build time. Pass the GTM container ID as a build arg.
+# NEXT_PUBLIC_* values are inlined at build time. Pass the GTM container ID and the
+# latest commit-count version as build args.
 ARG NEXT_PUBLIC_GTM_ID="GTM-55PWGX3R"
-ENV NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
+ARG NEXT_PUBLIC_APP_VERSION=""
+ENV NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID} \
+    NEXT_PUBLIC_APP_VERSION=${NEXT_PUBLIC_APP_VERSION}
 
 COPY --chown=app:app . .
 RUN npm run build

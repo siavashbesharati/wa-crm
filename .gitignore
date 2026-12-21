@@ -44,3 +44,6 @@ platform/web/.desktop-stash/
 # Windows packaging output (platform/desktop/build.ps1)
 .build/
 dist/desktop/
+
+# Desktop release binaries are uploaded directly to the server, not committed to git
+platform/desktop/releases/
