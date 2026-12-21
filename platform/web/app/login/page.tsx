@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, clearSession, getSession, saveSession, isNetworkErrorMessage } from "@/lib/api";
 import { loadOrgMe } from "@/lib/me-cache";
-import { AuthLayout, AuthStepHeader, AuthEntering, type AuthLayoutHandle } from "@/components/auth/AuthLayout";
+import { AuthLayout, AuthEntering, type AuthLayoutHandle } from "@/components/auth/AuthLayout";
 import { OtpBoxes, ResendCountdown } from "@/components/auth/OtpBoxes";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
@@ -245,18 +245,12 @@ export default function BusinessLoginPage() {
           <AuthEntering title={enterCopy.title} sub={enterCopy.sub} />
         ) : step === "phone" ? (
           <>
-            <AuthStepHeader
-              step={1}
-              title="شماره موبایل"
-              sub="همان شماره‌ای که با آن کسب‌وکار را مدیریت می‌کنید."
-            />
             <label className="auth-field">
-              <span>موبایل</span>
               <input
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="0912xxxxxxx"
+                placeholder="شماره موبایل"
                 inputMode="tel"
                 autoComplete="tel"
                 autoFocus
@@ -295,13 +289,7 @@ export default function BusinessLoginPage() {
           </>
         ) : (
           <>
-            <AuthStepHeader
-              step={2}
-              title="کد تأیید"
-              sub={`کد به ${phone} ارسال شد${
-                exists === false ? " · ثبت‌نام جدید" : exists ? " · ورود" : ""
-              }`}
-            />
+            <p className="auth-hint-line">کد به {phone} ارسال شد</p>
             <OtpBoxes value={code} onChange={setCode} disabled={busy} autoFocus />
             <ResendCountdown
               secondsLeft={secondsLeft}
