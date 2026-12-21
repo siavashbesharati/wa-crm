@@ -3,6 +3,10 @@
 FROM python:3.12-slim AS builder
 WORKDIR /app
 
+# Debian's CDN intermittently times out from the production VPS; kernel.org serves the
+# same Debian archive and is reachable there.
+RUN sed -i 's|http://deb.debian.org|https://mirrors.edge.kernel.org|g' /etc/apt/sources.list.d/debian.sources
+
 # System packages needed only at build time for cryptography / psycopg wheels
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc libffi-dev libpq-dev \
@@ -14,6 +18,8 @@ RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
 # ---- runtime stage: minimal image, non-root user ----
 FROM python:3.12-slim AS runtime
+
+RUN sed -i 's|http://deb.debian.org|https://mirrors.edge.kernel.org|g' /etc/apt/sources.list.d/debian.sources
 
 # Tini gives us proper signal handling so uvicorn shuts down cleanly on
 # docker stop / Ctrl+C / pod termination. Without it, asyncio's
