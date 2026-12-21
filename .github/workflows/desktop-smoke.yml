@@ -16,7 +16,7 @@ jobs:
     env:
       APP_ENV: development
       EDITION: desktop
-      BIDAR_DATA_DIR: ${{ runner.temp }}\bidar-data
+      BIDAR_DATA_DIR: ${{ github.workspace }}\bidar-data
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       APP_ENV: development
-      BIDAR_DATA_DIR: ${{ runner.temp }}/bidar-data
-      DATABASE_URL: sqlite+pysqlite:///${{ runner.temp }}/server-edition.db
+      BIDAR_DATA_DIR: ${{ github.workspace }}/bidar-data
+      DATABASE_URL: sqlite+pysqlite:///${{ github.workspace }}/server-edition.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

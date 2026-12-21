@@ -7,9 +7,9 @@ PyInstaller cannot cross-compile, so nothing here works from Linux/macOS.
   .\platform\desktop\build.ps1 -RecreateVenv -SkipWeb
   .\platform\desktop\build.ps1 -OutDir D:\out
 
-Output: <OutDir>\bidar-desktop-<version>-win-x64-<stamp>.zip plus its SHA-256 printed at the end.
-The zip is a folder the user unpacks anywhere and runs bidar.exe from; data goes to
-%LOCALAPPDATA%\Bidar, not next to the exe. See platform/desktop/README.md.
+Output: <OutDir>\bidar-desktop-<version>-win-x64-<stamp>.exe plus its SHA-256 sidecar. One file the
+user double-clicks — no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
+exe, so replacing the file is an update. See platform/desktop/README.md.
 #>
 
 [CmdletBinding()]
@@ -108,33 +108,39 @@ Run $VenvPy @("-m", "PyInstaller", "--noconfirm", "--clean",
              "--distpath", $PyiDist, "--workpath", $PyiWork,
              (Join-Path $DesktopDir "bidar.spec")) $DesktopDir
 
-$AppDir = Join-Path $PyiDist "bidar"
-if (-not (Test-Path (Join-Path $AppDir "bidar.exe"))) { Fail "PyInstaller finished without $AppDir\bidar.exe" }
-if (-not (Test-Path (Join-Path $AppDir "_internal\web\index.html"))) {
-    Fail "the UI export was not bundled into _internal\web — the exe would serve nothing"
-}
+# onefile: PyInstaller writes dist\bidar.exe and no _internal folder. The UI export is inside the
+# exe, so the only cheap proof it got bundled is size — a runtime-only exe is far smaller than one
+# carrying 11 MB of HTML/JS plus the Postgres/Redis-free app.
+$ExeOut = Join-Path $PyiDist "bidar.exe"
+if (-not (Test-Path $ExeOut)) { Fail "PyInstaller finished without $PyiDist\bidar.exe" }
+$ExeMB = [math]::Round((Get-Item $ExeOut).Length / 1MB, 1)
+if ($ExeMB -lt 40) { Fail "bidar.exe is only $ExeMB MB — the UI export or the runtime is missing from it" }
 
 # ---------------------------------------------------------------- package
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $version = "0.0.0"
-try {
-    $pkg = Get-Content (Join-Path $RepoRoot "package.json") -Raw | ConvertFrom-Json
-    if ($pkg.version) { $version = $pkg.version }
-} catch { Write-Host "   (no version in package.json, using $version)" }
+foreach ($pf in @((Join-Path $RepoRoot "package.json"), (Join-Path $RepoRoot "platform\web\package.json"))) {
+    try {
+        $pkg = Get-Content $pf -Raw | ConvertFrom-Json
+        if ($pkg.version) { $version = $pkg.version; break }
+    } catch { }
+}
 $stamp = Get-Date -Format "yyyyMMdd-HHmm"
-$zipName = "bidar-desktop-$version-win-x64-$stamp.zip"
-$zipPath = Join-Path $OutDir $zipName
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+$exeName = "bidar-desktop-$version-win-x64-$stamp.exe"
+$exePath = Join-Path $OutDir $exeName
+if (Test-Path $exePath) { Remove-Item -Force $exePath }
 
-Step "Zipping -> $zipName"
-Compress-Archive -Path $AppDir -DestinationPath $zipPath -CompressionLevel Optimal
-$hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash
+Step "Publishing -> $exeName"
+Copy-Item -Path $ExeOut -Destination $exePath
+$hash = (Get-FileHash -Algorithm SHA256 -Path $exePath).Hash
+Set-Content -Path "$exePath.sha256" -Value "$hash  $exeName" -Encoding ascii
 
 Write-Host ""
-Write-Host "built   : $zipPath" -ForegroundColor Green
-Write-Host "size    : $([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB" -ForegroundColor Green
+Write-Host "built   : $exePath" -ForegroundColor Green
+Write-Host "size    : $([math]::Round((Get-Item $exePath).Length / 1MB, 1)) MB" -ForegroundColor Green
 Write-Host "sha256  : $hash" -ForegroundColor Green
 Write-Host ""
-Write-Host "Unpack, run bidar.exe, browser opens http://127.0.0.1:8765/. Data: %LOCALAPPDATA%\Bidar"
+Write-Host "Double-click the exe: it starts a local server and opens http://127.0.0.1:8765/."
+Write-Host "Data: %LOCALAPPDATA%\Bidar (never next to the exe)."
 Write-Host "Not in this build: WhatsApp/Bale/Divar connectors, code signing, licence activation, updater."
-Write-Host "For a download link, publish the zip and put its SHA-256 next to it."
+Write-Host "Publish: copy the .exe AND its .sha256 into BIDAR_RELEASES_DIR on the server."

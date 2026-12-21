@@ -1,9 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for the Windows desktop build. Run it through build.ps1, not directly.
 
-onedir rather than onefile: onefile unpacks to %TEMP% on every launch (slow start, and a
-routine trigger for antivirus false positives on an unsigned build), while an onedir folder or
-Inno Setup installer has no such step.
+onefile: the deliverable is one clickable `bidar-desktop-<ver>-win-x64-<stamp>.exe`, not a folder
+and not a zip. Cost of that choice, stated so nobody rediscovers it: the exe unpacks itself to a
+temp folder on every launch (a few seconds on a slow disk) and unsigned single-file PyInstaller
+bodies trip SmartScreen and antivirus more often than an installed folder does. Code signing is
+what fixes that, not the layout — see server-brain architecture/desktop-distribution.md §11/§13.
 
 `SPECPATH` is injected by PyInstaller and points at this file's directory.
 """
@@ -57,24 +59,19 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+# a.binaries and a.datas go INTO the exe here — that is what onefile means, so there is no COLLECT
+# and no _internal folder. static_web.py reads them back out of sys._MEIPASS at run time.
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
     name="bidar",
     debug=False,
     strip=False,
     upx=False,
-    console=True,  # v1 keeps a console so a failed start is readable instead of silent
+    runtime_tmpdir=None,
+    console=True,  # a failed start must stay readable; the window closes only when the server stops
     icon=None,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    name="bidar",
 )

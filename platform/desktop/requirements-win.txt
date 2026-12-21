@@ -1,0 +1,28 @@
+# Windows desktop payload — the subset of platform/api/requirements.txt a customer needs.
+#
+# Every line here must have a prebuilt win_amd64/cp312 wheel, because
+# build-payload.sh installs with --only-binary=:all: on a Linux box (no compiler, ever).
+# Verified set: 32 wheels, 0 source distributions.
+#
+# Deliberately absent (each one either has no Windows wheel or is server-only):
+#   uvicorn[standard] -> uvloop, httptools, websockets, watchfiles   uvloop has no win_amd64
+#       wheel and is what broke the first probe; uvicorn/loops/auto.py falls back to asyncio
+#       when the import fails, and the desktop app has no websocket or reload path.
+#   psycopg[binary]   app/ never imports it and EDITION=desktop forces SQLite (config._apply_edition)
+#   pinecone, pgvector  lazy imports inside the knowledge-base worker; AI runs server-side
+#   zibal             payments are server-edition only; import is lazy and guarded
+#   bale-sdk          the Bale connector is not in the desktop build; bale_auth already raises a
+#       Persian "not installed on the server" error when the import fails
+#   redis             app/services/queue.py imports it lazily and falls back to the DB queue
+#   passlib, alembic  no reference anywhere in app/ (hashing is hashlib/pbkdf2, migrations are
+#       hand-rolled in app/schema_migrations.py)
+
+fastapi>=0.115.0
+uvicorn>=0.34.0
+python-multipart>=0.0.20
+sqlalchemy>=2.0.40
+pydantic>=2.11.0
+pydantic-settings>=2.9.0
+python-jose[cryptography]>=3.4.0
+httpx>=0.28.0
+requests>=2.32.0

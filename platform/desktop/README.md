@@ -1,59 +1,99 @@
 # Desktop packaging (Windows)
 
-Three files, one purpose: turn this checkout into a folder a customer can run without
-installing Python, Node, or a database.
+Turn this checkout into something a customer runs without installing Python, Node, or a database.
 
 | file | runs on | does |
 | --- | --- | --- |
-| `build.ps1` | Windows | venv → deps → UI export → PyInstaller → zip |
-| `bidar.spec` | Windows (via PyInstaller) | freezes the API, bundles `platform/web/out` as `web/` |
-| `bidar_desktop.py` | any | the entry point that gets frozen: sets `EDITION=desktop`, serves, opens a browser |
+| `build-payload.sh` | this Linux server | embeddable CPython + win_amd64 wheels + API source + UI export → zip |
+| `requirements-win.txt` | (read by the script) | the desktop dependency set — only packages with Windows wheels |
+| `payload/python312._pth` | inside the zip | sys.path of the shipped runtime; ignores the customer's own Python |
+| `payload/bidar.cmd` | inside the zip | the launcher the customer double-clicks |
+| `build.ps1` | Windows | the same product as a frozen `bidar.exe` via PyInstaller |
+| `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/` |
+| `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
 
-## Build
+## Recommended route: build on the server
+
+```bash
+platform/desktop/build-payload.sh            # ~2.5 min, no Windows machine involved
+```
+
+Flags: `--skip-web` (reuse `platform/web/out`), `--refresh-deps`, `--version`, `--out`, `--cache`,
+`--python`. Output:
+
+```
+dist/desktop/bidar-desktop-<version>-win-x64-<stamp>.zip   + .zip.sha256
+```
+
+That name is exactly what `app/routers/desktop.py` lists and serves, so copying the zip and its
+sidecar into `BIDAR_RELEASES_DIR` (default `/var/lib/bidar/releases`) publishes it.
+
+Why this works from Linux: PyInstaller cannot cross-compile, but nothing here needs compiling.
+python.org publishes an *embeddable* Windows CPython (11 MB, includes `_ssl` + OpenSSL, `_sqlite3`
++ sqlite3.dll, `_ctypes` + libffi, the VC runtimes) and every desktop dependency has a prebuilt
+`cp312-win_amd64` wheel (`pip install --platform win_amd64 --only-binary=:all:` resolves 32 wheels,
+0 source builds). The script refuses to finish if a Linux `.so` appears or a Windows `.pyd` is
+missing, so a broken payload fails on the server rather than on a customer's machine.
+
+Result: ~30 MB zip (vs 119 MB for the frozen exe), no `objdump`/toolchain needed, and the same
+`bidar_desktop.py` entry point.
+
+## The Windows / PyInstaller route
 
 ```powershell
 git clone <repo> ; cd bidar
 .\platform\desktop\build.ps1
 ```
 
-Needs Python 3.11+ (64-bit), Node 20+, and the repo checked out. Output:
+Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it only if a single signed
+`bidar.exe` matters more than building without a Windows box.
+
+## What the customer does
+
+One line in `cmd` (no admin, no downloads page, no other software):
 
 ```
-dist\desktop\bidar-desktop-<version>-win-x64-<stamp>.zip   + SHA-256 printed
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr https://bidar-app.ir/api/desktop/install.ps1 -UseBasicParsing | iex"
 ```
 
-Useful switches: `-SkipWeb` (reuse `platform\web\out`), `-RecreateVenv` (after a
-`requirements.txt` change), `-Clean`.
+Served by `GET /api/desktop/install.ps1`. It reads `/api/desktop/releases`, skips the download when
+`%LOCALAPPDATA%\Bidar\installed.txt` already matches the latest version, verifies SHA-256, extracts
+to `%LOCALAPPDATA%\Bidar\bidar`, adds a Start Menu shortcut, and starts the app. Re-running the same
+line is the update path. The program folder sits *inside* the data folder, so updating replaces code
+but never the database.
 
-PyInstaller builds for the platform it runs on, so this cannot produce a Windows exe from
-Linux or macOS. On the VPS, the same code path is verified un-frozen:
-
-```bash
-python platform/desktop/bidar_desktop.py api     # http://127.0.0.1:8765
-```
+Same artifact without the script: unzip, double-click `bidar\bidar.cmd`.
 
 ## What lands on the customer machine
 
-- `bidar\bidar.exe` + `bidar\_internal\` (Python runtime, the API, the UI export).
-- Data goes to `%LOCALAPPDATA%\Bidar\` — SQLite DB, per-install JWT secret, connector keys,
-  WA credentials (encrypted). Never next to the exe: Program Files is read-only.
-- First run creates one business and one owner through `POST /api/auth/local/session`;
-  there is no login screen and no password.
-- Port 8765 on 127.0.0.1. Override with `BIDAR_PORT`. Starting a second copy opens the
-  browser on the running one instead of failing.
+- `bidar\python.exe`, `bidar\Lib\site-packages\`, `bidar\platform\api\app\`, `bidar\platform\web\out\`.
+- Data goes to `%LOCALAPPDATA%\Bidar\` — SQLite DB, per-install JWT secret, connector keys
+  (encrypted). Never next to the program: it must survive an update.
+- First run creates one business and one owner through `POST /api/auth/local/session`; there is no
+  login screen and no password.
+- Port 8765 on 127.0.0.1. Override with `BIDAR_PORT`. Starting a second copy opens the browser on
+  the running one instead of failing.
+
+## Status of this build
+
+The payload assembles and is verified structurally (import surface, CRLF launchers, 0 Linux
+objects, UI export, served endpoints). **It has not been booted on Windows yet** — nothing on this
+server can execute a win_amd64 binary, and there is no PowerShell to even parse `install.ps1`. The
+first real run is a one-command test on any Windows 10/11 machine.
 
 ## Not in this build
 
 | missing | why | where it is tracked |
 | --- | --- | --- |
-| WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar need their own frozen entry points | server-brain `architecture/desktop-distribution.md` §5, §6 |
+| WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error) | server-brain `architecture/desktop-distribution.md` §5, §6 |
 | licence keys / activation | not implemented | §7 |
-| `/llm` router call for AI | AI stays server-side; the exe has no inference without it | §8 |
+| `/llm` router call for AI | AI stays server-side; the payload has no inference without it | §8 |
+| worker process | `bidar.cmd` starts the API only; `bidar_desktop.py worker` exists but nothing launches it | §6 |
 | code signing | needs a certificate | §D2 |
-| installer, updater, tray/Tauri shell | the zip is enough to test with a real customer | §6 |
+| installer, updater UI, tray/Tauri shell | the one-line install is enough to test with a real customer | §6 |
 | Vazirmatn self-hosted | the export drops the jsdelivr `<link>`; Windows falls back to Tahoma | — |
 
-The `/super` admin panel and the marketing pages are still exported. They are unreachable
-without an SMS code (the desktop build has no `SMS_IR_API_KEY`, and `/api/auth/otp/request`
-returns 404), but they add weight and confuse the product; pruning them by route list belongs
-with the blog exclusion already in `platform/web/scripts/desktop-build.mjs`.
+The `/super` admin panel and the marketing pages are still exported. `/super` is unreachable without
+an SMS code (no `SMS_IR_API_KEY` in the desktop build; `/api/auth/otp/request` returns 404), but both
+add weight and confuse the product; pruning `/super` by route list belongs with the blog exclusion
+already in `platform/web/scripts/desktop-build.mjs`.

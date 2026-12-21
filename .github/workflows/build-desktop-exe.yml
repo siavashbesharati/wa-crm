@@ -1,0 +1,99 @@
+name: build windows exe
+
+# Produces the single double-clickable bidar-desktop-<version>-win-x64-<stamp>.exe.
+# Windows is only needed because PyInstaller cannot cross-compile; the runner supplies it.
+# Manual by design — an exe should not appear because someone pushed a commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Also create a GitHub Release holding the exe"
+        type: boolean
+        default: true
+      skip_web:
+        description: "Reuse platform/web/out from the checkout instead of rebuilding the UI"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # release creation only
+
+concurrency:
+  group: build-desktop-exe
+  cancel-in-progress: false
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      APP_ENV: development
+      PYTHONUTF8: "1"
+      SKIP_WEB: ${{ inputs.skip_web }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: platform/web/package-lock.json
+
+      - name: build (venv, deps, UI export, PyInstaller)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "bidar-out"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $flags = @("-OutDir", $out)
+          if ($env:SKIP_WEB -eq "true") { $flags += "-SkipWeb" }
+          & .\platform\desktop\build.ps1 @flags
+          if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
+
+      - name: record
+        id: record
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "bidar-out"
+          $exe = Get-ChildItem -Path $out -Filter "bidar-desktop-*-win-x64-*.exe" |
+              Sort-Object Name | Select-Object -Last 1
+          if (-not $exe) { Write-Error "::error::no exe under $out"; exit 1 }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe.FullName).Hash.ToLower()
+          $mb = [math]::Round($exe.Length / 1MB, 1)
+          "name=$($exe.Name)" >> $env:GITHUB_OUTPUT
+          "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "mb=$mb" >> $env:GITHUB_OUTPUT
+          "## $($exe.Name)`n`n- size: $mb MB`n- sha256: ``$hash``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bidar-windows-exe
+          path: ${{ steps.record.outputs.path }}
+          retention-days: 60
+
+      - name: release
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FILE: ${{ steps.record.outputs.path }}
+          NAME: ${{ steps.record.outputs.name }}
+          SHA256: ${{ steps.record.outputs.sha256 }}
+          MB: ${{ steps.record.outputs.mb }}
+        run: |
+          version="$(grep -m1 '"version"' platform/web/package.json | sed 's/.*: *"\([^"]*\)".*/\1/')"
+          tag="desktop-v${version}-$(date +%Y%m%d-%H%M)"
+          gh release create "$tag" "$FILE" "$FILE.sha256" \
+            --title "Bidar desktop ${tag}" \
+            --notes "Single-file Windows build, ${MB} MB.
+
+          SHA-256: \`${SHA256}\`
+
+          Double-click to run. Data lives in %LOCALAPPDATA%\Bidar. Requires Windows 10/11 64-bit.
+          Unsigned, so SmartScreen will warn — click Run anyway, or tell support to send the build."
+          echo "released https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"

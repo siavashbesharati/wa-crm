@@ -40,6 +40,7 @@ const MORE = [
   { href: "/super/ai-playground", label: "زمین‌بازی AI", Icon: IconSpark },
   { href: "/super/blog", label: "وبلاگ", Icon: IconWiki },
   { href: "/super/system", label: "سیستم", Icon: IconSettings },
+  { href: "/super/desktop", label: "نسخه دسکتاپ", Icon: IconBilling },
   { href: "/super/errors", label: "لاگ خطا", Icon: IconSupport }
 ] as const;
 
