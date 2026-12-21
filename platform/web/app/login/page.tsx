@@ -10,6 +10,7 @@ import { OtpBoxes, ResendCountdown } from "@/components/auth/OtpBoxes";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { IS_DESKTOP } from "@/lib/build-target";
+import { APP_VERSION } from "@/lib/version";
 
 type Step = "phone" | "otp";
 const OTP_TTL = 60;
@@ -234,6 +235,8 @@ export default function BusinessLoginPage() {
               <Link className="auth-link-btn" href="/blog">مطالب وبلاگ بیدار</Link>
             </>
           )}
+          <span aria-hidden> · </span>
+          <span>نسخه {APP_VERSION}</span>
         </>
       }
     >

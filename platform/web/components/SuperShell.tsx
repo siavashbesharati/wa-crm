@@ -14,6 +14,7 @@ import {
 import { getCachedPlatformMe, loadPlatformMe } from "@/lib/me-cache";
 import { PageLoading } from "@/components/ui/Spinner";
 import { LiveClock } from "@/components/ui/LiveClock";
+import VersionFooter from "@/components/ui/VersionFooter";
 import {
   IconBilling,
   IconHome,
@@ -211,6 +212,7 @@ export default function SuperShell({
           <button className="btn secondary" onClick={doLogout}>
             <span className="label">خروج سوپر ادمین</span>
           </button>
+          <VersionFooter />
         </div>
       </aside>
 

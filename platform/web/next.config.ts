@@ -11,7 +11,15 @@ const appRoot = fs.realpathSync.native(path.join(__dirname));
 // laptop. Anything that needs a server (rewrites, image optimization) is dropped only in
 // this mode, so the hosted build keeps its current behaviour.
 const staticExport = (process.env.BIDAR_WEB_TARGET || "").trim().toLowerCase() === "export";
+// Version shown in the UI footer and used by the desktop updater. build.ps1 injects the
+// exe's own version via NEXT_PUBLIC_APP_VERSION; every other build reads the VERSION file.
+const fileVersion = fs.readFileSync(path.join(appRoot, "VERSION"), "utf8").trim();
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_VERSION:
+      (process.env.NEXT_PUBLIC_APP_VERSION || "").trim() || fileVersion,
+    NEXT_PUBLIC_BUILD_STAMP: (process.env.NEXT_PUBLIC_BUILD_STAMP || "").trim()
+  },
   reactStrictMode: true,
   // Local dev: browser uses /api (see lib/api.ts); Next proxies to the API container.
   async rewrites() {

@@ -18,6 +18,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PageLoading } from "@/components/ui/Spinner";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { LiveClock } from "@/components/ui/LiveClock";
+import VersionFooter from "@/components/ui/VersionFooter";
 import {
   IconBilling,
   IconCampaigns,
@@ -398,6 +399,7 @@ export default function ShellChrome({
           <button className="btn secondary" onClick={doLogout}>
             <span className="label">خروج</span>
           </button>
+          <VersionFooter />
         </div>
       </aside>
 

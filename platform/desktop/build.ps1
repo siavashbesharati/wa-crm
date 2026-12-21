@@ -15,7 +15,7 @@ exe, so replacing the file is an update. See platform/desktop/README.md.
 [CmdletBinding()]
 param(
     [string]$OutDir = "",
-    [string]$Version = "v1",
+    [string]$Version = "",    # default: v<platform\web\VERSION>
     [string]$PythonExe = "python",
     [switch]$RecreateVenv,   # throw away and rebuild the venv (do this when requirements change)
     [switch]$SkipWeb,        # reuse the existing platform\web\out (after a failed Python step)
@@ -66,7 +66,14 @@ try {
 if ($pythonCode -ne 0) { Fail "Python 3.11+ 64-bit required. Pass -PythonExe with its full path. $pythonCheck" }
 Step "Using Python: $PythonExe"
 
+$VersionFile = Join-Path $WebDir "VERSION"
+if (-not $Version) {
+    if (-not (Test-Path $VersionFile)) { Fail "missing $VersionFile - it sets the default -Version" }
+    $Version = "v" + (Get-Content $VersionFile -Raw).Trim()
+}
 if ($Version -notmatch '^v[0-9]+(\.[0-9]+)*$') { Fail "-Version must look like v1, v2 or v1.2 (got '$Version')" }
+$Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+Step "Version $Version (stamp $Stamp)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
 if ($nodeMajor -lt 20) { Fail "node 20+ required for next build (found $(node -v))" }
@@ -104,6 +111,9 @@ if ($SkipWeb) {
     if (-not (Test-Path (Join-Path $WebOut "index.html"))) { Fail "no export at $WebOut; drop -SkipWeb" }
 } else {
     Step "Building the static UI export"
+    # The UI reads these at build time: footer version display + updater comparison.
+    $env:NEXT_PUBLIC_APP_VERSION = $Version.TrimStart('v')
+    $env:NEXT_PUBLIC_BUILD_STAMP = $Stamp
     if (-not (Test-Path (Join-Path $WebDir "node_modules"))) {
         Run "npm.cmd" @("ci") $WebDir
     }
@@ -145,5 +155,5 @@ Write-Host "sha256  : $hash" -ForegroundColor Green
 Write-Host ""
 Write-Host "Double-click the exe: it starts a local server and opens http://127.0.0.1:8765/."
 Write-Host "Data: %LOCALAPPDATA%\Bidar (never next to the exe). Logs: %LOCALAPPDATA%\Bidar\logs."
-Write-Host "Not in this build: WhatsApp/Bale/Divar connectors, code signing, licence activation, updater."
+Write-Host "Not in this build: WhatsApp/Bale/Divar connectors, code signing, licence activation."
 Write-Host "Publish: copy the .exe AND its .sha256 into BIDAR_RELEASES_DIR on the server."

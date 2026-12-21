@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { resolveApiBaseUrl } from "@/lib/api";
+import { APP_VERSION } from "@/lib/version";
 import { IS_DESKTOP } from "@/lib/build-target";
 import {
   IconChannels,
@@ -214,6 +215,7 @@ export function BottomNav({
                   <span className="more-sheet-label">خروج</span>
                 </button>
               ) : null}
+              <div className="version-line more-sheet-version">نسخه {APP_VERSION}</div>
             </div>
           </div>
         </div>
