@@ -1,9 +1,8 @@
-"""Desktop edition identity: one business, one owner, no phone verification.
+"""Desktop edition identity: one business, one owner.
 
-There is no password column in this schema and the desktop build does not invent one —
-it never asks. The per-install random HS256 secret in the data directory is the whole
-authentication story on a single-user laptop; §6 of the distribution plan replaces this
-with licence-gated entitlements when the key format is settled.
+The owner is bound to the phone number verified through the hosted router (SMS OTP);
+the local JWT still comes from the per-install HS256 secret in the data directory so
+the panel keeps working offline after the first login.
 """
 
 from __future__ import annotations
@@ -11,6 +10,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.models import MemberRole, Membership, Organization, PlatformSetting, User
+from app.services.phone import normalize_phone_for_storage, phone_aliases
 
 # Not dialable, so it can never receive an OTP; identifies the install's owner row.
 OWNER_PHONE = "00000000000"
@@ -22,22 +22,45 @@ ORG_NAME_KEY = "local_org_name"
 DESKTOP_PLAN = "scale"
 
 
-def ensure_local_owner(db: Session) -> tuple[User, Organization, Membership]:
+def ensure_local_owner(
+    db: Session, phone: str | None = None
+) -> tuple[User, Organization, Membership]:
     """Return the install's owner/org/membership, creating them on first run.
 
     Only ever fills gaps — a reinstall over an existing data directory must reuse the
-    customer's business rather than creating a second empty one.
+    customer's business rather than creating a second empty one. When a verified phone
+    is supplied, an existing owner row (including the legacy sentinel phone) adopts it.
     """
+    verified = normalize_phone_for_storage(phone or "") if phone else ""
+    if verified:
+        aliases = phone_aliases(verified)
+        found = (
+            db.query(Membership, User, Organization)
+            .join(User, User.id == Membership.user_id)
+            .join(Organization, Organization.id == Membership.org_id)
+            .filter(Membership.role == MemberRole.owner, User.phone.in_(aliases))
+            .order_by(Membership.created_at.asc())
+            .first()
+        )
+        if found:
+            mship, user, org = found
+            return user, org, mship
+
     found = (
         db.query(Membership, User, Organization)
         .join(User, User.id == Membership.user_id)
         .join(Organization, Organization.id == Membership.org_id)
-        .filter(Membership.role == MemberRole.owner, User.phone == OWNER_PHONE)
+        .filter(Membership.role == MemberRole.owner)
         .order_by(Membership.created_at.asc())
         .first()
     )
     if found:
         mship, user, org = found
+        if verified and user.phone != verified:
+            user.phone = verified
+            db.add(user)
+            db.commit()
+            db.refresh(user)
         return user, org, mship
 
     row = db.get(PlatformSetting, ORG_NAME_KEY)
@@ -47,9 +70,10 @@ def ensure_local_owner(db: Session) -> tuple[User, Organization, Membership]:
     else:
         db.add(PlatformSetting(key=ORG_NAME_KEY, value={"name": org_name}))
 
-    user = db.query(User).filter(User.phone == OWNER_PHONE).first()
+    owner_phone = verified or OWNER_PHONE
+    user = db.query(User).filter(User.phone == owner_phone).first()
     if user is None:
-        user = User(phone=OWNER_PHONE, display_name=OWNER_NAME)
+        user = User(phone=owner_phone, display_name=OWNER_NAME)
         db.add(user)
         db.flush()
 

@@ -1,8 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for the Windows desktop build. Run it through build.ps1, not directly.
 
-onefile: the deliverable is one clickable `bidar-desktop-<ver>-win-x64-<stamp>.exe`, not a folder
-and not a zip. Cost of that choice, stated so nobody rediscovers it: the exe unpacks itself to a
+onefile: the deliverable is one clickable `bidar-app.vN.exe`, not a folder and not a zip. Cost of that choice, stated so nobody rediscovers it: the exe unpacks itself to a
 temp folder on every launch (a few seconds on a slow disk) and unsigned single-file PyInstaller
 bodies trip SmartScreen and antivirus more often than an installed folder does. Code signing is
 what fixes that, not the layout — see server-brain architecture/desktop-distribution.md §11/§13.
@@ -17,11 +16,14 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 HERE = Path(SPECPATH)
 API_DIR = HERE.parent / "api"
 WEB_OUT = HERE.parent / "web" / "out"
+ICON = HERE / "bidar.ico"
 
 if not WEB_OUT.is_dir():
     raise SystemExit(
         f"missing static export at {WEB_OUT}; run `npm run build:desktop` in platform/web first"
     )
+if not ICON.is_file():
+    raise SystemExit(f"missing desktop icon at {ICON}")
 
 hiddenimports = []
 hiddenimports += collect_submodules("uvicorn")  # .auto names are resolved at runtime
@@ -67,11 +69,11 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="bidar",
+    name="bidar-app",
     debug=False,
     strip=False,
     upx=False,
     runtime_tmpdir=None,
-    console=True,  # a failed start must stay readable; the window closes only when the server stops
-    icon=None,
+    console=False,  # windowed: the session log file is the only output, never a black console
+    icon=str(ICON),
 )

@@ -42,6 +42,7 @@ from app.routers import (
     bale_connector,
     bale_pair,
     blog,
+    router as router_gateway,
 )
 from app.services.sse_hub import sse_hub
 
@@ -176,6 +177,7 @@ ROUTERS = [
     bale_pair.router,
     bale_connector.router,
     blog.router,
+    router_gateway.router,
 ]
 
 
@@ -514,6 +516,8 @@ async def block_writes_when_schema_broken(request: Request, call_next):
     allowed_when_read_only = (
         "/api/health",
         "/api/auth/local/session",
+        "/api/auth/otp/request",
+        "/api/auth/otp/verify",
         "/api/auth/refresh",
         "/api/auth/demo/login",
     )

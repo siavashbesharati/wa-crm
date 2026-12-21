@@ -7,14 +7,15 @@ PyInstaller cannot cross-compile, so nothing here works from Linux/macOS.
   .\platform\desktop\build.ps1 -RecreateVenv -SkipWeb
   .\platform\desktop\build.ps1 -OutDir D:\out
 
-Output: <OutDir>\bidar-desktop-<version>-win-x64-<stamp>.exe plus its SHA-256 sidecar. One file the
-user double-clicks - no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
+Output: <OutDir>\bidar-app.<Version>.exe (default bidar-app.v1.exe) plus its SHA-256 sidecar.
+One file the user double-clicks - no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
 exe, so replacing the file is an update. See platform/desktop/README.md.
 #>
 
 [CmdletBinding()]
 param(
     [string]$OutDir = "",
+    [string]$Version = "v1",
     [string]$PythonExe = "python",
     [switch]$RecreateVenv,   # throw away and rebuild the venv (do this when requirements change)
     [switch]$SkipWeb,        # reuse the existing platform\web\out (after a failed Python step)
@@ -65,6 +66,7 @@ try {
 if ($pythonCode -ne 0) { Fail "Python 3.11+ 64-bit required. Pass -PythonExe with its full path. $pythonCheck" }
 Step "Using Python: $PythonExe"
 
+if ($Version -notmatch '^v[0-9]+(\.[0-9]+)*$') { Fail "-Version must look like v1, v2 or v1.2 (got '$Version')" }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
 if ($nodeMajor -lt 20) { Fail "node 20+ required for next build (found $(node -v))" }
@@ -72,7 +74,8 @@ if ($nodeMajor -lt 20) { Fail "node 20+ required for next build (found $(node -v
 foreach ($probe in @(
     (Join-Path $ApiDir "requirements.txt"),
     (Join-Path $WebDir "package.json"),
-    (Join-Path $DesktopDir "bidar.spec")
+    (Join-Path $DesktopDir "bidar.spec"),
+    (Join-Path $DesktopDir "bidar.ico")
 )) {
     if (-not (Test-Path $probe)) { Fail "missing $probe - is this a full checkout?" }
 }
@@ -116,25 +119,17 @@ Run $VenvPy @("-m", "PyInstaller", "--noconfirm", "--clean",
              "--distpath", $PyiDist, "--workpath", $PyiWork,
              (Join-Path $DesktopDir "bidar.spec")) $DesktopDir
 
-# onefile: PyInstaller writes dist\bidar.exe and no _internal folder. The UI export is inside the
-# exe, so the only cheap proof it got bundled is size - a runtime-only exe is far smaller than one
-# carrying 11 MB of HTML/JS plus the Postgres/Redis-free app.
-$ExeOut = Join-Path $PyiDist "bidar.exe"
-if (-not (Test-Path $ExeOut)) { Fail "PyInstaller finished without $PyiDist\bidar.exe" }
+# onefile: PyInstaller writes dist\bidar-app.exe and no _internal folder. The UI export is inside
+# the exe, so the only cheap proof it got bundled is size - a runtime-only exe is far smaller than
+# one carrying 11 MB of HTML/JS plus the Postgres/Redis-free app.
+$ExeOut = Join-Path $PyiDist "bidar-app.exe"
+if (-not (Test-Path $ExeOut)) { Fail "PyInstaller finished without $PyiDist\bidar-app.exe" }
 $ExeMB = [math]::Round((Get-Item $ExeOut).Length / 1MB, 1)
-if ($ExeMB -lt 40) { Fail "bidar.exe is only $ExeMB MB - the UI export or the runtime is missing from it" }
+if ($ExeMB -lt 40) { Fail "bidar-app.exe is only $ExeMB MB - the UI export or the runtime is missing from it" }
 
 # ---------------------------------------------------------------- package
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$version = "0.0.0"
-foreach ($pf in @((Join-Path $RepoRoot "package.json"), (Join-Path $RepoRoot "platform\web\package.json"))) {
-    try {
-        $pkg = Get-Content $pf -Raw | ConvertFrom-Json
-        if ($pkg.version) { $version = $pkg.version; break }
-    } catch { }
-}
-$stamp = Get-Date -Format "yyyyMMdd-HHmm"
-$exeName = "bidar-desktop-$version-win-x64-$stamp.exe"
+$exeName = "bidar-app.$Version.exe"
 $exePath = Join-Path $OutDir $exeName
 if (Test-Path $exePath) { Remove-Item -Force $exePath }
 
@@ -149,6 +144,6 @@ Write-Host "size    : $([math]::Round((Get-Item $exePath).Length / 1MB, 1)) MB" 
 Write-Host "sha256  : $hash" -ForegroundColor Green
 Write-Host ""
 Write-Host "Double-click the exe: it starts a local server and opens http://127.0.0.1:8765/."
-Write-Host "Data: %LOCALAPPDATA%\Bidar (never next to the exe)."
+Write-Host "Data: %LOCALAPPDATA%\Bidar (never next to the exe). Logs: %LOCALAPPDATA%\Bidar\logs."
 Write-Host "Not in this build: WhatsApp/Bale/Divar connectors, code signing, licence activation, updater."
 Write-Host "Publish: copy the .exe AND its .sha256 into BIDAR_RELEASES_DIR on the server."

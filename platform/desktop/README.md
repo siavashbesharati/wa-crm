@@ -8,8 +8,8 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `requirements-win.txt` | (read by the script) | the desktop dependency set — only packages with Windows wheels |
 | `payload/python312._pth` | inside the zip | sys.path of the shipped runtime; ignores the customer's own Python |
 | `payload/bidar.cmd` | inside the zip | the launcher the customer double-clicks |
-| `build.ps1` | Windows | the same product as a frozen `bidar.exe` via PyInstaller |
-| `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/` |
+| `build.ps1` | Windows | the same product as a frozen, windowed `bidar-app.v1.exe` (or `-Version v2`, ...) via PyInstaller |
+| `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
 | `publish.ps1` | Windows | pull → build exe → GitHub Release → ssh the server to pull it |
 | `fetch-release.sh` | this Linux server | pulls the newest GitHub Release into `BIDAR_RELEASES_DIR` |
@@ -47,8 +47,8 @@ git clone <repo> ; cd bidar
 .\platform\desktop\build.ps1
 ```
 
-Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it only if a single signed
-`bidar.exe` matters more than building without a Windows box.
+Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it when a single icon-bearing
+`bidar-app.vN.exe` matters more than building without a Windows box.
 
 ## Publishing the exe from a Windows checkout
 
@@ -57,7 +57,7 @@ Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it only if a si
 ```
 
 1. `git pull --ff-only` the current branch (refuses a dirty tree, so the exe matches a commit).
-2. `build.ps1` → `dist\desktop\bidar-desktop-<ver>-win-x64-<stamp>.exe` + `.sha256`, hash re-checked.
+2. `build.ps1` → `dist\desktop\bidar-app.v1.exe` + `.sha256` (pass `-Version v2` for the next release), hash re-checked.
 3. `gh release create` — the exe and sidecar are uploaded to a GitHub Release (`--latest`).
 4. `scp` + `ssh`: the **server** runs `fetch-release.sh` with its own `gh auth token` and pulls that
    release into `/var/lib/bidar/releases` (sha256 checked; nothing is pushed from Windows to the server).
@@ -90,8 +90,13 @@ Same artifact without the script: unzip, double-click `bidar\bidar.cmd`.
 - `bidar\python.exe`, `bidar\Lib\site-packages\`, `bidar\platform\api\app\`, `bidar\platform\web\out\`.
 - Data goes to `%LOCALAPPDATA%\Bidar\` — SQLite DB, per-install JWT secret, connector keys
   (encrypted). Never next to the program: it must survive an update.
-- First run creates one business and one owner through `POST /api/auth/local/session`; there is no
-  login screen and no password.
+- Logs go to `%LOCALAPPDATA%\Bidar\logs\session-<mode>-<stamp>-<pid>.log`, one new file per launch.
+  The exe is windowed, so nothing is printed to a terminal; stdout/stderr and API/uvicorn logs go
+  only to that session file. The exe and Start Menu shortcut use the Bidar icon (`bidar.ico`).
+- First run shows the phone login screen. The OTP is requested and verified through the hosted
+  router at `https://bidar-app.ir/api/router/*` (never directly with sms.ir); the business owner is
+  bound to the verified mobile number. After login the local JWT keeps the panel usable offline,
+  while AI calls need the hosted router session.
 - Port 8765 on 127.0.0.1. Override with `BIDAR_PORT`. Starting a second copy opens the browser on
   the running one instead of failing.
 
@@ -108,13 +113,13 @@ first real run is a one-command test on any Windows 10/11 machine.
 | --- | --- | --- |
 | WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error) | server-brain `architecture/desktop-distribution.md` §5, §6 |
 | licence keys / activation | not implemented | §7 |
-| `/llm` router call for AI | AI stays server-side; the payload has no inference without it | §8 |
+| AI / SMS provider keys | never ship in the exe: OTP and LLM calls go through `https://bidar-app.ir/api/router/*` (override with `ROUTER_BASE_URL`) and need internet | §8 |
 | worker process | `bidar.cmd` starts the API only; `bidar_desktop.py worker` exists but nothing launches it | §6 |
 | code signing | needs a certificate | §D2 |
 | installer, updater UI, tray/Tauri shell | the one-line install is enough to test with a real customer | §6 |
 | Vazirmatn self-hosted | the export drops the jsdelivr `<link>`; Windows falls back to Tahoma | — |
 
-The `/super` admin panel and the marketing pages are still exported. `/super` is unreachable without
-an SMS code (no `SMS_IR_API_KEY` in the desktop build; `/api/auth/otp/request` returns 404), but both
-add weight and confuse the product; pruning `/super` by route list belongs with the blog exclusion
-already in `platform/web/scripts/desktop-build.mjs`.
+The `/super` admin panel and the marketing pages are still exported. `/super` is not part of the
+desktop product (desktop login always resolves to the local owner), and both add weight and confuse
+the product; pruning `/super` by route list belongs with the blog exclusion already in
+`platform/web/scripts/desktop-build.mjs`.

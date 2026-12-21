@@ -165,6 +165,11 @@ class Settings(BaseSettings):
     zibal_merchant_id: str = "zibal"
     public_base_url: str = "http://localhost:8000"
     web_base_url: str = "http://localhost:3000"
+    # Cloud router (bidar-app.ir) — the desktop edition sends SMS OTP and AI requests
+    # here; provider keys never ship in the exe. The hosted edition serves the router.
+    router_base_url: str = "https://bidar-app.ir/api"
+    router_token_days: int = 365
+    router_llm_daily_limit: int = 300
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends

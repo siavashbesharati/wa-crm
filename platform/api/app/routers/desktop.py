@@ -31,7 +31,10 @@ router = APIRouter(prefix="/desktop", tags=["desktop"])
 RELEASES_DIR_ENV = "BIDAR_RELEASES_DIR"
 _DEFAULT_DIR = "/var/lib/bidar/releases"
 
-# Exactly what build.ps1 (exe) and build-payload.sh (zip) name their output.
+# New exe releases use bidar-app.vN.exe; legacy timestamped names stay readable.
+_APP_ARTIFACT = re.compile(
+    r"^bidar-app\.(?P<version>v[0-9]+(?:\.[0-9]+)*)\.(?P<ext>exe)$"
+)
 _ARTIFACT = re.compile(
     r"^bidar-desktop-(?P<version>[0-9][0-9A-Za-z.\-]{0,31})-win-x64-(?P<stamp>\d{8}-\d{4})\.(?P<ext>exe|zip)$"
 )
@@ -70,13 +73,25 @@ def _sha256(path: Path) -> str:
     return digest
 
 
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.lstrip("v").split("."))
+
+
+def _release_sort_key(item: dict) -> tuple:
+    if item["version"].startswith("v"):
+        return (1, _version_key(item["version"]), item["built_at"], item["kind"] == "exe")
+    return (0, (), item["stamp"], item["kind"] == "exe")
+
+
 def _artifacts() -> list[dict]:
     root = releases_dir()
     if not root.is_dir():
         return []
     items = []
     for entry in sorted(root.iterdir()):
-        match = _ARTIFACT.match(entry.name)
+        app_match = _APP_ARTIFACT.match(entry.name)
+        legacy_match = None if app_match else _ARTIFACT.match(entry.name)
+        match = app_match or legacy_match
         if not match or not entry.is_file():
             continue
         items.append(
@@ -84,16 +99,16 @@ def _artifacts() -> list[dict]:
                 "version": match.group("version"),
                 "filename": entry.name,
                 "kind": match.group("ext"),
-                "stamp": match.group("stamp"),
+                "stamp": "" if app_match else legacy_match.group("stamp"),
                 "size_bytes": entry.stat().st_size,
                 "built_at": int(entry.stat().st_mtime),
                 "sha256": _sha256(entry),
                 "download_url": f"/api/desktop/download/{match.group('version')}",
             }
         )
-    # Newest filename stamp wins, and an exe beats a zip built in the same minute: the customer
-    # clicking a download button wants the double-clickable file.
-    items.sort(key=lambda x: (x["stamp"], x["kind"] == "exe"), reverse=True)
+    # New-format releases win over legacy ones, v2 over v1, then newest build time; an exe beats
+    # a zip built in the same minute because the customer wants the double-clickable file.
+    items.sort(key=_release_sort_key, reverse=True)
     return items
 
 

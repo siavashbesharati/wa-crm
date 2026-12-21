@@ -24,6 +24,7 @@ import webbrowser
 from pathlib import Path
 
 DEFAULT_PORT = 8765
+_SESSION_LOG_STREAM = None
 
 if not getattr(sys, "frozen", False):
     # A frozen build has app.* inside the archive. Run as a plain script, Python puts
@@ -37,6 +38,46 @@ def _env() -> None:
     os.environ.setdefault("APP_ENV", "production")
     os.environ.setdefault("PYTHONUTF8", "1")
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
+
+
+def _logs_dir() -> Path:
+    try:
+        from app.config import desktop_data_dir
+
+        base = desktop_data_dir()
+    except Exception:
+        raw = os.environ.get("BIDAR_DATA_DIR", "").strip()
+        if raw:
+            base = Path(raw).expanduser()
+        elif os.name == "nt":
+            local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            base = Path(local) / "Bidar"
+        else:
+            base = Path.home() / ".local" / "share" / "bidar"
+    logs = base / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    return logs
+
+
+def _setup_session_log(mode: str) -> Path:
+    global _SESSION_LOG_STREAM
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = _logs_dir() / f"session-{mode}-{stamp}-{os.getpid()}.log"
+    stream = path.open("a", encoding="utf-8", errors="replace", buffering=1)
+    sys.stdout = stream
+    sys.stderr = stream
+    try:
+        os.dup2(stream.fileno(), 1)
+        os.dup2(stream.fileno(), 2)
+    except (AttributeError, OSError):
+        pass
+    _SESSION_LOG_STREAM = stream
+    stream.write(
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')} INFO desktop session started "
+        f"mode={mode} pid={os.getpid()} log={path}\n"
+    )
+    stream.flush()
+    return path
 
 
 def _port() -> int:
@@ -73,6 +114,8 @@ def _wait_then_open(url: str, port: int) -> None:
 
 
 def run_api(port: int) -> int:
+    _setup_session_log("api")
+
     import uvicorn
 
     from app.config import get_settings
@@ -86,11 +129,12 @@ def run_api(port: int) -> int:
     url = f"http://127.0.0.1:{port}/"
     threading.Thread(target=_wait_then_open, args=(url, port), daemon=True).start()
     print(f"بیدار | bidar — {url}  (data: {settings.data_dir})")
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
     return 0
 
 
 def run_worker() -> int:
+    _setup_session_log("worker")
     from app.workers.runner import main as worker_main
 
     worker_main()

@@ -189,6 +189,10 @@ def get_org_ai_settings(
 
 
 def llm_is_configured(platform: dict) -> bool:
+    if get_settings().is_desktop:
+        from app.services.router_client import current_router_session
+
+        return bool(current_router_session())
     provider = (platform.get("provider") or "openai_compatible").strip().lower()
     if provider == "gemini":
         return bool((platform.get("gemini_api_key") or "").strip())
@@ -212,6 +216,27 @@ def generate_llm_text(
     """Call configured provider. Returns {reply, provider, model}. Raises on provider errors."""
     provider = (platform.get("provider") or "openai_compatible").strip().lower()
     temp = float(temperature if temperature is not None else platform.get("temperature") or 0.4)
+
+    if get_settings().is_desktop:
+        from app.services import router_client
+
+        session = router_client.current_router_session()
+        if not session:
+            raise HTTPException(
+                status_code=401,
+                detail="برای استفاده از هوش مصنوعی ابتدا با شماره موبایل وارد شوید",
+            )
+        out = router_client.llm_chat(
+            token=session["token"],
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temp,
+        )
+        return {
+            "reply": str(out.get("reply") or ""),
+            "provider": str(out.get("provider") or "router"),
+            "model": str(out.get("model") or ""),
+        }
 
     if provider == "gemini":
         api_key = (platform.get("gemini_api_key") or "").strip()
