@@ -12,12 +12,12 @@
 // happens, restore by hand:
 //   mv .desktop-stash/app/* app/ && rmdir -p .desktop-stash/app
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { cp, mkdir, rm, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WEB_ROOT = path.resolve(fileURLToPath(import.meta.url), "..", "..");
+const WEB_ROOT = realpathSync.native(path.resolve(fileURLToPath(import.meta.url), "..", ".."));
 const STASH = path.join(WEB_ROOT, ".desktop-stash");
 
 const EXCLUDED = [
@@ -28,8 +28,7 @@ const EXCLUDED = [
 ];
 
 function nextBinary() {
-  const local = path.join(WEB_ROOT, "node_modules", ".bin", process.platform === "win32" ? "next.cmd" : "next");
-  return existsSync(local) ? local : "next";
+  return realpathSync.native(path.join(WEB_ROOT, "node_modules", "next", "dist", "bin", "next"));
 }
 
 async function stashRoutes() {
@@ -63,11 +62,10 @@ async function restoreRoutes(moved) {
 
 function runBuild() {
   return new Promise((resolve) => {
-    const child = spawn(nextBinary(), ["build"], {
+    const child = spawn(process.execPath, [nextBinary(), "build", WEB_ROOT], {
       cwd: WEB_ROOT,
       stdio: "inherit",
-      shell: process.platform === "win32",
-      env: { ...process.env, BIDAR_WEB_TARGET: "export", NEXT_PUBLIC_DESKTOP: "1" },
+      env: { ...process.env, PWD: WEB_ROOT, BIDAR_WEB_TARGET: "export", NEXT_PUBLIC_DESKTOP: "1" },
     });
     child.on("error", (err) => {
       console.error(`failed to start next build: ${err.message}`);
