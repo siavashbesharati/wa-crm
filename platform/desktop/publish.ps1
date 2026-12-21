@@ -35,10 +35,16 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
     }
     $exe = Get-ChildItem $releaseDir -Filter '*.exe' -File |
-        Where-Object { $_.Name -match '^bidar-app\.v[0-9]+(\.[0-9]+)*\.exe$' -or $_.Name -match '^bidar-desktop-.*\.exe$' } |
+        Where-Object { $_.Name -match '^bidar-app\.[vD][0-9]+(\.[0-9]+)*\.exe$' -or $_.Name -match '^bidar-desktop-.*\.exe$' } |
         Sort-Object LastWriteTime, Name | Select-Object -Last 1
     if (-not $exe) { throw "No executable in $releaseDir" }
     if ($exe.Length -ge 100MB) { throw 'Executable exceeds the GitHub Git file-size limit' }
+    # Keep the hosted site's footer version in step with the published exe (D271 etc.).
+    $versionFile = Join-Path $RepoRoot 'platform\web\VERSION'
+    if ($exe.BaseName -match '^bidar-app\.([vD][0-9]+(\.[0-9]+)*)$' -and (Test-Path $versionFile)) {
+        Set-Content -Path $versionFile -Value ($Matches[1].TrimStart('v')) -Encoding ascii -NoNewline
+        Run git @('add', '--', $versionFile)
+    }
     $sidecar = "$($exe.FullName).sha256"
     $expected = (Get-Content -LiteralPath $sidecar -Raw).Trim().Split()[0]
     if ((Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Executable checksum mismatch' }

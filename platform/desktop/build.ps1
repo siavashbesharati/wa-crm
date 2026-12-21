@@ -68,10 +68,12 @@ Step "Using Python: $PythonExe"
 
 $VersionFile = Join-Path $WebDir "VERSION"
 if (-not $Version) {
-    if (-not (Test-Path $VersionFile)) { Fail "missing $VersionFile - it sets the default -Version" }
-    $Version = "v" + (Get-Content $VersionFile -Raw).Trim()
+    # Default: commit-count version like D271 - monotonic, no manual bumping needed.
+    $commitCount = (& git rev-list --count HEAD 2>$null | Out-String).Trim()
+    if ($commitCount -match '^[0-9]+$') { $Version = "D$commitCount" }
+    elseif (Test-Path $VersionFile) { $Version = "v" + (Get-Content $VersionFile -Raw).Trim() }
 }
-if ($Version -notmatch '^v[0-9]+(\.[0-9]+)*$') { Fail "-Version must look like v1, v2 or v1.2 (got '$Version')" }
+if ($Version -notmatch '^[vD][0-9]+(\.[0-9]+)*$') { Fail "-Version must look like D271, v1 or v1.2 (got '$Version')" }
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 Step "Version $Version (stamp $Stamp)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }
@@ -112,8 +114,7 @@ if ($SkipWeb) {
 } else {
     Step "Building the static UI export"
     # The UI reads these at build time: footer version display + updater comparison.
-    $env:NEXT_PUBLIC_APP_VERSION = $Version.TrimStart('v')
-    $env:NEXT_PUBLIC_BUILD_STAMP = $Stamp
+    $env:NEXT_PUBLIC_APP_VERSION = $Version.TrimStart('v')    $env:NEXT_PUBLIC_BUILD_STAMP = $Stamp
     if (-not (Test-Path (Join-Path $WebDir "node_modules"))) {
         Run "npm.cmd" @("ci") $WebDir
     }

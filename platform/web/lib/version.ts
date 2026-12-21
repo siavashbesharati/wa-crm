@@ -28,8 +28,9 @@ export type ReleasesOut = {
 };
 
 function parseVersion(v: string): number[] {
+  // Accepts "8.0.0", "v8.0.0" and commit-count versions like "D271".
   return v
-    .replace(/^v/i, "")
+    .replace(/^[vD]/i, "")
     .split(".")
     .map((part) => Number.parseInt(part, 10) || 0);
 }
