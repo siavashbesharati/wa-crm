@@ -25,6 +25,7 @@ from app.schemas import (
     TokenRefreshIn,
     UserProfileIn,
 )
+from app.services import router_client
 from app.services.otp import consume_otp, issue_otp
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 from app.services.security import (
@@ -123,32 +124,23 @@ def _token_out(
     )
 
 
-@router.post("/local/session", response_model=TokenOut)
-def local_session(db: Session = Depends(get_db)):
-    """Desktop edition entry point — the machine is the credential.
-
-    Creates the install's business on first run and hands back a session signed with
-    the per-install secret in the data directory. No SMS, no password (§5).
-    """
-    if not settings.is_desktop:
-        raise HTTPException(status_code=404, detail="در دسترس نیست")
-
-    from app.services.local_identity import ensure_local_owner
-
-    user, org, mship = ensure_local_owner(db)
-    if getattr(org, "status", "active") == "suspended":
-        raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
-    return _token_out(db, user, org, mship)
-
-
 @router.post("/otp/request")
 def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
-    """Unified phone OTP — works for both existing and new numbers."""
-    if settings.is_desktop:
-        raise HTTPException(status_code=404, detail="در نسخه دسکتاپ ورود با پیامک وجود ندارد")
+    """Unified phone OTP — works for both existing and new numbers.
+
+    Desktop edition forwards the request to the hosted router (bidar-app.ir) so the
+    SMS.ir key stays on the server; the hosted edition sends it directly.
+    """
     phone = _normalize_phone(body.phone)
     if len(phone) < 8:
         raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
+    if settings.is_desktop:
+        router_client.otp_request(phone)
+        return {
+            "ok": True,
+            "exists": True,
+            "message": "کد تأیید پیامک شد",
+        }
 
     existing = _find_user_by_phone(db, phone)
     issue_otp(db, phone)
@@ -165,6 +157,20 @@ def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
     phone = _normalize_phone(body.phone)
     if len(phone) < 8:
         raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
+
+    if settings.is_desktop:
+        data = router_client.otp_verify(phone, body.code.strip())
+        router_client.save_router_session(
+            db,
+            token=str(data.get("router_token") or ""),
+            phone=str(data.get("phone") or phone),
+        )
+        from app.services.local_identity import ensure_local_owner
+
+        user, org, mship = ensure_local_owner(db, phone=phone)
+        if getattr(org, "status", "active") == "suspended":
+            raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
+        return _token_out(db, user, org, mship, is_new=False)
 
     consume_otp(db, phone, body.code)
 
@@ -323,6 +329,10 @@ def refresh_session(body: TokenRefreshIn, db: Session = Depends(get_db)):
 def logout(body: LogoutIn, db: Session = Depends(get_db)):
     """Revoke refresh token so the client session cannot be renewed."""
     revoke_refresh_token(db, body.refresh_token)
+    if settings.is_desktop:
+        old = router_client.clear_router_session(db)
+        if old:
+            router_client.logout(old)
     db.commit()
     return {"ok": True}
 

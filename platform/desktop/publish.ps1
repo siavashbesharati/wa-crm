@@ -34,8 +34,9 @@ try {
         & (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
     }
-    $exe = Get-ChildItem $releaseDir -Filter 'bidar-desktop-*-win-x64-*.exe' -File |
-        Sort-Object Name | Select-Object -Last 1
+    $exe = Get-ChildItem $releaseDir -Filter '*.exe' -File |
+        Where-Object { $_.Name -match '^bidar-app\.v[0-9]+(\.[0-9]+)*\.exe$' -or $_.Name -match '^bidar-desktop-.*\.exe$' } |
+        Sort-Object LastWriteTime, Name | Select-Object -Last 1
     if (-not $exe) { throw "No executable in $releaseDir" }
     if ($exe.Length -ge 100MB) { throw 'Executable exceeds the GitHub Git file-size limit' }
     $sidecar = "$($exe.FullName).sha256"

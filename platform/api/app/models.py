@@ -266,6 +266,22 @@ class RefreshToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class RouterToken(Base):
+    """Desktop client session issued after phone OTP by the hosted router."""
+
+    __tablename__ = "router_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    phone: Mapped[str] = mapped_column(String(32), index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    usage_day: Mapped[str] = mapped_column(String(10), default="")
+    llm_calls: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class ChannelAccount(Base):
     __tablename__ = "channel_accounts"
 

@@ -123,35 +123,87 @@ def panel_flows(c, h, *, expect_rows: bool) -> None:
         print(f"  (no channels connected yet: {sorted(channels) or 'none'} — ingest skipped)")
 
 
-def identity_checks(c, settings) -> None:
-    """§5: the desktop install logs in by existing, and cannot send SMS."""
+def _patch_router(rc):
+    """Smoke runs offline: stub the hosted router's OTP endpoints."""
+    orig_req = rc.otp_request
+    orig_verify = rc.otp_verify
+    rc.otp_request = lambda phone: {"ok": True, "message": "کد تأیید پیامک شد"}
+    rc.otp_verify = lambda phone, code: {
+        "ok": True,
+        "router_token": "smoke-router-token-0123456789",
+        "phone": phone,
+    }
+    return orig_req, orig_verify
+
+
+def identity_checks(c, settings) -> str | None:
+    """§5: desktop logs in by phone OTP through the hosted router; no local bypass."""
     if not settings.is_desktop:
         r = c.post("/api/auth/local/session")
         check("local/session absent in server edition", r.status_code == 404, str(r.status_code))
-        return
+        return None
 
-    r = c.post("/api/auth/local/session")
-    body = r.json() if r.status_code == 200 else {}
-    check("local/session mints a panel token with no SMS", bool(body.get("access_token")), str(r.status_code))
-    r2 = c.post("/api/auth/local/session")
-    check(
-        "second call reuses the same business",
-        r2.json().get("org_id") == body.get("org_id") and bool(body.get("org_id")),
-        f"{body.get('org_id')} == {r2.json().get('org_id')}",
-    )
+    from app.services import router_client as rc
 
-    h = {"Authorization": f"Bearer {body['access_token']}"}
-    me = c.get("/api/auth/me", headers=h)
-    check("token authenticates /auth/me", me.status_code == 200, str(me.status_code))
-    org = c.get("/api/orgs/current", headers=h)
-    check("org is the local business", org.status_code == 200 and bool(org.json().get("name")), str(org.json())[:80])
+    orig_req, orig_verify = _patch_router(rc)
+    try:
+        r = c.post("/api/auth/local/session")
+        check(
+            "local/session absent in desktop edition",
+            r.status_code in (404, 405),
+            str(r.status_code),
+        )
+        r = c.post("/api/router/otp/request", json={"phone": "09121110000"})
+        check(
+            "hosted router endpoints are absent in desktop edition",
+            r.status_code in (404, 405),
+            str(r.status_code),
+        )
 
-    r = c.post("/api/auth/otp/request", json={"phone": "09121110000"})
-    check("SMS OTP disabled in desktop edition", r.status_code == 404, str(r.status_code))
-    r = c.post("/api/auth/demo/login")
-    check("demo seed cannot run on a customer machine", r.status_code == 404, str(r.status_code))
-    health = c.get("/api/health").json()
-    check("health reports the edition", health.get("edition") == "desktop", str(health)[:120])
+        r = c.post("/api/auth/otp/request", json={"phone": "09121110000"})
+        check(
+            "desktop OTP request goes through the hosted router",
+            r.status_code == 200,
+            f"{r.status_code} {r.text[:80]}",
+        )
+        r = c.post("/api/auth/otp/verify", json={"phone": "09121110000", "code": "123456"})
+        body = r.json() if r.status_code == 200 else {}
+        check(
+            "desktop OTP verify mints a local panel token",
+            bool(body.get("access_token")),
+            f"{r.status_code} {r.text[:80]}",
+        )
+        sess = rc.current_router_session()
+        check(
+            "desktop stores the router token for later calls",
+            bool(sess and sess.get("token") == "smoke-router-token-0123456789"),
+            str(sess.get("phone") if sess else None),
+        )
+
+        r2 = c.post("/api/auth/otp/verify", json={"phone": "09121110000", "code": "123456"})
+        check(
+            "second login reuses the same business",
+            r2.json().get("org_id") == body.get("org_id") and bool(body.get("org_id")),
+            f"{body.get('org_id')} == {r2.json().get('org_id')}",
+        )
+
+        h = {"Authorization": f"Bearer {body['access_token']}"}
+        me = c.get("/api/auth/me", headers=h)
+        check("token authenticates /auth/me", me.status_code == 200, str(me.status_code))
+        org = c.get("/api/orgs/current", headers=h)
+        check(
+            "org is the local business",
+            org.status_code == 200 and bool(org.json().get("name")),
+            str(org.json())[:80],
+        )
+
+        r = c.post("/api/auth/demo/login")
+        check("demo seed cannot run on a customer machine", r.status_code == 404, str(r.status_code))
+        health = c.get("/api/health").json()
+        check("health reports the edition", health.get("edition") == "desktop", str(health)[:120])
+        return str(body.get("access_token") or "")
+    finally:
+        rc.otp_request, rc.otp_verify = orig_req, orig_verify
 
 
 def schema_harness_checks(settings, engine) -> None:
@@ -245,11 +297,19 @@ def schema_harness_checks(settings, engine) -> None:
 
     sm.state["read_only"] = True
     with TestClient(M.app) as c:
-        tok = (
-            c.post("/api/auth/local/session").json().get("access_token")
-            if settings.is_desktop
-            else c.post("/api/auth/demo/login").json().get("access_token")
-        )
+        if settings.is_desktop:
+            from app.services import router_client as rc
+
+            orig_req, orig_verify = _patch_router(rc)
+            try:
+                tok = c.post(
+                    "/api/auth/otp/verify",
+                    json={"phone": "09121110000", "code": "123456"},
+                ).json().get("access_token")
+            finally:
+                rc.otp_request, rc.otp_verify = orig_req, orig_verify
+        else:
+            tok = c.post("/api/auth/demo/login").json().get("access_token")
         r = c.post("/api/leads", headers={"Authorization": f"Bearer {tok}"}, json={"name": "نوشتن در حالت خواندنی"})
         check("writes blocked while read-only", r.status_code == 503, str(r.status_code))
         g = c.get("/api/leads", headers={"Authorization": f"Bearer {tok}"})
@@ -298,8 +358,9 @@ def main() -> int:
         runpy.run_path(str(ROOT / "scripts" / "seed_demo_full.py"), run_name="__main__")
 
     with TestClient(M.app) as c:
-        identity_checks(c, settings)
-        tok = c.post("/api/auth/local/session" if settings.is_desktop else "/api/auth/demo/login").json().get("access_token")
+        tok = identity_checks(c, settings)
+        if not tok:
+            tok = c.post("/api/auth/demo/login").json().get("access_token")
         if not tok:
             return FAIL + 1
         panel_flows(c, {"Authorization": f"Bearer {tok}"}, expect_rows=seed or not settings.is_desktop)
