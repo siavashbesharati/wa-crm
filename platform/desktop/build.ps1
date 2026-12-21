@@ -52,10 +52,18 @@ function Run($exe, $arguments, $where) {
 # ---------------------------------------------------------------- preflight
 Step "Checking the toolchain"
 
-& $PythonExe -c "import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 11) else 'python 3.11+ required')" 2>$null
-if ($LASTEXITCODE -ne 0) { Fail "python not found or too old (need 3.11+ 64-bit, found via -PythonExe)" }
-$bitness = (& $PythonExe -c "import struct;print(struct.calcsize('P')*8)")
-if ($bitness -ne 64) { Fail "the venv must be 64-bit so the exe is 64-bit (got $bitness-bit)" }
+if (-not $PSBoundParameters.ContainsKey('PythonExe') -and (Get-Command py.exe -ErrorAction SilentlyContinue)) {
+    $detectedPython = & py.exe -3 -c "import sys; print(sys.executable)" 2>&1
+    if ($LASTEXITCODE -eq 0) { $PythonExe = ($detectedPython | Out-String).Trim() }
+}
+try {
+    $pythonCheck = & $PythonExe -c "import sys,struct; raise SystemExit(0 if sys.version_info[:2] >= (3, 11) and struct.calcsize('P') == 8 else 'Python 3.11+ 64-bit required')" 2>&1
+    $pythonCode = $LASTEXITCODE
+} catch {
+    Fail "Cannot run '$PythonExe'. Install Python 3.11+ 64-bit or pass -PythonExe with its full path. $($_.Exception.Message)"
+}
+if ($pythonCode -ne 0) { Fail "Python 3.11+ 64-bit required. Pass -PythonExe with its full path. $pythonCheck" }
+Step "Using Python: $PythonExe"
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])

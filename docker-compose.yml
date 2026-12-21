@@ -82,6 +82,7 @@ services:
       DATABASE_URL: postgresql+psycopg://crm:crm@db:5432/crm
       REDIS_URL: redis://redis:6379/0
     volumes:
+      - ./platform/desktop/releases:/var/lib/bidar/releases:ro
       - api_secrets:/app/.local
       - support_uploads:/app/data/support_uploads
       - task_uploads:/app/data/task_attachments

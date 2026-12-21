@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
+import fs from "fs";
 import path from "path";
 
-const appRoot = path.join(__dirname);
+// Windows treats paths case-insensitively, but Webpack does not: mixed `vps` and `VPS`
+// imports produce duplicate React modules and fail static export. Normalize to the
+// filesystem's canonical casing before Next resolves the project.
+const appRoot = fs.realpathSync.native(path.join(__dirname));
 // BIDAR_WEB_TARGET=export builds the desktop app's UI: static files that the packaged
 // FastAPI process serves on the same origin, with no Node runtime on the customer's
 // laptop. Anything that needs a server (rewrites, image optimization) is dropped only in
@@ -26,6 +30,9 @@ const nextConfig: NextConfig = {
   // Docker image. Set to false in CI/dev to keep the dev server fast.
   // (Toggle via NEXT_OUTPUT_STANDALONE=1 in the build environment.)
   output: staticExport ? "export" : process.env.NEXT_OUTPUT_STANDALONE === "1" ? "standalone" : undefined,
+  // Next 15 has a load-dependent static-export race (E696). Retrying page generation lets
+  // an otherwise valid export recover without weakening the hosted server build.
+  experimental: staticExport ? { staticGenerationRetryCount: 3 } : {},
   // The /_next/image endpoint does not exist in a static export; the only next/image
   // usages are two local favicons.
   images: staticExport ? { unoptimized: true } : {},
