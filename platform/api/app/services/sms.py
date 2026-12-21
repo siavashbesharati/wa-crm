@@ -162,6 +162,8 @@ def _post_verify(payload: dict[str, Any], api_key: str, *, proxy: str = "") -> d
 def send_otp(phone: str, code: str, *, db: Session | None = None) -> None:
     """Send verification SMS via sms.ir /v1/send/verify (with retries on timeout)."""
     settings = get_settings()
+    if settings.is_desktop:
+        raise HTTPException(status_code=404, detail="ارسال پیامک در نسخه دسکتاپ غیرفعال است")
     api_key = (settings.sms_ir_api_key or "").strip()
     if not api_key:
         raise HTTPException(

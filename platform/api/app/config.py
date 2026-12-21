@@ -1,21 +1,59 @@
+import logging
+import os
+import secrets
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 _API_DIR = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _API_DIR / "wa_crm.db"
-_JWT_SECRET_FILE = _API_DIR / ".local" / "jwt_secret"
-_WA_CONNECTOR_KEY_FILE = _API_DIR / ".local" / "wa_connector_key"
-_DIVAR_CONNECTOR_KEY_FILE = _API_DIR / ".local" / "divar_connector_key"
-_BALE_CONNECTOR_KEY_FILE = _API_DIR / ".local" / "bale_connector_key"
-_WA_CREDS_KEY_FILE = _API_DIR / ".local" / "wa_creds_fernet_key"
+_APP_NAME = "Bidar"
+logger = logging.getLogger(__name__)
+
+
+def _desktop_mode() -> bool:
+    """EDITION is read straight from the process env because the DB and secret paths
+    below are resolved as pydantic *field defaults*, i.e. before Settings exists.
+    Settings.edition is the authoritative value for runtime branching."""
+    return os.environ.get("EDITION", "").strip().lower() == "desktop"
+
+
+def desktop_data_dir() -> Path:
+    """Writable per-user directory for the desktop edition. The install directory is
+    read-only on Windows (Program Files) and a frozen build has no stable __file__
+    directory, so nothing persistent may live next to the code."""
+    raw = os.environ.get("BIDAR_DATA_DIR", "").strip()
+    if raw:
+        base = Path(raw).expanduser()
+    elif os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        base = Path(local) / _APP_NAME
+    else:
+        base = Path.home() / ".local" / "share" / _APP_NAME.lower()
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+_SECRET_DIR = desktop_data_dir() if _desktop_mode() else _API_DIR / ".local"
+_JWT_SECRET_FILE = _SECRET_DIR / "jwt_secret"
+_WA_CONNECTOR_KEY_FILE = _SECRET_DIR / "wa_connector_key"
+_DIVAR_CONNECTOR_KEY_FILE = _SECRET_DIR / "divar_connector_key"
+_BALE_CONNECTOR_KEY_FILE = _SECRET_DIR / "bale_connector_key"
+_WA_CREDS_KEY_FILE = _SECRET_DIR / "wa_creds_fernet_key"
 
 
 def _default_database_url() -> str:
     """Stable SQLite path — same DB regardless of process working directory."""
+    if _desktop_mode():
+        return f"sqlite+pysqlite:///{(desktop_data_dir() / 'bidar.db').as_posix()}"
     return f"sqlite+pysqlite:///{_DEFAULT_DB.resolve().as_posix()}"
+
+
+def _initial_secret(fallback: str) -> str:
+    """A shipped desktop build must never run on a published default secret."""
+    return secrets.token_urlsafe(48) if _desktop_mode() else fallback
 
 
 def _load_or_create_secret_file(path: Path, fallback: str, *, min_len: int = 8) -> str:
@@ -26,10 +64,11 @@ def _load_or_create_secret_file(path: Path, fallback: str, *, min_len: int = 8) 
             secret = path.read_text(encoding="utf-8").strip()
             if len(secret) >= min_len:
                 return secret
-        path.write_text(fallback, encoding="utf-8")
-        return fallback
+        value = _initial_secret(fallback)
+        path.write_text(value, encoding="utf-8")
+        return value
     except OSError:
-        return fallback
+        return _initial_secret(fallback)
 
 
 def _load_or_create_jwt_secret() -> str:
@@ -85,6 +124,9 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     log_level: str = "INFO"
+    # server = hosted deployment (Postgres, Redis, SMS OTP, Zibal).
+    # desktop = packaged Windows app (SQLite, file queue, licence key).
+    edition: str = "server"
     database_url: str = _default_database_url()
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = _load_or_create_jwt_secret()
@@ -152,6 +194,25 @@ class Settings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
+    @model_validator(mode="after")
+    def _apply_edition(self) -> "Settings":
+        if self.is_desktop:
+            # /api/auth/demo/login seeds a whole fake real-estate business into whatever
+            # database it is pointed at. On a customer machine that is data loss.
+            self.demo_enabled = False
+            if not self.database_url.startswith("sqlite"):
+                # An inherited DATABASE_URL (the API image bakes a Postgres one, and any
+                # other Python app on the customer's machine may export one) must not
+                # brick the install: there is no Postgres to reach, and "cannot start"
+                # reads as a broken product rather than a configuration problem.
+                logger.warning(
+                    "EDITION=desktop ignored DATABASE_URL=%s; using %s",
+                    self.database_url,
+                    _default_database_url(),
+                )
+                self.database_url = _default_database_url()
+        return self
+
     @field_validator("sms_ir_template_id", mode="before")
     @classmethod
     def _empty_template_id(cls, v):
@@ -173,6 +234,15 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
+
+    @property
+    def is_desktop(self) -> bool:
+        return self.edition.strip().lower() == "desktop"
+
+    @property
+    def data_dir(self) -> Path:
+        """Root for every file this process creates at runtime (DB, queues, media)."""
+        return desktop_data_dir() if self.is_desktop else _API_DIR
 
 
 @lru_cache

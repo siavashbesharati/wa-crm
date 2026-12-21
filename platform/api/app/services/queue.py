@@ -86,7 +86,7 @@ def _file_queue() -> FileQueue:
     global _file
     if _file is None:
         # Next to SQLite DB by default
-        root = Path(__file__).resolve().parents[2] / "data" / "queues"
+        root = get_settings().data_dir / "data" / "queues"
         _file = FileQueue(root)
     return _file
 
