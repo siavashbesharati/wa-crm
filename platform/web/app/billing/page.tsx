@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
 import { List, ListItem } from "@/components/ui/List";
 import { PageLoading } from "@/components/ui/Spinner";
+import { TrustStrip } from "@/components/ui/TrustStrip";
 import { api, getSession } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 
@@ -271,6 +272,8 @@ function BillingPageInner() {
                 </span>
               </div>
             ) : null}
+
+            <TrustStrip />
           </Card>
 
           {history.length > 0 ? (
