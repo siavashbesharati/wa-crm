@@ -15,6 +15,7 @@ from app.models import (
     Membership,
     MemberRole,
     OutboundJob,
+    OutboundStatus,
     Task,
     TaskStatus,
     User,
@@ -205,6 +206,72 @@ class TestReminders(unittest.TestCase):
         self.db.refresh(task)
         self.assertEqual(task.notified_at, NOW)
         self.assertEqual(self.db.query(OutboundJob).count(), 0)
+
+    # ── D7/D9: the push decision has to be readable, not only in container logs ──
+
+    def test_a_push_that_was_blocked_says_why(self):
+        self.pair_self_account(jid="989129990000@s.whatsapp.net")
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="تماس", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        self.assertEqual(reminders.push_reminder(self.db, task=task, now=NOW), "")
+        self.db.refresh(task)
+        self.assertEqual(task.reminder_push["state"], "skipped")
+        self.assertEqual(task.reminder_push["reason"], "not_self_paired")
+        self.assertTrue(task.reminder_push["detail"])
+        self.assertEqual(task.reminder_push["operator_phone"], "09120674032")
+
+    def test_a_queued_push_records_the_job_it_made(self):
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="قرارداد", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        job_id = reminders.push_reminder(self.db, task=task, now=NOW)
+        self.db.refresh(task)
+        self.assertEqual(task.reminder_push["state"], "queued")
+        self.assertEqual(task.reminder_push["job_id"], job_id)
+        self.assertEqual(task.reminder_push["account_id"], "acc-1")
+
+    def test_the_summary_carries_the_live_job_outcome(self):
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="تمدید", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        reminders.push_reminder(self.db, task=task, now=NOW)
+        job = self.db.query(OutboundJob).one()
+        job.status = OutboundStatus.failed
+        job.error = "assertSessions → bad-request (400)"
+        self.db.add(job)
+        self.db.commit()
+        item = reminders.summary(self.db, org_id="org-1", now=NOW)["items"][0]
+        self.assertEqual(item["push"]["job_status"], "failed")
+        self.assertIn("bad-request", item["push"]["job_error"])
+
+    def test_a_push_disabled_in_settings_is_recorded_as_disabled(self):
+        from app.config import get_settings
+
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="فایل", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        settings = get_settings()
+        previous = settings.reminder_push
+        settings.reminder_push = False
+        try:
+            reminders.push_reminder(self.db, task=task, now=NOW)
+        finally:
+            settings.reminder_push = previous
+        self.db.refresh(task)
+        self.assertEqual(task.reminder_push["state"], "disabled")
+        self.assertEqual(self.db.query(OutboundJob).count(), 0)
+
+    def test_a_reminder_that_never_fired_has_no_push_record(self):
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="بعداً", due_at=NOW + timedelta(days=1)
+        )
+        item = reminders.summary(self.db, org_id="org-1", now=NOW)["items"][0]
+        self.assertEqual(item["push"], {})
+        self.assertIsNone(task.reminder_push)
 
     def test_the_badge_endpoint_returns_the_org_summary(self):
         from app.routers.tasks import reminders_due

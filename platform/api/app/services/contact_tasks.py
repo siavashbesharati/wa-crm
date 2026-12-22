@@ -173,6 +173,7 @@ def task_to_out(
         board_order=int(getattr(t, "board_order", 0) or 0),
         source=getattr(t, "source", None) or "manual",
         source_message_id=getattr(t, "source_message_id", None) or "",
+        reminder_push=getattr(t, "reminder_push", None) or None,
         created_at=t.created_at,
         updated_at=getattr(t, "updated_at", None),
         priority=int(getattr(t, "priority", 2) or 2),

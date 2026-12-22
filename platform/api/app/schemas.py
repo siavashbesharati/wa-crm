@@ -446,6 +446,8 @@ class TaskOut(BaseModel):
     board_order: int = 0
     source: str = "manual"
     source_message_id: str = ""
+    # what the last reminder push decided, and how its job got on: reminders.push_reminder
+    reminder_push: dict | None = None
     created_at: datetime
     updated_at: datetime | None = None
     priority: int = 2

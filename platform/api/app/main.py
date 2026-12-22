@@ -376,6 +376,9 @@ def _ensure_db_columns() -> None:
         if "source_message_id" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN source_message_id VARCHAR(120) DEFAULT ''"))
+        if "reminder_push" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN reminder_push JSON"))
         if "sprint_id" not in cols:
             with engine.begin() as conn:
                 conn.execute(

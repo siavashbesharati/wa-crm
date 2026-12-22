@@ -129,6 +129,16 @@ def summary(db: Session, *, org_id: str, now: datetime | None = None, limit: int
     items = []
     for task in rows:
         lead = db.get(Lead, task.lead_id) if task.lead_id else None
+        push = dict(getattr(task, "reminder_push", None) or {})
+        if push.get("job_id"):
+            # The decision is stored, but whether it *arrived* belongs to the job, so
+            # read that live instead of copying another stale copy of it onto the task.
+            from app.models import OutboundJob
+
+            job = db.get(OutboundJob, push["job_id"])
+            if job is not None:
+                push["job_status"] = getattr(job.status, "value", str(job.status or ""))
+                push["job_error"] = (job.error or "")[:300]
         items.append(
             {
                 "id": task.id,
@@ -137,6 +147,7 @@ def summary(db: Session, *, org_id: str, now: datetime | None = None, limit: int
                 "overdue": bool(task.due_at and task.due_at < moment),
                 "lead_name": lead.name if lead else "",
                 "notified_at": task.notified_at.isoformat() if task.notified_at else None,
+                "push": push,
             }
         )
     return {"ok": True, "count": pending_count(db, org_id=org_id, now=moment), "items": items}
@@ -208,24 +219,46 @@ def push_reminder(db: Session, *, task: Task, now: datetime | None = None) -> st
     Returns the job id, or '' when there is no safe target — a skipped push is
     normal (desktop-only org, operator number not paired) and never an error.
     No Message row: Message.lead_id is NOT NULL and this is not a customer thread.
+
+    Every branch writes the decision into `task.reminder_push`, because "the reminder
+    never arrived" was otherwise only answerable from container logs.
     """
     from app.config import get_settings
     from app.models import OutboundJob, OutboundStatus, SenderType
     from app.services.jalali import jalali_stamp
     from app.services.wa_jid import normalize_to_jid
 
-    if not get_settings().reminder_push:
+    moment = now or datetime.utcnow()
+
+    def note(state: str, reason: str = "", detail: str = "", **extra) -> str:
+        task.reminder_push = {
+            "state": state,
+            "reason": reason,
+            "detail": detail,
+            "at": moment.isoformat(timespec="seconds"),
+            **extra,
+        }
+        db.add(task)
+        db.commit()
         return ""
+
+    if not get_settings().reminder_push:
+        return note("disabled", "push_disabled", "ارسال یادآوری در تنظیمات سرور خاموش است")
     user = operator_for(db, task)
     if not user:
         logger.info("reminder push skipped org=%s task=%s: no operator", task.org_id, task.id)
-        return ""
+        return note("skipped", "no_operator", "کاربری برای این کسب‌وکار پیدا نشد")
     acc = self_account(db, org_id=task.org_id, user=user)
     if not acc:
         logger.info("reminder push skipped org=%s task=%s: not self-paired", task.org_id, task.id)
-        return ""
+        return note(
+            "skipped",
+            "not_self_paired",
+            "شمارهٔ واتساپ این کاربر با هیچ خط متصلی مطابقت ندارد، پس پیامی به خودش نرفته",
+            operator_phone=getattr(user, "phone", "") or "",
+        )
 
-    when = task.due_at or (now or datetime.utcnow())
+    when = task.due_at or moment
     job = OutboundJob(
         org_id=task.org_id,
         account_id=acc.id,
@@ -238,6 +271,16 @@ def push_reminder(db: Session, *, task: Task, now: datetime | None = None) -> st
         status=OutboundStatus.queued,
     )
     db.add(job)
+    db.flush()  # job.id is generated at flush, and the decision below stores it
+    task.reminder_push = {
+        "state": "queued",
+        "reason": "",
+        "detail": "",
+        "at": moment.isoformat(timespec="seconds"),
+        "job_id": job.id or "",
+        "account_id": acc.id,
+    }
+    db.add(task)
     db.commit()
     try:
         from app.services.sse_hub import publish_job_ready

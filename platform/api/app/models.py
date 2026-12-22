@@ -514,6 +514,9 @@ class Task(Base):
     board_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | ai | system
     source_message_id: Mapped[str] = mapped_column(String(120), default="")
+    # What push_reminder decided the last time this due time fired:
+    # {"state": queued|skipped|disabled, "reason": …, "job_id": …, "at": iso}
+    reminder_push: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Work item fields (Azure DevOps style)
     priority: Mapped[int] = mapped_column(Integer, default=2)  # 1 critical .. 4 low
     story_points: Mapped[float | None] = mapped_column(Float, nullable=True)
