@@ -710,10 +710,11 @@ def _fail(
     if retries[step["id"]] > MAX_RETRY:
         extra = "اگر الان جوابش را نداری بنویس «بعداً»." if step.get("skip") else "از گزینه‌های زیر انتخاب کن."
         tip = f"{error}\n\n{tip}\n{extra}"
-        if widget is None:
-            widget = _chips(step, allow_skip=True)
     else:
         tip = f"{error} دوباره: {step['q']}"
+    if widget is None:
+        # The rejected answer must land next to the same buttons, not below a dead bubble.
+        widget = _chips(step, allow_skip=True)
     assistant = _write(
         db, auth.org.id, state, "assistant", tip, None,
         widget=widget, status=status,
