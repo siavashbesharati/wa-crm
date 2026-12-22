@@ -1,6 +1,6 @@
 # بک‌لاگ و باگ‌های تأییدشده (Bidar)
 
-تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D311 (`release/desktop-bidar-no-browser`)
+تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D313 (`release/desktop-bidar-no-browser`)
 
 شاهد هر ردیف یا کوئری روی `iranexpedia-db` است یا لاگ کانتینر؛ چیزی که فقط حدس است در بخش
 «نیاز به بررسی» آمده، نه در «تأییدشده».
@@ -9,18 +9,21 @@
 
 | # | باگ | شاهد | شدت |
 |---|-----|------|-----|
-| B1 | **ارسال واتساپ روی سرور هرگز موفق نبوده.** تمام jobهای خروجی با `bad-request` در `assertSessions` (Baileys) fail می‌شوند. | `select sender_type,status,count(*) from outbound_jobs group by 1,2` → `ai/failed=2`, `system/failed=1`، هیچ `sent` نیست. لاگ `iranexpedia-wa`: `send failed … assertNodeErrorFree … messages-send.ts:265`. دو fail مربوط به ۱۳:۵۷ و **قبل** از دیپلوی امروز است. دریافت سالم است: همان ساعت ۵ پیام inbound. | blocker |
-| B2 | **پاسخ‌های ربات به مشتری نمی‌رسد.** همان مسیر B1 است: پاسخ AI هم `OutboundJob` می‌سازد، پس هر دو پاسخ `ai` ثبت‌شده fail شده‌اند. پنل این را به‌عنوان «پاسخ داده شد» نشان می‌دهد. | مثل B1 + `messages` ردیف outbound با `delivery_status='pending'` | blocker |
+| B1 | **ارسال از طریق کانکتور واتساپ شکست می‌خورد — ولی خودِ اکانت سالم است.** هر پیامی که از **گوشی** رفته `read`/`delivered` با `wa_message_id` واقعی دارد. فقط socket کانکتور نمی‌تواند بفرستد: `assertSessions` → `bad-request (400)`. | ۱۲:۵۵–۱۲:۵۶ پنج پیام `sender_type=agent` با `wa:A5…` و `delivered`/`read`؛ این‌ها هیچ `OutboundJob` نساخته‌اند و `agent_id` خالی دارند، یعنی از `messages.upsert` (fromMe) بازتاب شده‌اند نه از `/api/messages/send`. در مقابل هر ۳ job واقعی (۱۳:۵۷ ×۲، ۱۴:۱۶ یادآوری) با `bad-request` fail شده‌اند. لاگ: `assertNodeErrorFree … messages-send.ts:265`. دریافت و receipt سالم‌اند. | blocker |
+| B2 | **پاسخ‌های ربات به مشتری نمی‌رسد** — همان مسیر B1: پاسخ AI هم `OutboundJob` می‌سازد و همان socket را صدا می‌زند. پنل تا D313 آن را «در صف ارسال» نگه می‌داشت (حالا ✕ قرمز). | مثل B1؛ `messages` دو ردیف `ai` با `pending` که با `heal_stuck_bubbles` به `failed` رفتند (`{'checked': 2, 'healed': 2, 'failed': 2}`). | blocker |
 | B3 | **رفع شد (D313، کامیت `efcc05e`).** قبلاً وقتی job fail می‌شد ردیف `Message` برای همیشه `pending` می‌ماند؛ حالا `outbound_results.apply_job_outcome` حکم را برای هر چهار کانکتور (baileys/bale/divar/کانال عمومی) یکجا می‌نویسد و `heal_stuck_bubbles` ردیف‌های گیرکردهٔ قدیمی را اصلاح می‌کند. | شاهد قبلی: `select count(*) … delivery_status='pending' and created_at < now()-interval '10 min'` → ۲؛ divar هرگز Message را لمس نمی‌کرد. | ✅ |
 | B4 | **پیام‌های رسانه‌ای ورودی نادیده گرفته می‌شوند.** | لاگ: `Cannot derive from empty media key` در `downloadMediaMessage` ← `session.ts:313 processInbound`. یعنی عکس/فایل/ویس مشتری نه دانلود می‌شود نه ingest. | بالا |
 | B6 | **کلید هاستed AI در `/super` نامعتبر است.** همان یک کلید برای chat و embeddings استفاده می‌شود و OpenRouter به هر دو `401 "User not found."` برمی‌گرداند. یعنی پاسخ ربات یا از مسیر دیگری (gemini) می‌آید یا fallback؛ و embedding واقعی هرگز ساخته نمی‌شود. | `POST https://openrouter.ai/api/v1/embeddings` و `/chat/completions` با کلید `platform_settings.ai_defaults` → `401` (۵ تا ۱۰ ثانیه طول می‌کشد). `get_org_ai_settings` همان کلید را می‌دهد. | blocker |
 | B7 | **هر برداشت دانش ~۵ ثانیه تاخیر شبکه می‌خرید**؛ بعد از timeout به هش محلی می‌افتاد (۱۶۱ تست، از جمله ۷ تست جدید fallback). | `kb search ms=5770` در لاگ؛ `embed_crm_text` با timeout ۴۵ ثانیه. **در D311 درست شد**: timeout ۶s + cooldown ۱۵ دقیقه‌ای پس از اولین خطا — روی سرور: اولین برداشت ۶٫۵s (سقف)، برداشت‌های بعدی ۲۷ms. | بالا |
-| B5 | **`executeInitQueries` تایم‌اوت می‌شود** (`fetchProps` → `Timed Out`). هم‌ریشهٔ B1 است: وضعیت سشن/پروتکل این pairing با سرور واتساپ هم‌خوان نیست. | لاگ `unexpected error in 'init queries'` در `iranexpedia-wa` | بالا |
+| B5 | **`executeInitQueries` تایم‌اوت می‌شود** (`fetchProps` → `Timed Out`) و در ۲۴ ساعت اخیر چند `connection closed` با `statusCode 515 / 500 / 408` برای اکانت `2d282cec…`. همان ریشهٔ B1: حلقهٔ ارسال این pairing نمی‌تواند device/session بگیرد، در حالی که stream دریافت باز است. | لاگ `iranexpedia-wa`: `unexpected error in 'init queries'`، و `connection closed` های مکرر بین fail ها | بالا |
+| B8 | **از روی دیتابیس نمی‌شود فهمید پیام از Bidar رفته یا از گوشی.** هر دو مسیر یک `Message` با `sender_type='agent'` می‌نویسند؛ مسیر `/send` یک `OutboundJob` + `agent_id` دارد، مسیر بازتاب (fromMe) هیچ‌کدام را. پس «چه کسی چه چیزی فرستاد» رد ندارد (هم‌ریشهٔ D4). | `select … agent_id, wa_message_id from messages where direction='outbound'` → همه `agent_id` خالی، هیچ job هم‌زمان با ۱۲:۵۵ نیست | متوسط |
 
 ### راه‌حل پیشنهادی B1/B2/B5 (به این ترتیب)
-1. **جفت‌سازی مجدد** — در محصول هست: `POST /api/wa/accounts/{id}/pair/logout` (مالک/ادمین) هم `wa_auth_states` را پاک می‌کند هم `wa_jid` را؛ کانکتور بعدی QR تازه در حباب چت می‌دهد. نیاز به اسکن با گوشی دارد → کار تو.
-2. اگر ماند: **ارتقای Baileys**. نصب `@whiskeysockets/baileys 6.7.24`، آخرین `7.3.0`. الگوی «دریافت اوکی، ارسال bad-request» معمولاً همان شکستن پروتکل است. فقط build دوبارهٔ تصویر `wa-connector` روی سرور (بدون build ویندوزی).
-3. بعد از هر دو: **تست راند-تریپ واقعی** به یک شمارهٔ تستی خودت و بررسی `outbound_jobs.status='sent'`.
+شاهد جدید ترتیب را عوض کرد: **اعتبار pairing ثابت است** (دریافت، receipt و ارسال از گوشی همه کار می‌کنند)، پس اول چیزی که فقط حلقهٔ ارسال را می‌شکند.
+1. **ارتقای Baileys** — نصب `@whiskeysockets/baileys 6.7.24`، آخرین `7.3.0`. الگوی «دریافت اوکی، `assertSessions` → 400» همان شکستن پروتکل device-query است. فقط build دوبارهٔ تصویر `wa-connector` روی سرور (بدون build ویندوزی).
+2. اگر ماند: **جفت‌سازی مجدد** — `POST /api/wa/accounts/{id}/pair/logout` (مالک/ادمین) هم `wa_auth_states` را پاک می‌کند هم `wa_jid` را؛ کانکتور بعدی QR تازه در حباب چت می‌دهد. نیاز به اسکن با گوشی دارد → کار تو.
+3. اگر ماند: **درست‌کردن آدرس‌دهی**. لید `siavash` هم `wa_lid=265691005501498@lid` دارد هم `external_chat_id=989155158861@s.whatsapp.net`، و `resolve_target_jid` شماره را بر LID ترجیح می‌دهد (`app/services/wa_jid.py`). یادآوری ۱۴:۱۶ به شمارهٔ خود اپراتور هم fail شد، پس این تنها ریشه نیست — ولی بعد از ارتقا تستش کن.
+4. بعد از هر دو: **تست راند-تریپ واقعی** به یک شمارهٔ تستی خودت و بررسی `outbound_jobs.status='sent'`.
 
 ### B3 چه‌طور درست شد
 `delivery_status` حالا مقدار `failed` را می‌شناسد (قاعده: یک ack واقعی می‌تواند آن را پاک کند، یک `pending` سرگردان نه). باگ `ack` خطا هم اصلاح شد: `status='error'` دیگر `pending` ثبت نمی‌شود. در inbox علامت قرمز ✕ با عنوان «ارسال نشد» کنار حباب می‌آید و `message-status` همان مسیر را با SSE به‌روز می‌کند. **باقی‌ماندهٔ این خانواده:** دلیل خطا در خود Message نیست (فقط `outbound_jobs.error`)، پس tooltip فقط «ارسال نشد» می‌گوید.
@@ -77,5 +80,6 @@
 - `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۷۸ تست، فقط همان ۳ خطای شناخته‌شده.
 - `LICENCE_ENFORCED=false`، `REMINDER_PUSH` روشن، `reminder ticker started every 30s` در هر دو ورکر.
 - D312 حذف کلیدواژهٔ غیرفارسی `playbook`، D313 B3.
+- D313: `heal_stuck_bubbles` روی production اجرا شد → `{'checked': 2, 'healed': 2, 'failed': 2, 'sent': 0}`، یعنی دو حباب گیرکردهٔ ۱۳:۵۷ حالا ✕ قرمز نشان می‌دهند. بدون Traceback در boot.
 - D311: بدون Traceback در boot (ستون‌ها one-statement-per-transaction ساخته می‌شوند)، `knowledge_chunks.doc_id` روی Postgres `confdeltype='c'`، ۵ chunk دارای `provider/dim/content_hash`، رویداد `kb_search` در `ai_events` ثبت می‌شود.
 - `/api/tasks/reminders/due` بدون توکن → ۴۰۱ (درسته).
