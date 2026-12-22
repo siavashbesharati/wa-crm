@@ -255,6 +255,7 @@ def handle_follow_up_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]
             sender_type=SenderType.ai,
             body=body,
             delivery_status="pending",
+            source=Message.SOURCE_APP,
         )
     )
     mark_follow_up_plan(lead, payload, status="sent")

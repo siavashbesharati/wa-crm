@@ -591,6 +591,7 @@ def run_auto_reply_for_lead(
             sender_type=SenderType.ai,
             body=result["reply"],
             delivery_status="pending",
+            source=Message.SOURCE_APP,
         )
     )
     db.commit()

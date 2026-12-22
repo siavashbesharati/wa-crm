@@ -537,6 +537,8 @@ class MessageOut(BaseModel):
     media_url: str = ""
     delivery_status: str = ""
     wa_message_id: str = ""
+    # app | phone | channel — see Message.SOURCE_*
+    source: str = ""
 
 
 class MessageIngestOut(MessageOut):

@@ -350,6 +350,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 sender_type=SenderType.ai,
                 body=reply,
                 delivery_status="pending",
+                source=Message.SOURCE_APP,
             )
         )
         try:
@@ -647,6 +648,7 @@ def handle_campaign_send(payload: dict) -> dict:
                     direction=MessageDirection.outbound,
                     sender_type=SenderType.agent,
                     body=body,
+                    source=Message.SOURCE_APP,
                 )
             )
             row.status = "queued"

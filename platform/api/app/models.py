@@ -459,6 +459,13 @@ class LeadAccountLink(Base):
 class Message(Base):
     __tablename__ = "messages"
 
+    # Which side put this row here. Outbound rows are the ones worth telling apart:
+    # "app" was queued by Bidar (and has an OutboundJob), "phone" was only reflected
+    # from the linked WhatsApp device, and "channel" came in from the counterpart.
+    SOURCE_APP = "app"
+    SOURCE_PHONE = "phone"
+    SOURCE_CHANNEL = "channel"
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("channel_accounts.id"), index=True)
@@ -473,6 +480,7 @@ class Message(Base):
     media_url: Mapped[str] = mapped_column(Text, default="")
     # pending | sent | delivered | read | played (WhatsApp ack ladder)
     delivery_status: Mapped[str] = mapped_column(String(20), default="")
+    source: Mapped[str] = mapped_column(String(20), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 

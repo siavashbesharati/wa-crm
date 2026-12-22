@@ -179,6 +179,7 @@ def _queue_bot_command_ack(
                 direction=MessageDirection.outbound,
                 sender_type=SenderType.system,
                 body=body,
+                source=Message.SOURCE_APP,
             )
         )
         db.commit()
@@ -389,6 +390,11 @@ def process_message_ingest(
         media_type=(getattr(body, "media_type", None) or "").strip(),
         media_url=(getattr(body, "media_url", None) or "").strip(),
         delivery_status="sent" if body.direction == "outbound" else "",
+        # An outbound that reaches here was never queued by Bidar — the connector
+        # reflected it off the linked device (typing on the phone, or another app).
+        source=(
+            Message.SOURCE_PHONE if body.direction == "outbound" else Message.SOURCE_CHANNEL
+        ),
     )
     db.add(msg)
 
@@ -487,6 +493,7 @@ def _to_out(m: Message, sender_name: str | None = None) -> MessageOut:
         media_url=getattr(m, "media_url", "") or "",
         delivery_status=getattr(m, "delivery_status", "") or "",
         wa_message_id=getattr(m, "wa_message_id", "") or "",
+        source=getattr(m, "source", "") or "",
     )
 
 
@@ -1549,6 +1556,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
                 body=body.body,
                 agent_id=auth.user.id if body.sender_type == "agent" else None,
                 delivery_status="pending",
+                source=Message.SOURCE_APP,
             )
         )
 

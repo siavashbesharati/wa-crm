@@ -449,6 +449,9 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE messages ADD COLUMN delivery_status VARCHAR(20) DEFAULT ''")
                 )
+            if "source" not in cols:
+                conn.execute(text("ALTER TABLE messages ADD COLUMN source VARCHAR(20) DEFAULT ''"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_messages_source ON messages (source)"))
     if "support_messages" in tables:
         cols = {c["name"] for c in insp.get_columns("support_messages")}
         with engine.begin() as conn:
