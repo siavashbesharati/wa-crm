@@ -235,7 +235,15 @@ def resolve_lead(db: Session, org_id: str, message: str, raw: dict[str, Any] | N
     return pick_lead(db, org_id, message)
 
 
-def build_args(db: Session, org_id: str, tool: Tool, message: str, user_id: str | None, raw: dict[str, Any] | None = None) -> Args:
+def build_args(
+    db: Session,
+    org_id: str,
+    tool: Tool,
+    message: str,
+    user_id: str | None,
+    raw: dict[str, Any] | None = None,
+    now: datetime | None = None,
+) -> Args:
     raw = raw or {}
     text = str(raw.get("text") or "").strip() or message
     args = Args(text=text, user_id=user_id)
@@ -252,7 +260,7 @@ def build_args(db: Session, org_id: str, tool: Tool, message: str, user_id: str 
         args.lead = resolve_lead(db, org_id, text, raw)
     when = str(raw.get("when") or "").strip()
     if tool.name in ("remind", "create_task") or when:
-        args.due = resolve_datetime_fa(when or text)
+        args.due = resolve_datetime_fa(when or text, now=now)
     if tool.name == "assign_lead":
         member_raw = str(raw.get("member") or "").strip() or _after_to(text)
         args.member = resolve_org_member(db, org_id, member_raw) if member_raw else None
@@ -486,7 +494,9 @@ def _pending(label: str, line: str) -> str:
 
 
 def _remind(db: Session, org_id: str, args: Args) -> str:
-    return create_reminder_from_message(db, org_id=org_id, message=args.text, user_id=args.user_id)
+    return create_reminder_from_message(
+        db, org_id=org_id, message=args.text, user_id=args.user_id, due=args.due
+    )
 
 
 def _create_task(db: Session, org_id: str, args: Args) -> str:
@@ -676,7 +686,15 @@ def _handle(db: Session, org_id: str, tool: Tool, args: Args) -> str:
 # ── entry point ──────────────────────────────────────────────────────────────
 
 
-def run(db: Session, *, org_id: str, message: str, user_id: str | None = None, allow_llm: bool = True) -> str:
+def run(
+    db: Session,
+    *,
+    org_id: str,
+    message: str,
+    user_id: str | None = None,
+    allow_llm: bool = True,
+    now: datetime | None = None,
+) -> str:
     """Plan then execute org-scoped tools for one chat turn. '' when nothing applies."""
     from app.services.pashmak_agent import TenantIsolationError
 
@@ -693,7 +711,7 @@ def run(db: Session, *, org_id: str, message: str, user_id: str | None = None, a
         f"سازمان فعال: `{oid}` — داده کسب‌وکار دیگر استفاده نشد.",
     ]
     for tool, raw in calls:
-        args = build_args(db, oid, tool, message, user_id, raw)
+        args = build_args(db, oid, tool, message, user_id, raw, now=now)
         try:
             blocks.append(_handle(db, oid, tool, args))
             # Per tool, not per turn: the primitives only flush, so without this a write

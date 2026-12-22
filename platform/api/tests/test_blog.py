@@ -51,7 +51,8 @@ class TestBlogRoutes(unittest.TestCase):
         self.db.add_all([published, draft])
         self.db.commit()
 
-        posts = list_public_posts(db=self.db)
+        # Called directly, so FastAPI never resolves the Query() defaults to ints.
+        posts = list_public_posts(db=self.db, limit=100, offset=0)
 
         self.assertEqual([post.slug for post in posts], ["public-post"])
 
@@ -77,11 +78,14 @@ class TestBlogRoutes(unittest.TestCase):
             db=self.db,
             _auth=self.auth,
         )
-        self.assertEqual(post.slug, "راهنمای-فروش-بهتر")
-        self.assertEqual(post.status, "published")
-        self.assertIsNotNone(post.published_at)
-        self.assertEqual(post.seo_description, "توضیحات جست‌وجو")
-        self.assertEqual(post.faq, [{"question": "چطور؟", "answer": "این‌طور."}])
+        # create_post answers through response_model=BlogPostOut, so it hands back the
+        # serialized payload — what the admin editor reads — not the ORM row.
+        self.assertEqual(post["slug"], "راهنمای-فروش-بهتر")
+        self.assertEqual(post["status"], "published")
+        self.assertIsNotNone(post["published_at"])
+        self.assertEqual(post["seo_description"], "توضیحات جست‌وجو")
+        self.assertEqual(post["faq"], [{"question": "چطور؟", "answer": "این‌طور."}])
+        self.assertEqual(self.db.query(BlogPost).count(), 1)
 
         with self.assertRaises(HTTPException) as raised:
             create_post(

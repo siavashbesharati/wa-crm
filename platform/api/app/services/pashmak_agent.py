@@ -247,11 +247,15 @@ def create_reminder_from_message(
     message: str,
     user_id: str | None = None,
     now: datetime | None = None,
+    due: datetime | None = None,
 ) -> str:
     from app.services.jalali import jalali_stamp, resolve_datetime_fa
     from app.services.reminders import create_reminder
 
-    due = resolve_datetime_fa(message, now=now)
+    # `due` wins: agent_tools already resolved the phrase (including an explicit `when`
+    # field the raw sentence does not contain), and re-parsing here would ignore it.
+    if due is None:
+        due = resolve_datetime_fa(message, now=now)
     if due is None:
         return (
             "- یادآوری: زمانی نفهمیدم. «فردا ساعت ۸ صبح» یا «۲ ساعت دیگه» بنویس تا ثبتش کنم."

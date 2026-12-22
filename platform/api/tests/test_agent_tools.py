@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -32,6 +32,10 @@ TABLES = [
     ChannelAccount.__table__,
     LeadAccountLink.__table__,
 ]
+
+# Naive UTC, same pinned instant as test_reminders: «فردا» is resolved against the
+# operator's Tehran day, so a test that reads the real clock turns false at midnight.
+NOW = datetime(2026, 7, 14, 4, 30)
 
 
 class TestAgentTools(unittest.TestCase):
@@ -153,11 +157,20 @@ class TestAgentTools(unittest.TestCase):
 
     # ── writes ───────────────────────────────────────────────────────────────
 
+    def test_an_explicit_when_beats_the_sentence_that_came_with_it(self):
+        # The remind tool used to re-parse the raw sentence, so a planner-supplied «when»
+        # was computed, reported and then thrown away.
+        args = at.build_args(
+            self.db, "org-1", at.BY_NAME["remind"], "به علی زنگ بزنم", "u-1",
+            {"when": "۲ ساعت دیگه"}, now=NOW,
+        )
+        self.assertEqual(args.due, NOW + timedelta(hours=2))
+
     def test_a_reminder_is_written_without_an_extra_confirm_step(self):
-        out = self.run_turn("یادم بیار فردا ساعت ۸ صبح به علی زنگ بزنم")
+        out = self.run_turn("یادم بیار فردا ساعت ۸ صبح به علی زنگ بزنم", now=NOW)
         self.assertIn("یادآوری: ثبت شد", out)
         task = self.db.query(Task).one()
-        self.assertEqual(task.due_at, datetime(2026, 12, 23, 4, 30))  # «فردا» from today
+        self.assertEqual(task.due_at, datetime(2026, 7, 15, 4, 30))  # ۰۸:۰۰ تهران فردا
         self.assertEqual(task.lead_id, "lead-1")
 
     def test_a_write_without_a_commit_verb_only_proposes(self):

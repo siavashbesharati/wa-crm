@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Lead, LeadAccountLink, Message, MessageDirection, SenderType
+from app.models import ChannelAccount, Lead, LeadAccountLink, Message, MessageDirection, SenderType
 from app.routers.messages import threads
 
 
@@ -16,7 +16,12 @@ class TestInboxThreads(unittest.TestCase):
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(
             bind=self.engine,
-            tables=[Lead.__table__, LeadAccountLink.__table__, Message.__table__],
+            tables=[
+                Lead.__table__,
+                LeadAccountLink.__table__,
+                ChannelAccount.__table__,
+                Message.__table__,
+            ],
         )
         self.db = Session(self.engine)
         self.auth = SimpleNamespace(org=SimpleNamespace(id="org-1"))
