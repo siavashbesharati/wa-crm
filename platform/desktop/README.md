@@ -8,100 +8,53 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `requirements-win.txt` | (read by the script) | the desktop dependency set — only packages with Windows wheels |
 | `payload/python312._pth` | inside the zip | sys.path of the shipped runtime; ignores the customer's own Python |
 | `payload/bidar.cmd` | inside the zip | the launcher the customer double-clicks |
-| `build.ps1` | Windows | the same product as a frozen, windowed `bidar-app.v1.exe` (or `-Version v2`, ...) via PyInstaller |
+| `build.ps1` | Windows (CircleCI Windows executor) | freezes the windowed `bidar-app.D<commit-count>.exe` via PyInstaller |
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
-| `publish.ps1` | Windows | manual fallback: pull → build exe → `scp` exe directly to the server → rebuild containers |
+| `publish.ps1` | legacy | old manual publish script; not used by the release pipeline |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
+| `ci/bidar_release.py` (+ `bidar`) | Linux VPS | `bidar release` / `bidar status`: signed CircleCI trigger, artifact download, local VPS deploy, production verification |
+| `ci/*.py`, `ci/*.ps1`, `ci/deploy_remote.sh` | CircleCI Cloud + Linux VPS | authorization gates and Windows build/tests on CircleCI; GitHub Release on CircleCI; local deploy/rollback and production verification on the VPS |
 
-## Recommended route: build on the server
+## Legacy packaging notes (not used for releases)
+
+`build-payload.sh` and `build.ps1` describe older manual packaging routes. Production releases are
+built and tested **only** on CircleCI Cloud's Windows executor; the Linux VPS never builds the
+Windows EXE, and a personal Windows PC is not part of Build, Test, Release, or Deployment.
+
+## Publishing with CircleCI (VPS-only operator)
+
+GitHub is only the private source repository and GitHub Release destination; **GitHub Actions is
+not used** (`.github/workflows` has been removed). The release operator runs on the Linux VPS, not
+on a Windows PC:
 
 ```bash
-platform/desktop/build-payload.sh            # ~2.5 min, no Windows machine involved
+bidar release --dry-run   # read-only preflight: tree/secrets/CI/version-guard checks and trigger plan
+bidar release             # confirm commit/push if needed, push branch, trigger CircleCI, track jobs, deploy locally, verify production
+bidar status <pipeline-id> --watch
 ```
 
-Flags: `--skip-web` (reuse `platform/web/out`), `--refresh-deps`, `--version`, `--out`, `--cache`,
-`--python`. Output:
+`bidar release` runs on the Linux VPS, checks the local Git tree, refuses sensitive paths, Windows
+operator launchers, and GitHub Actions workflows, confirms before committing dirty changes and
+before a plain (never force) push, verifies the PR head, enforces the fail-closed monotonic version
+guard against production, signs a fresh CircleCI API v2 trigger with `BIDAR_TRIGGER_HMAC_KEY` (kept
+only in a mode-600 file on the VPS and in the restricted `bidar-ci-trigger` context), triggers
+`release_requested=true` on `master`, and tracks all five jobs: `authorize_pr`, `build_windows`,
+`test_windows`, `release_gate`, and `release`. The Windows build/tests run exclusively on CircleCI
+Cloud's native Windows executor with no secret contexts; release gates re-check PR
+approval/mergeability, artifact integrity, the monotonic version guard, and serial-group
+concurrency. After CircleCI succeeds, the VPS downloads and verifies the CircleCI artifacts,
+deploys locally with `deploy_remote.sh` (atomic placement, health check, rollback on failure), and
+verifies production health, release listing, downloads, and deployed frontend version. The command
+is idempotent (reattaches to an active pipeline, resumes local deploy/verify after a successful
+pipeline, detects duplicate versions and tag collisions; `--rerun` never bypasses security gates or
+the monotonic guard).
 
-```
-dist/desktop/bidar-desktop-<version>-win-x64-<stamp>.zip   + .zip.sha256
-```
-
-That name is exactly what `app/routers/desktop.py` lists and serves, so copying the zip and its
-sidecar into `BIDAR_RELEASES_DIR` (default `/var/lib/bidar/releases`) publishes it.
-
-Why this works from Linux: PyInstaller cannot cross-compile, but nothing here needs compiling.
-python.org publishes an *embeddable* Windows CPython (11 MB, includes `_ssl` + OpenSSL, `_sqlite3`
-+ sqlite3.dll, `_ctypes` + libffi, the VC runtimes) and every desktop dependency has a prebuilt
-`cp312-win_amd64` wheel (`pip install --platform win_amd64 --only-binary=:all:` resolves 32 wheels,
-0 source builds). The script refuses to finish if a Linux `.so` appears or a Windows `.pyd` is
-missing, so a broken payload fails on the server rather than on a customer's machine.
-
-Result: ~30 MB zip (vs 119 MB for the frozen exe), no `objdump`/toolchain needed, and the same
-`bidar_desktop.py` entry point.
-
-## The Windows / PyInstaller route
-
-```powershell
-git clone <repo> ; cd bidar
-.\platform\desktop\build.ps1
-```
-
-Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it when a single icon-bearing
-`bidar-app.vN.exe` matters more than building without a Windows box.
-
-## Publishing with GitHub Actions (automatic)
-
-Every push to `master` (or a manual **Run workflow** from the Actions tab) runs
-`.github/workflows/build-desktop-exe.yml`:
-
-1. `verify` runs the server-edition smoke test on Linux.
-2. `build` checks out full Git history, computes `D<commit count>`, builds
-   `bidar-app.D<count>.exe` and `.sha256` on `windows-latest` (PyInstaller cannot cross-compile),
-   and re-verifies the checksum.
-3. `publish` downloads the artifact, creates/updates the GitHub Release `desktop-D<count>`, then
-   uploads the exe and sidecar over SSH to the VPS, pulls the same commit, verifies the SHA-256,
-   runs `fetch-release.sh`, and runs `deploy-server.sh` to rebuild/restart `api` and `web`.
-
-No PC is needed after the one-time repository setup. Add these **Settings → Secrets and variables →
-Actions** repository secrets (never commit them):
-
-| secret | example | purpose |
-| --- | --- | --- |
-| `VPS_HOST` | `203.0.113.10` | SSH host of the production server |
-| `VPS_USER` | `root` | SSH user allowed to deploy |
-| `VPS_SSH_KEY` | dedicated OpenSSH private key | Dedicated deploy private key |
-| `VPS_KNOWN_HOSTS` | `203.0.113.10 ssh-ed25519 AAAA...` | Pinned server host key (`StrictHostKeyChecking=yes`) |
-| `VPS_APP_DIR` | `/var/www/bidar` | Optional; defaults to `/var/www/bidar` |
-| `VPS_PORT` | `22` | Optional; defaults to `22` |
-
-Use a dedicated deploy key (not a personal SSH key) and add its public key to the server's
-`authorized_keys`. The workflow only deploys from `master`; it never runs on fork pull requests and
-never prints secrets. The GitHub `GITHUB_TOKEN` only needs `contents: write` for releases.
-
-## Manual fallback: publish from Windows
-
-If Actions is unavailable, the manual script still works:
-
-```powershell
-.\platform\desktop\publish.ps1
-```
-
-1. `git pull --ff-only` the current branch (refuses a dirty tree, so the exe matches a commit).
-2. `build.ps1` → `dist\desktop\bidar-app.D<commit-count>.exe` + `.sha256`, hash re-checked.
-3. The exe is **not** added to git; the current branch is pushed as-is so the server builds the
-   same commit.
-4. `scp` uploads the exe and sidecar directly to `platform/desktop/releases` on the server (the
-   directory mounted as `BIDAR_RELEASES_DIR`), verifies the sha256, runs `fetch-release.sh`, and
-   `deploy-server.sh` rebuilds/restarts `api` and `web` with the latest commit-count version.
-
-Switches: `-SkipBuild` (reuse the newest `dist\desktop` exe), `-SkipWeb`, `-SkipServer`,
-`-Branch <name>`, `-Server root@host`, `-RemoteDir /path/on/server` (default
-`<ServerRepo>/platform/desktop/releases`).
-
-For the download to appear in the panel (`/super/desktop`, sidebar "نسخه دسکتاپ") the API container
-must be running this branch with the releases directory bind-mounted as `BIDAR_RELEASES_DIR`; until
-that is deployed, step 4 places the file on disk but nothing serves it yet.
+One-time VPS setup — CircleCI personal API token and HMAC key files, contexts,
+least-privilege GitHub tokens, branch protection, failure recovery, and remaining live
+prerequisites — is documented in [`ci/README.md`](ci/README.md). The legacy comment trigger,
+GitHub Actions workflows/secrets, Windows operator launcher (`bidar.cmd`), and CircleCI SSH deploy
+secrets/context (`bidar-ci-vps`) are obsolete and must not be restored.
 
 ## What the customer does
 
