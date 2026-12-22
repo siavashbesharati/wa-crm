@@ -14,13 +14,11 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `publish.ps1` | Windows | one-shot release: build, push the branch, ship the exe to this server, deploy |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
 
-## Publishing (manual — there is no CI)
+## Publishing (manual — no CI of any kind)
 
-GitHub is the source repository only — the former `platform/desktop/ci/` release tooling is gone,
-and the sole workflow in `.github/workflows/` is `test-windows.yml`, a manual probe that compiles a
-throwaway exe to check the Windows runner. PyInstaller cannot cross-compile, so the
-`.exe` has to be built on a Windows machine — a personal Windows PC *is* now part of the release
-path, which used to be forbidden.
+GitHub is the source repository only — `platform/desktop/ci/` is gone and **every** GitHub Actions
+workflow has been deleted, so `.github/workflows/` must stay absent. No service may build this app.
+PyInstaller cannot cross-compile, and the operator's own Windows machine is the only build host.
 
 ```powershell
 .\platform\desktop\publish.ps1 -Server <ssh-host>   # build + push + ship + deploy, one shot

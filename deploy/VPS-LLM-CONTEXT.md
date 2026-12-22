@@ -153,11 +153,10 @@ Redis: `redis:7-alpine`, volume `redisdata`.
 
 ### Deploy commands
 
-There is **no release pipeline**. The CircleCI tooling (`.circleci/`, `platform/desktop/ci/`) was
-removed and the old GitHub Actions build was deleted; the only workflow left is
-`.github/workflows/test-windows.yml`, a `workflow_dispatch` probe that compiles a throwaway exe to
-check the Windows runner — it ships nothing. The `bidar-app.D<commit-count>.exe` is built on a
-Windows machine and pushed by hand; see `platform/desktop/README.md`.
+There is **no release pipeline and no CI**. The CircleCI tooling (`.circleci/`,
+`platform/desktop/ci/`) is removed and `.github/workflows/` is deleted — nothing on any hosted
+runner builds this app. The `bidar-app.D<commit-count>.exe` is built on the operator's own Windows
+machine and pushed by hand; see `platform/desktop/README.md`.
 
 Manual deploy of server code (web/API):
 
