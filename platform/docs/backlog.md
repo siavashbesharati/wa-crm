@@ -1,6 +1,6 @@
 # بک‌لاگ و باگ‌های تأییدشده (Bidar)
 
-تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D313 (`release/desktop-bidar-no-browser`)
+تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D319 (`release/desktop-bidar-no-browser`)
 
 شاهد هر ردیف یا کوئری روی `iranexpedia-db` است یا لاگ کانتینر؛ چیزی که فقط حدس است در بخش
 «نیاز به بررسی» آمده، نه در «تأییدشده».
@@ -10,11 +10,11 @@
 | # | باگ | شاهد | شدت |
 |---|-----|------|-----|
 | B1 | **ارسال از طریق کانکتور واتساپ شکست می‌خورد — ولی خودِ اکانت سالم است.** هر پیامی که از **گوشی** رفته `read`/`delivered` با `wa_message_id` واقعی دارد. فقط socket کانکتور نمی‌تواند بفرستد: `assertSessions` → `bad-request (400)`. | ۱۲:۵۵–۱۲:۵۶ پنج پیام `sender_type=agent` با `wa:A5…` و `delivered`/`read`؛ این‌ها هیچ `OutboundJob` نساخته‌اند و `agent_id` خالی دارند، یعنی از `messages.upsert` (fromMe) بازتاب شده‌اند نه از `/api/messages/send`. در مقابل هر ۳ job واقعی (۱۳:۵۷ ×۲، ۱۴:۱۶ یادآوری) با `bad-request` fail شده‌اند. لاگ: `assertNodeErrorFree … messages-send.ts:265`. دریافت و receipt سالم‌اند. | blocker |
-| B2 | **پاسخ‌های ربات به مشتری نمی‌رسد** — همان مسیر B1: پاسخ AI هم `OutboundJob` می‌سازد و همان socket را صدا می‌زند. پنل تا D313 آن را «در صف ارسال» نگه می‌داشت (حالا ✕ قرمز). | مثل B1؛ `messages` دو ردیف `ai` با `pending` که با `heal_stuck_bubbles` به `failed` رفتند (`{'checked': 2, 'healed': 2, 'failed': 2}`). | blocker |
-| B3 | **رفع شد (D313، کامیت `efcc05e`).** قبلاً وقتی job fail می‌شد ردیف `Message` برای همیشه `pending` می‌ماند؛ حالا `outbound_results.apply_job_outcome` حکم را برای هر چهار کانکتور (baileys/bale/divar/کانال عمومی) یکجا می‌نویسد و `heal_stuck_bubbles` ردیف‌های گیرکردهٔ قدیمی را اصلاح می‌کند. | شاهد قبلی: `select count(*) … delivery_status='pending' and created_at < now()-interval '10 min'` → ۲؛ divar هرگز Message را لمس نمی‌کرد. | ✅ |
+| B2 | **پاسخ‌های ربات به مشتری نمی‌رسد** — همان مسیر B1: پاسخ AI هم `OutboundJob` می‌سازد و همان socket را صدا می‌زند. پنل تا D315 آن را «در صف ارسال» نگه می‌داشت (حالا ✕ قرمز). | مثل B1؛ `messages` دو ردیف `ai` با `pending` که با `heal_stuck_bubbles` به `failed` رفتند (`{'checked': 2, 'healed': 2, 'failed': 2}`). | blocker |
+| B3 | **رفع شد (D315، کامیت `efcc05e`).** قبلاً وقتی job fail می‌شد ردیف `Message` برای همیشه `pending` می‌ماند؛ حالا `outbound_results.apply_job_outcome` حکم را برای هر چهار کانکتور (baileys/bale/divar/کانال عمومی) یکجا می‌نویسد و `heal_stuck_bubbles` ردیف‌های گیرکردهٔ قدیمی را اصلاح می‌کند. | شاهد قبلی: `select count(*) … delivery_status='pending' and created_at < now()-interval '10 min'` → ۲؛ divar هرگز Message را لمس نمی‌کرد. | ✅ |
 | B4 | **پیام‌های رسانه‌ای ورودی نادیده گرفته می‌شوند.** | لاگ: `Cannot derive from empty media key` در `downloadMediaMessage` ← `session.ts:313 processInbound`. یعنی عکس/فایل/ویس مشتری نه دانلود می‌شود نه ingest. | بالا |
-| B6 | **کلید هاستed AI در `/super` نامعتبر است.** همان یک کلید برای chat و embeddings استفاده می‌شود و OpenRouter به هر دو `401 "User not found."` برمی‌گرداند. یعنی پاسخ ربات یا از مسیر دیگری (gemini) می‌آید یا fallback؛ و embedding واقعی هرگز ساخته نمی‌شود. | `POST https://openrouter.ai/api/v1/embeddings` و `/chat/completions` با کلید `platform_settings.ai_defaults` → `401` (۵ تا ۱۰ ثانیه طول می‌کشد). `get_org_ai_settings` همان کلید را می‌دهد. | blocker |
-| B7 | **هر برداشت دانش ~۵ ثانیه تاخیر شبکه می‌خرید**؛ بعد از timeout به هش محلی می‌افتاد (۱۶۱ تست، از جمله ۷ تست جدید fallback). | `kb search ms=5770` در لاگ؛ `embed_crm_text` با timeout ۴۵ ثانیه. **در D311 درست شد**: timeout ۶s + cooldown ۱۵ دقیقه‌ای پس از اولین خطا — روی سرور: اولین برداشت ۶٫۵s (سقف)، برداشت‌های بعدی ۲۷ms. | بالا |
+| B6 | **کلید AI روی هاست در `/super` نامعتبر است.** همان یک کلید برای chat و embeddings استفاده می‌شود و OpenRouter به هر دو `401 "User not found."` برمی‌گرداند. یعنی پاسخ ربات یا از مسیر دیگری (gemini) می‌آید یا fallback؛ و embedding واقعی هرگز ساخته نمی‌شود. | `POST https://openrouter.ai/api/v1/embeddings` و `/chat/completions` با کلید `platform_settings.ai_defaults` → `401` (۵ تا ۱۰ ثانیه طول می‌کشد). `get_org_ai_settings` همان کلید را می‌دهد. | blocker |
+| B7 | **هر برداشت دانش ~۵ ثانیه تاخیر شبکه می‌خرید**؛ بعد از timeout به هش محلی می‌افتاد (۱۶۱ تست، از جمله ۷ تست جدید fallback). | `kb search ms=5770` در لاگ؛ `embed_crm_text` با timeout ۴۵ ثانیه. **در D312 درست شد**: timeout ۶s + cooldown ۱۵ دقیقه‌ای پس از اولین خطا — روی سرور: اولین برداشت ۶٫۵s (سقف)، برداشت‌های بعدی ۲۷ms. | بالا |
 | B5 | **`executeInitQueries` تایم‌اوت می‌شود** (`fetchProps` → `Timed Out`) و در ۲۴ ساعت اخیر چند `connection closed` با `statusCode 515 / 500 / 408` برای اکانت `2d282cec…`. همان ریشهٔ B1: حلقهٔ ارسال این pairing نمی‌تواند device/session بگیرد، در حالی که stream دریافت باز است. | لاگ `iranexpedia-wa`: `unexpected error in 'init queries'`، و `connection closed` های مکرر بین fail ها | بالا |
 | B8 | **از روی دیتابیس نمی‌شود فهمید پیام از Bidar رفته یا از گوشی.** هر دو مسیر یک `Message` با `sender_type='agent'` می‌نویسند؛ مسیر `/send` یک `OutboundJob` + `agent_id` دارد، مسیر بازتاب (fromMe) هیچ‌کدام را. پس «چه کسی چه چیزی فرستاد» رد ندارد (هم‌ریشهٔ D4). | `select … agent_id, wa_message_id from messages where direction='outbound'` → همه `agent_id` خالی، هیچ job هم‌زمان با ۱۲:۵۵ نیست | متوسط |
 
@@ -40,7 +40,7 @@
 | D6 | **بله نمی‌تواند به خودِ اپراتور پیام بدهد**: آدرس خروجی بله peer id عددی است و کانکتور هرگز peer خودِ صاحب سشن را ثبت نمی‌کند، پس یادآوری روی بله عملاً ساختنی نیست. | `bale-connector/session.py:435-470`، `routers/bale_connector.py` |
 | D7 | **یادآوری فقط وقتی به واتساپ می‌رسد که شمارهٔ pairing == شمارهٔ اپراتور باشد** (گارد `_self_account`). اگر خط کسب‌وکار به شخص دیگری باشد، push بی‌صدا skip می‌شود و هیچ‌جا به کاربر گفته نمی‌شود. | `app/services/reminders.py self_account/push_reminder`، لاگ `push skipped: not self-paired` |
 | D8 | **دو ورکر uvicorn = دو ticker**. درست است چون `claim()` با `WHERE notified_at IS NULL` قفل می‌کند، ولی لاگ تکراری و بار دوبار‌خوانی دارد. | `docker logs iranexpedia-api` → دو خط `reminder ticker started` |
-| D9 | **نصفه رفع شد (D313):** «ارسال نشد» در inbox دیده می‌شود، ولی «چرا یادآوری arrived نشد» هنوز قابل‌مشاهده نیست (ادامهٔ D7) و دلیل خطای کانکتور در حباب نشان داده نمی‌شود. | `app/inbox/page.tsx DeliveryTicks` |
+| D9 | **نصفه رفع شد (D315):** «ارسال نشد» در inbox دیده می‌شود، ولی «چرا یادآوری arrived نشد» هنوز قابل‌مشاهده نیست (ادامهٔ D7) و دلیل خطای کانکتور در حباب نشان داده نمی‌شود. | `app/inbox/page.tsx DeliveryTicks` |
 
 ## ۳) لغوشده بر اساس حکم جدید تو (۱۴۰۵-۱۰-۰۱)
 
@@ -59,8 +59,14 @@
 
 ## ۴) صف کار (غیر از باگ‌ها)
 
-- **RAG فاز ۰ — انجام شد (D310/D311، کامیت `651f4fa`).** `app/services/kb_retrieval.py` تنها نقطهٔ تماس با embedding است: هر chunk حالا `content_hash`/`dim`/`provider` دارد (ستون‌ها با `_ensure_db_columns` و به‌صورت race-safe اضافه می‌شوند)، `doc_id` روی Postgres `ON DELETE CASCADE` شد، `search()` سقف اسکن (`KB_SCAN_LIMIT=2500`) و floor جدا برای هش (۰٫۰۲) و مدل (۰٫۲۰) دارد، اگر هیچ chunk با مدل هم‌اندازه نباشد به هش برمی‌گردد (`stale_corpus`) و هر دو مسیر (`kb_index`/`kb_search`) در `ai_events` ثبت می‌شوند. `search_kb` ایجنت دیگر بدنهٔ خالی چاپ نمی‌کند (`agent_tools._search_kb`). روی production ۵ تا chunk با `POST /api/admin/ai/stamp-knowledge` (یا `stamp_existing`) ‌برچسب خوردند: همه `local_hash/384`. ۳۴ تست جدید (`test_kb_retrieval` ×۱۷، `test_embeddings_fallback` ×۷).
-- **RAG فاز ۱ — باقی‌مانده:** تا B6 درست نشود هیچ embedding واقعی نداریم (کلید embedding معتبر لازم است؛ OpenRouter فعلاً ۴۰۱ می‌دهد). بعد از آن: ستون `vector` + HNSW روی Postgres (dialect-conditional — نباید DDL مربوط به `vector(…)` هرگز به SQLite برود؛ `schema_migrations.py` فقط SQLite است)، FTS (`tsvector`/FTS5) و ادغام hybrid، اسکریپت backfill مثل `scripts/reindex_crm.py`، و story embedding دسکتاپ (`router_client.llm_chat` هست، مسیر embeddings نیست). یک آبشار: دو chunk از یک سند آنبوردینگ متن یکسان دارند (قدیم `append` بدون dedupe) — فاز ۱ موقع reindex ادغامشان می‌کند.
+- **RAG فاز ۱ — انجام شد (D318/D319، کامیت‌های `a779f0a` و `355e018`).** دو کار جدا، هر کدام با شاهد:
+  - **۱A hybrid واژگانی** (`app/services/kb_lexical.py`): امتیاز واژه روی متن نرمال‌شده (یکسان‌سازی ی/ك/ى، اعراب، ارقام ۰-۹ و ٠-٩، ZWNJ، پیشانهٔ ≥۴ حرف برای پسوندها، حذف واژه‌های بی‌بارش (و، به، است، چه)) = `۰٫۷۵·پوشش + ۰٫۲۵·چگالی`. با cosine جمع می‌شود به `vec + ۰٫۴·lex·(1−vec)`: یک برداشت واژگانی تنها سقفش ۰٫۴ است پس همیشه زیر یک پاسخ معنایی می‌ماند، و تطابق دوطرفه امتیاز معنایی را بالا می‌برد بدون این‌که هرگز کمش کند. عمداً بدون ایندکس است: همان اسکن سقف‌دار کافی است و به pg_trgm، ستون `tsvector` یا FTS5 نیاز نیست، پس دسکتاپ و سرور یک رفتار دارند. **شاهد production:** `قیمت` از `top=0.1633` به `0.3836`، و `سه سوال` سه نتیجه با lexical=4 می‌دهد.
+  - **۱B pgvector** (`app/services/kb_vector.py`): روی سرور `embedding_vec vector(1536)` کنار JSON — بردارهای کوتاه با صفر پر می‌شوند (padding cosine را عوض نمی‌کند) و به‌جای بررسی طول در پایتون، `WHERE dim = :dim` در SQL می‌نشیند. **شاهد:** هر ۵ ردیف هم‌اکنون ایندکس‌شده‌اند و اختلاف امتیاز SQL با cosine پایتون روی همهٔ ردیف‌ها ≤ ۳e-۸ است.
+  - **HNSW عمداً ساخته نشده** (`HNSW_MIN_ROWS=2000`): زیر این اندازه اسکن دقیق هم سریع‌تر است هم کامل؛ ایندکس تقریبی فقط recall را می‌خورد. در boot چک می‌شود و خودش ساخته می‌شود.
+  - مسیر دسکتاپ (SQLite) دست‌نخورده: هر ورودی بیرون از Postgres no-op است و `engine` همان `local` می‌ماند. `sync` در `index_doc`/`append_chunk`/`stamp_existing` ردیف‌های خودش را می‌نویسد، `_backfill_kb_vector` در boot بقیه را، و `/api/admin/ai/stamp-knowledge` حالا `{…، "vector": {"scanned":5,"written":5}}` هم برمی‌گرداند.
+  - **باقی‌ماندهٔ فاز ۱:** مهاجرت corpus به بردار مدل (به B6 و یک کلید معتبر گره خورده — بعد از آن `stamp-knowledge` همه را re-embed و `sync` می‌کند)، و همان hybrid برای `crm_index.retrieve_crm_context` (هنوز cosine خالص روی JSON).
+- **RAG فاز ۰ — انجام شد (D311/D312، کامیت `651f4fa`).** `app/services/kb_retrieval.py` تنها نقطهٔ تماس با embedding است: هر chunk حالا `content_hash`/`dim`/`provider` دارد (ستون‌ها با `_ensure_db_columns` و به‌صورت race-safe اضافه می‌شوند)، `doc_id` روی Postgres `ON DELETE CASCADE` شد، `search()` سقف اسکن (`KB_SCAN_LIMIT=2500`) و floor جدا برای هش (۰٫۰۲) و مدل (۰٫۲۰) دارد، اگر هیچ chunk با مدل هم‌اندازه نباشد به هش برمی‌گردد (`stale_corpus`) و هر دو مسیر (`kb_index`/`kb_search`) در `ai_events` ثبت می‌شوند. `search_kb` ایجنت دیگر بدنهٔ خالی چاپ نمی‌کند (`agent_tools._search_kb`). روی production ۵ تا chunk با `POST /api/admin/ai/stamp-knowledge` (یا `stamp_existing`) ‌برچسب خوردند: همه `local_hash/384`. ۲۴ تست جدید (`test_kb_retrieval` ×۱۷، `test_embeddings_fallback` ×۷).
+- **باقی‌مانده‌ای که فاز ۱ عمداً انجام نداد:** FTS (`tsvector`/pg_trgm) — جای خود را به امتیاز واژگانی پایتون داد که روی هر دو پلتفرم یکسان است و به extension نیاز ندارد؛ و `scripts/reindex_*.py` برای دانش — به‌جایش `sync_missing` در boot و همان `stamp-knowledge` است. story embedding دسکتاپ (`router_client.llm_chat` هست، مسیر embeddings نیست) هنوز باز است.
 - **گرم‌کردن cooldown در boot**: cooldown هر پروسه است، پس هر ورکر یک بار در هر ۱۵ دقیقه یک تاخیر ۶ ثانیه‌ای به کاربر می‌دهد. راه‌حل فاز ۱: یک probe هنگام بالا آمدن، یا یک کلید embedding معتبر که اصلاً خطا ندهد (B6).
 - **تست‌های قرمز از قبل**: `test_blog` ×۲ (`create_generates_persian_slug…`, `public_listing_only_returns_published_posts`) و `test_messages_threads` ×۱ (`only_leads_with_messages_are_returned`). در HEAD تمیز هم قرمز بودند؛ تا سبز نشوند «سوییتر سبز» معنایی ندارد.
 - **RAG/ایجنت**: ۲۵ ابزار در `agent_tools.py` است؛ هر capability جدید = یک ردیف جدول + یک handler. چیزی که در صفحه هست و در چت نیست: هنوز `top_sellers/top_operators/top_buyers` روی دادهٔ واقعی production تست نشده‌اند (سازمان واقعی فقط ۵ لید دارد).
@@ -75,11 +81,16 @@
 
 ## ۶) وضعیت دیپلوی (مرجع)
 
+> «D» از `git rev-list --count HEAD` در لحظهٔ اجرا خوانده می‌شود، پس کامیت‌های فقط-سند که
+> بعد از یک دیپلوی پوش می‌شوند شماره را جابه‌جا می‌کنند. اینجا D = شمارهٔ کامیتی که تغییر را
+> دارد؛ **مرجع واقعی کامیت است، نه D.**
+
 - D305 ابزار رجیستری چت، D306/D307 بَج یادآوری در UI، D308 push یادآوری به واتساپ با گارد «شمارهٔ خودت»،
-  D310 RAG فاز ۰، D311 cooldown مسیر embedding.
-- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۷۸ تست، فقط همان ۳ خطای شناخته‌شده.
+  D311 RAG فاز ۰، D312 cooldown مسیر embedding.
+- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۲۱۱ تست، فقط همان ۳ خطای شناخته‌شده.
 - `LICENCE_ENFORCED=false`، `REMINDER_PUSH` روشن، `reminder ticker started every 30s` در هر دو ورکر.
-- D312 حذف کلیدواژهٔ غیرفارسی `playbook`، D313 B3.
-- D313: `heal_stuck_bubbles` روی production اجرا شد → `{'checked': 2, 'healed': 2, 'failed': 2, 'sent': 0}`، یعنی دو حباب گیرکردهٔ ۱۳:۵۷ حالا ✕ قرمز نشان می‌دهند. بدون Traceback در boot.
-- D311: بدون Traceback در boot (ستون‌ها one-statement-per-transaction ساخته می‌شوند)، `knowledge_chunks.doc_id` روی Postgres `confdeltype='c'`، ۵ chunk دارای `provider/dim/content_hash`، رویداد `kb_search` در `ai_events` ثبت می‌شود.
-- `/api/tasks/reminders/due` بدون توکن → ۴۰۱ (درسته).
+- D314 حذف کلیدواژهٔ غیرفارسی `playbook`، D315 B3.
+- D315: `heal_stuck_bubbles` روی production اجرا شد → `{'checked': 2, 'healed': 2, 'failed': 2, 'sent': 0}`، یعنی دو حباب گیرکردهٔ ۱۳:۵۷ حالا ✕ قرمز نشان می‌دهند. بدون Traceback در boot.
+- D312: بدون Traceback در boot (ستون‌ها one-statement-per-transaction ساخته می‌شوند)، `knowledge_chunks.doc_id` روی Postgres `confdeltype='c'`، ۵ chunk دارای `provider/dim/content_hash`، رویداد `kb_search` در `ai_events` ثبت می‌شود.
+- D318: hybrid واژگانی + dedupe در `append_chunk`. D319: مسیر pgvector.
+- D319: `kb pgvector {'ok': True, 'dim': 1536, 'column': 'created', 'index': 'skip'}` در boot (هر دو ورکر، بدون Traceback)، backfill `{'scanned': 5, 'written': 5}`، `counts → {total:5, indexed:5, eligible:5}`، `search` روی سرور `engine=pgvector` با ۲۰-۲۷ms و تطابق امتیاز SQL با cosine پایتون ≤ ۳e-۸.
