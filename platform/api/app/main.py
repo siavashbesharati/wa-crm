@@ -517,7 +517,7 @@ def _ensure_audit_scope() -> None:
     """audit_events.org_id must allow NULL: a licence revoke or a /super login belongs
     to no business. Postgres drops the constraint in place; SQLite cannot alter it, so
     the (empty) table is rebuilt from the model instead."""
-    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy import inspect as sa_inspect, text
 
     insp = sa_inspect(engine)
     if "audit_events" not in insp.get_table_names():
