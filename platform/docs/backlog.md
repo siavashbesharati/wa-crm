@@ -1,6 +1,6 @@
 # بک‌لاگ و باگ‌های تأییدشده (Bidar)
 
-تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D322 روی api، D319 روی web (بیلد web روی این ماشین از حافظه می‌میرد؛ بیست‌وپنج دقیقه پایین‌تر)
+تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D322 (`release/desktop-bidar-no-browser`)
 
 شاهد هر ردیف یا کوئری روی `iranexpedia-db` است یا لاگ کانتینر؛ چیزی که فقط حدس است در بخش
 «نیاز به بررسی» آمده، نه در «تأییدشده».
@@ -74,6 +74,7 @@
 - **RAG/ایجنت**: ۲۵ ابزار در `agent_tools.py` است؛ هر capability جدید = یک ردیف جدول + یک handler. چیزی که در صفحه هست و در چت نیست: هنوز `top_sellers/top_operators/top_buyers` روی دادهٔ واقعی production تست نشده‌اند (سازمان واقعی فقط ۵ لید دارد).
 - **دسکتاپ**: هیچ artifact هرگز منتشر نشده (`/var/lib/bidar/releases` وجود ندارد → `/api/desktop/releases` خالی). build ویندوزی فقط روی کامپیوتر شخصی تو، بدون CI.
 - **§۸ پلن سنجاقی** (`/root/.qoder/plans/pale-brook-chub.md`) — چهار بررسی فقط-مرتب: اسکن واقعی QR، رفت‌وبرگشت ذیل، مسیر ۴۲۹، کاربر غیر-مالک.
+- **بیلد web روی این ماشین شکننده است** (سه شکست برای یک ایمیج، بالا در §۶). اهرم‌های موجود: `NODE_OPTIONS=--max-old-space-size=3072` برای مرحلهٔ `npm run build`، بزرگ‌کردن swap (تغییر سطح سیستمی — با تأیید تو)، یا بیلد web جایی غیر از این VPS. هیچ‌کدام لازم نیست تا وقتی UI عوض نمی‌شود؛ ولی همین حالا هر دیپلوی تمام‌عیار یک قمار ۲۰ دقیقه‌ای است.
 
 ## ۵) تصمیم‌های باز (منتظر تو)
 
@@ -96,5 +97,5 @@
 - D318: hybrid واژگانی + dedupe در `append_chunk`. D319: مسیر pgvector.
 - D320 فقط سند. D321 (`7317d05`): embedding keeper + hybrid CRM. D322 (`d740c8d`): کش پروفایل واژه و `bisect`.
 - `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۲۳۱ تست، فقط همان ۳ خطای شناخته‌شده.
-- **api روی D322 دیپلوی شد، web هنوز روی ایمیج D319 است.** سه تلاش بی‌نتیجه برای ایمیج جدید: `npm install` با `ETIMEDOUT` به `registry.npmjs.org`، ثم `npm ERR_SOCKET_MEMORY` دقیقاً بعد از `✓ Compiled successfully` در مرحلهٔ «Linting and checking validity of types»، و سپس `unable to lease content: lease does not exist` (کش buildkit). ماشین ۷٫۹ گیگ رم دارد و swap دو گیگایتی‌اش ۱٫۷ گیگ پر است؛ attempts بعدی `npm ci` را کش می‌گیرند و همان مرحلهٔ type-check را می‌خورند. چون هیچ فایل منبعی در `platform/web` بین D319 و اینجا عوض نشده، فرق فقط بَج شماره است — ولی تا یک بیلد موفق، شمارهٔ UI گمراه‌کننده است.
+- **هر دو کانتینر روی D322 است** (`api=7317d05+d740c8d`، `web=f62124babde7`، `site=200`، `{"ok":true,"edition":"server"}`). بیلد web چهار بار tried شد و سه بار شکست: `npm install` با `ETIMEDOUT` به `registry.npmjs.org`، `npm ERR_SOCKET_MEMORY` دقیقاً بعد از `✓ Compiled successfully` در «Linting and checking validity of types»، و `unable to lease content: lease does not exist` (کش buildkit). بار چهارم `npm ci` از کش خورد، `✓ Compiled successfully in 71s`، ۴۶ صفحه استاتیک تولید شد و در ~۶ دقیقه تمام شد — پس مشکل شبکهٔ نوسانی + فشار حافظه است، نه کد. ماشین ۷٫۹ گیگ رم دارد و swap دو گیگایتی‌اش ۱٫۷ گیگ پر است؛ تا وقتی این‌طور است هر بیلد web یک تاس است.
 - D319: `kb pgvector {'ok': True, 'dim': 1536, 'column': 'created', 'index': 'skip'}` در boot (هر دو ورکر، بدون Traceback)، backfill `{'scanned': 5, 'written': 5}`، `counts → {total:5, indexed:5, eligible:5}`، `search` روی سرور `engine=pgvector` با ۲۰-۲۷ms و تطابق امتیاز SQL با cosine پایتون ≤ ۳e-۸.
