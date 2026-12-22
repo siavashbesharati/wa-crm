@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PageLoading } from "@/components/ui/Spinner";
 import { IconBack } from "@/components/ui/Icons";
 import { MarkdownContent } from "@/components/ui/MarkdownContent";
+import ChatWidget, { type ChatWidgetData } from "@/components/coach/ChatWidget";
 import { PASHMAK_AVATAR, PASHMAK_NAME } from "@/components/AghaPashmakFloat";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
@@ -32,6 +33,7 @@ type CoachMsg = {
   body: string;
   created_at: string;
   thread_id?: string;
+  meta?: { widget?: ChatWidgetData; onboarding?: OnbSnapshot };
 };
 
 type CoachThread = {
@@ -42,14 +44,41 @@ type CoachThread = {
   message_count: number;
 };
 
-const NICHES = ["تور و سفر", "فروشگاه", "خدمات", "املاک", "آموزش", "سایر"];
-const TONES = ["رسمی", "خودمانی", "لوکس"];
-const GOALS: { key: string; label: string }[] = [
-  { key: "lead", label: "جذب لید" },
-  { key: "booking", label: "رزرو / فروش" },
-  { key: "support", label: "پشتیبانی" },
-  { key: "recovery", label: "بازگردانی مشتری" }
-];
+type OnbStep = { id: string; label: string; state: string };
+type OnbSnapshot = {
+  flow: string;
+  step: string;
+  gate: string;
+  index: number;
+  total: number;
+  status: string;
+  progress: OnbStep[];
+};
+type OnbInfo = {
+  active: boolean;
+  flow: string;
+  step: string;
+  index: number;
+  total: number;
+  thread_id: string;
+  gate: string;
+  role: string;
+  progress: OnbStep[];
+};
+type TurnOut = {
+  reply: string;
+  message: CoachMsg;
+  thread_id?: string;
+  onboarding?: OnbSnapshot | null;
+  widget?: ChatWidgetData | null;
+};
+
+const GOAL_LABELS: Record<string, string> = {
+  lead: "جذب لید",
+  booking: "رزرو / فروش",
+  support: "پشتیبانی",
+  recovery: "بازگردانی مشتری",
+};
 
 const STARTERS = [
   "خلاصه امروز را بده",
@@ -60,11 +89,11 @@ const STARTERS = [
   "پیش‌نویس پیام برای داغ‌ترین لید"
 ];
 
-const emptyProfile = (): PirProfile => ({
+const blankProfile = (): PirProfile => ({
   niche: "",
   audience: "",
-  tone: "رسمی",
-  goals: ["lead"],
+  tone: "",
+  goals: [],
   offers: "",
   banned_phrases: "",
   wizard_completed: false
@@ -126,10 +155,10 @@ function CoachAvatar({ size = 36 }: { size?: number }) {
 export default function PirPageClient() {
   const searchParams = useSearchParams();
   const wantChat = searchParams.get("chat") === "1";
+  const replay = searchParams.get("replay") === "1";
   const [loading, setLoading] = useState(true);
-  const [mode, setMode] = useState<"wizard" | "chat">("wizard");
-  const [step, setStep] = useState(0);
-  const [profile, setProfile] = useState<PirProfile>(emptyProfile());
+  const [profile, setProfile] = useState<PirProfile>(blankProfile());
+  const [onb, setOnb] = useState<OnbInfo | null>(null);
   const [threads, setThreads] = useState<CoachThread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeTitle, setActiveTitle] = useState("گفتگوی جدید");
@@ -160,29 +189,85 @@ export default function PirPageClient() {
     return res.threads || [];
   }, []);
 
+  const applyTurn = useCallback((res: TurnOut, fallbackThreadId: string) => {
+    const assistant =
+      res.message ||
+      ({
+        id: `a-${Date.now()}`,
+        role: "assistant",
+        body: res.reply,
+        created_at: new Date().toISOString(),
+        thread_id: fallbackThreadId
+      } satisfies CoachMsg);
+    setMessages((m) => [...m, assistant]);
+    if (res.onboarding) {
+      const ob = res.onboarding;
+      setOnb((cur) => ({
+        ...(cur || ({} as OnbInfo)),
+        active: ob.status !== "done",
+        flow: ob.flow,
+        step: ob.step,
+        index: ob.index,
+        total: ob.total,
+        gate: ob.gate,
+        thread_id: res.thread_id || fallbackThreadId,
+        progress: ob.progress || []
+      }));
+    }
+    if (res.thread_id) setActiveId(res.thread_id);
+  }, []);
+
   async function load() {
     setLoading(true);
     try {
-      const [p, threadList] = await Promise.all([
-        api<PirProfile>("/ai/pir/profile"),
-        loadThreads()
+      const [p, threadList, ob] = await Promise.all([
+        api<PirProfile>("/ai/pir/profile").catch(() => blankProfile()),
+        loadThreads(),
+        api<OnbInfo>("/ai/pir/onboarding").catch(() => null)
       ]);
-      setProfile({
-        ...emptyProfile(),
-        ...p,
-        goals: p.goals?.length ? p.goals : ["lead"]
-      });
-      const done = !!p.wizard_completed;
-      if (!done) {
-        setMode("wizard");
-      } else {
-        setMode("chat");
-        if (wantChat) {
-          startNewChat();
-        }
-      }
-      setStep(0);
+      setProfile({ ...blankProfile(), ...p });
+      setOnb(ob);
       void threadList;
+
+      if (ob?.active) {
+        // The onboarding thread is the entry point — open it instead of a blank chat.
+        const tid = ob.thread_id || "";
+        setActiveTitle("راه‌اندازی ایجنت");
+        setIsDraftChat(false);
+        if (tid) {
+          setActiveId(tid);
+          setThreadLoading(true);
+          const res = await api<{ messages: CoachMsg[] }>(
+            `/ai/pir/messages?thread_id=${encodeURIComponent(tid)}`
+          ).catch(() => ({ messages: [] as CoachMsg[] }));
+          const rows = Array.isArray(res.messages) ? res.messages : [];
+          setMessages(rows);
+          setThreadLoading(false);
+          if (rows.length === 0 || replay) {
+            const started = await api<TurnOut>("/ai/pir/onboarding/start", {
+              method: "POST",
+              body: JSON.stringify({ force: replay })
+            });
+            if (replay) setMessages([]);
+            setMessages((m) => [...m, started.message]);
+            if (started.onboarding && started.thread_id) {
+              setActiveId(started.thread_id);
+            }
+          }
+        } else {
+          const fresh = newThreadId();
+          setActiveId(fresh);
+          const started = await api<TurnOut>("/ai/pir/onboarding/start", {
+            method: "POST",
+            body: JSON.stringify({ force: false })
+          });
+          setMessages([started.message]);
+          if (started.thread_id) setActiveId(started.thread_id);
+        }
+        void loadThreads();
+      } else if (wantChat) {
+        startNewChat();
+      }
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -193,57 +278,11 @@ export default function PirPageClient() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantChat]);
+  }, [wantChat, replay]);
 
   useEffect(() => {
     scrollThreadToEnd();
   }, [messages.length, chatBusy, activeId, scrollThreadToEnd]);
-
-  function toggleGoal(key: string) {
-    setProfile((cur) => {
-      const has = cur.goals.includes(key);
-      const next = has ? cur.goals.filter((g) => g !== key) : [...cur.goals, key];
-      return { ...cur, goals: next.length ? next : cur.goals };
-    });
-  }
-
-  async function saveWizard(complete: boolean) {
-    const body = {
-      niche: profile.niche.trim(),
-      audience: profile.audience.trim(),
-      tone: profile.tone.trim(),
-      goals: profile.goals,
-      offers: profile.offers.trim(),
-      banned_phrases: profile.banned_phrases.trim(),
-      wizard_completed: complete || profile.wizard_completed,
-      apply_prompts: complete
-    };
-    if (complete && !body.niche) {
-      toast.push("حوزه کسب‌وکار را مشخص کنید", "err");
-      return;
-    }
-    const ok = await run(
-      () =>
-        api<PirProfile>("/ai/pir/profile", {
-          method: "PUT",
-          body: JSON.stringify(body)
-        }),
-      { success: complete ? "پروفایل ذخیره و دستور AI نوشته شد" : "پیش‌نویس ذخیره شد" }
-    );
-    if (ok && typeof ok === "object") {
-      setProfile({ ...emptyProfile(), ...ok, goals: ok.goals?.length ? ok.goals : ["lead"] });
-      if (complete) {
-        setMode("chat");
-        startNewChat();
-      }
-    } else if (ok) {
-      await load();
-      if (complete) {
-        setMode("chat");
-        startNewChat();
-      }
-    }
-  }
 
   async function openThread(t: CoachThread) {
     const req = ++openReq.current;
@@ -293,52 +332,76 @@ export default function PirPageClient() {
     void loadThreads();
   }
 
-  async function sendChat(override?: string) {
-    const msg = (override ?? text).trim();
-    if (!msg || chatBusy || !activeId) return;
-    setText("");
-    setChatBusy(true);
-    if (inputRef.current) inputRef.current.style.height = "auto";
-    const optimistic: CoachMsg = {
-      id: `local-${Date.now()}`,
-      role: "user",
-      body: msg,
-      created_at: new Date().toISOString(),
-      thread_id: activeId
-    };
-    setMessages((m) => [...m, optimistic]);
-    if (activeTitle === "گفتگوی جدید") {
-      setActiveTitle(msg.length > 48 ? `${msg.slice(0, 47)}…` : msg);
-    }
-    try {
-      const res = await api<{ reply: string; message: CoachMsg; thread_id?: string }>(
-        "/ai/pir/chat",
-        {
-          method: "POST",
-          body: JSON.stringify({ message: msg, thread_id: activeId })
-        }
-      );
-      const assistant =
-        res.message ||
-        ({
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          body: res.reply,
-          created_at: new Date().toISOString(),
-          thread_id: activeId
-        } satisfies CoachMsg);
-      setMessages((m) => {
-        const without = m.filter((x) => x.id !== optimistic.id);
-        return [...without, { ...optimistic, id: `u-${Date.now()}` }, assistant];
-      });
-      setIsDraftChat(false);
-      if (res.thread_id && res.thread_id !== activeId) {
-        setActiveId(res.thread_id);
+  const sendChat = useCallback(
+    async (msg: string) => {
+      const body = msg.trim();
+      if (!body || chatBusy || !activeId) return;
+      setText("");
+      setChatBusy(true);
+      if (inputRef.current) inputRef.current.style.height = "auto";
+      const optimistic: CoachMsg = {
+        id: `local-${Date.now()}`,
+        role: "user",
+        body,
+        created_at: new Date().toISOString(),
+        thread_id: activeId
+      };
+      setMessages((m) => [...m, optimistic]);
+      if (activeTitle === "گفتگوی جدید") {
+        setActiveTitle(body.length > 48 ? `${body.slice(0, 47)}…` : body);
       }
+      try {
+        const res = await api<TurnOut>("/ai/pir/chat", {
+          method: "POST",
+          body: JSON.stringify({ message: body, thread_id: activeId })
+        });
+        setMessages((m) => {
+          const without = m.filter((x) => x.id !== optimistic.id);
+          return [...without, { ...optimistic, id: `u-${Date.now()}` }];
+        });
+        applyTurn(res, activeId);
+        setIsDraftChat(false);
+        void loadThreads();
+      } catch (e) {
+        setMessages((m) => m.filter((x) => x.id !== optimistic.id));
+        toast.push(e instanceof Error ? e.message : "خطا در گفتگو", "err");
+      } finally {
+        setChatBusy(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeId, activeTitle, chatBusy, applyTurn, loadThreads]
+  );
+
+  async function runAction(action: string, value = "") {
+    if (!activeId) return;
+    setChatBusy(true);
+    try {
+      const res = await api<TurnOut>("/ai/pir/onboarding/widget", {
+        method: "POST",
+        body: JSON.stringify({ thread_id: activeId, action, value })
+      });
+      applyTurn(res, activeId);
       void loadThreads();
     } catch (e) {
-      setMessages((m) => m.filter((x) => x.id !== optimistic.id));
-      toast.push(e instanceof Error ? e.message : "خطا در گفتگو", "err");
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  async function uploadFile(file: File) {
+    if (!activeId) return;
+    setChatBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("thread_id", activeId);
+      fd.append("file", file);
+      const res = await api<TurnOut>("/ai/pir/onboarding/upload", { method: "POST", body: fd });
+      applyTurn(res, activeId);
+      void loadThreads();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "ارسال فایل ناموفق بود", "err");
     } finally {
       setChatBusy(false);
     }
@@ -371,11 +434,19 @@ export default function PirPageClient() {
   }, [threads, q]);
 
   const chronological = messages;
+  const lastAssistant = useMemo(
+    () => chronological.map((m) => m.role).lastIndexOf("assistant"),
+    [chronological]
+  );
 
-  const goalLabels = profile.goals
-    .map((g) => GOALS.find((x) => x.key === g)?.label || g)
+  const goalLabels = (profile.goals || [])
+    .map((g) => GOAL_LABELS[g] || g)
     .filter(Boolean)
     .join("، ");
+
+  const strip = onb?.active
+    ? { index: onb.index, total: onb.total, items: onb.progress || [] }
+    : null;
 
   if (loading) {
     return (
@@ -385,197 +456,10 @@ export default function PirPageClient() {
     );
   }
 
-  if (mode === "wizard") {
-    return (
-      <Shell title={PASHMAK_NAME} sub="راه‌اندازی پروفایل">
-        <div className="pir-page">
-          <header className="pir-hero">
-            <div className="pir-hero-brand-row">
-              <CoachAvatar size={56} />
-              <p className="pir-brand">{PASHMAK_NAME}</p>
-            </div>
-            <p className="pir-lead">
-              پروفایل کسب‌وکارتان را بسازید تا دستور AI مشتری نوشته شود؛ سپس گفتگوهای ایجنت مثل
-              واتساپ اینجا می‌مانند.
-            </p>
-            {profile.wizard_completed ? (
-              <div className="pir-hero-actions">
-                <Button type="button" size="sm" variant="secondary" onClick={() => setMode("chat")}>
-                  بازگشت به گفتگوها
-                </Button>
-              </div>
-            ) : null}
-          </header>
-
-          <section className="pir-wizard" aria-label="ویزارد پروفایل">
-            <div className="pir-steps" role="tablist">
-              {["حوزه", "لحن و هدف", "پیشنهادها", "خلاصه"].map((label, i) => (
-                <button
-                  key={label}
-                  type="button"
-                  role="tab"
-                  className={`pir-step${step === i ? " active" : ""}`}
-                  aria-selected={step === i}
-                  onClick={() => setStep(i)}
-                >
-                  {i + 1}. {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="pir-wizard-body">
-              {step === 0 ? (
-                <>
-                  <label className="pir-field">
-                    حوزه کسب‌وکار
-                    <div className="pir-chips">
-                      {NICHES.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          className={`pir-chip${profile.niche === n ? " active" : ""}`}
-                          onClick={() => setProfile({ ...profile, niche: n })}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      value={profile.niche}
-                      onChange={(e) => setProfile({ ...profile, niche: e.target.value })}
-                      placeholder="یا بنویسید…"
-                    />
-                  </label>
-                  <label className="pir-field">
-                    مخاطب هدف
-                    <textarea
-                      rows={3}
-                      value={profile.audience}
-                      onChange={(e) => setProfile({ ...profile, audience: e.target.value })}
-                      placeholder="مثلاً خانواده‌های علاقه‌مند به تور کیش"
-                      dir="auto"
-                    />
-                  </label>
-                </>
-              ) : null}
-
-              {step === 1 ? (
-                <>
-                  <label className="pir-field">
-                    لحن گفتگو با مشتری
-                    <div className="pir-chips">
-                      {TONES.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          className={`pir-chip${profile.tone === t ? " active" : ""}`}
-                          onClick={() => setProfile({ ...profile, tone: t })}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </label>
-                  <div className="pir-field">
-                    <span>اهداف اصلی</span>
-                    <div className="pir-chips">
-                      {GOALS.map((g) => (
-                        <button
-                          key={g.key}
-                          type="button"
-                          className={`pir-chip${profile.goals.includes(g.key) ? " active" : ""}`}
-                          onClick={() => toggleGoal(g.key)}
-                        >
-                          {g.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              ) : null}
-
-              {step === 2 ? (
-                <>
-                  <label className="pir-field">
-                    محصولات / خدمات اصلی
-                    <textarea
-                      rows={4}
-                      value={profile.offers}
-                      onChange={(e) => setProfile({ ...profile, offers: e.target.value })}
-                      placeholder="چه می‌فروشید یا چه خدمتی می‌دهید؟"
-                      dir="auto"
-                    />
-                  </label>
-                  <label className="pir-field">
-                    عبارات ممنوع / وعده‌های ممنوع
-                    <textarea
-                      rows={3}
-                      value={profile.banned_phrases}
-                      onChange={(e) =>
-                        setProfile({ ...profile, banned_phrases: e.target.value })
-                      }
-                      placeholder="مثلاً تضمین ویزا، قیمت بدون تأیید"
-                      dir="auto"
-                    />
-                  </label>
-                </>
-              ) : null}
-
-              {step === 3 ? (
-                <div className="pir-summary" dir="auto">
-                  <p>
-                    <strong>حوزه:</strong> {profile.niche || "—"}
-                  </p>
-                  <p>
-                    <strong>مخاطب:</strong> {profile.audience || "—"}
-                  </p>
-                  <p>
-                    <strong>لحن:</strong> {profile.tone || "—"}
-                  </p>
-                  <p>
-                    <strong>اهداف:</strong>{" "}
-                    {profile.goals.map((g) => GOALS.find((x) => x.key === g)?.label || g).join("، ") ||
-                      "—"}
-                  </p>
-                  <p>
-                    <strong>پیشنهادها:</strong> {profile.offers || "—"}
-                  </p>
-                  <p>
-                    <strong>ممنوعیات:</strong> {profile.banned_phrases || "—"}
-                  </p>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="pir-wizard-footer">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={step === 0}
-                onClick={() => setStep((s) => Math.max(0, s - 1))}
-              >
-                قبلی
-              </Button>
-              {step < 3 ? (
-                <Button type="button" onClick={() => setStep((s) => Math.min(3, s + 1))}>
-                  بعدی
-                </Button>
-              ) : (
-                <Button type="button" loading={busy} onClick={() => void saveWizard(true)}>
-                  تکمیل و نوشتن دستور AI
-                </Button>
-              )}
-            </div>
-          </section>
-        </div>
-      </Shell>
-    );
-  }
-
   return (
     <Shell
       title={PASHMAK_NAME}
-      sub="گفتگوهای ایجنت"
+      sub={strip ? `راه‌اندازی — مرحله ${strip.index} از ${strip.total}` : "گفتگوهای ایجنت"}
       hideTabBar={!!activeId}
       fullBleed
       hideTopBar
@@ -704,6 +588,20 @@ export default function PirPageClient() {
                 </button>
               </header>
 
+              {strip ? (
+                <div className="pir-onb-strip" role="status">
+                  <div className="pir-onb-strip-bar">
+                    <span
+                      style={{ width: `${Math.round((strip.index / Math.max(1, strip.total)) * 100)}%` }}
+                    />
+                  </div>
+                  <span className="pir-onb-strip-label">
+                    {strip.items.find((i) => i.state === "now")?.label || "راه‌اندازی"} ·{" "}
+                    {strip.index.toLocaleString("fa-IR")}/{strip.total.toLocaleString("fa-IR")}
+                  </span>
+                </div>
+              ) : null}
+
               <div className="chat-scroll" ref={scroller}>
                 {threadLoading ? (
                   <div className="coach-chat-empty">
@@ -736,6 +634,7 @@ export default function PirPageClient() {
                     const prev = chronological[i - 1];
                     const showDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
                     const outbound = m.role === "user";
+                    const widget = m.meta?.widget;
                     return (
                       <div key={m.id} className="chat-block">
                         {showDay ? <div className="chat-day">{dayLabel(m.created_at)}</div> : null}
@@ -746,6 +645,16 @@ export default function PirPageClient() {
                             ) : (
                               <MarkdownContent text={m.body} className="bubble-md" />
                             )}
+                            {widget ? (
+                              <ChatWidget
+                                widget={widget}
+                                busy={chatBusy}
+                                live={!outbound && i === lastAssistant}
+                                onSend={(t) => void sendChat(t)}
+                                onAction={(a, v) => void runAction(a, v || "")}
+                                onUpload={(f) => void uploadFile(f)}
+                              />
+                            ) : null}
                             <time className="bubble-time">{formatTime(m.created_at)}</time>
                           </div>
                         </div>
@@ -773,7 +682,7 @@ export default function PirPageClient() {
                 className="chat-composer"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void sendChat();
+                  void sendChat(text);
                 }}
               >
                 <textarea
@@ -786,13 +695,13 @@ export default function PirPageClient() {
                     el.style.height = "auto";
                     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
                   }}
-                  placeholder="پیام…"
+                  placeholder={strip ? "جواب را اینجا بنویسید…" : "پیام…"}
                   dir="rtl"
                   disabled={chatBusy}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      void sendChat();
+                      void sendChat(text);
                     }
                   }}
                 />
@@ -849,25 +758,24 @@ export default function PirPageClient() {
               <dt>اهداف</dt>
               <dd dir="auto">{goalLabels || "—"}</dd>
             </div>
+            <div>
+              <dt>راه‌اندازی</dt>
+              <dd dir="auto">
+                {strip
+                  ? `مرحله ${strip.index} از ${strip.total}`
+                  : "تکمیل شده"}
+              </dd>
+            </div>
           </dl>
           <div className="pir-info-actions">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setInfoOpen(false);
-                setMode("wizard");
-              }}
-            >
-              ویرایش پروفایل
-            </Button>
-            <Link
-              href="/ai-settings"
-              className="btn secondary"
-              onClick={() => setInfoOpen(false)}
-            >
+            <Link href="/ai-settings" className="btn secondary" onClick={() => setInfoOpen(false)}>
               تنظیمات AI
             </Link>
+            {onb && !onb.active && onb.role === "owner" ? (
+              <Link href="/ai-coach?replay=1" className="btn" onClick={() => setInfoOpen(false)}>
+                شروع دوباره آنبوردینگ
+              </Link>
+            ) : null}
           </div>
         </div>
       </Modal>

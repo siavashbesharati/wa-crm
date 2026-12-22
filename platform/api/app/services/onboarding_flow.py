@@ -816,7 +816,7 @@ def _enter(
 
     if sid == "kb_more":
         w = _chips(step, allow_skip=True) or {"kind": "chips", "options": [], "multi": False}
-        w["upload"] = {"path": "/api/ai/pir/onboarding/widget", "accept": ".txt,.md,.csv,.pdf", "max_mb": 8}
+        w["upload"] = {"path": "/api/ai/pir/onboarding/upload", "accept": ".txt,.md,.csv", "max_mb": 8}
         return w, "awaiting_answer", ""
 
     if sid == "wa_pair":
@@ -1134,9 +1134,10 @@ def answer(
     editing = (state.get("widgets") or {}).get("editing")
     if editing:
         (state.get("widgets") or {})["editing"] = False
-        back = _EDIT_TARGETS.get(clean[:12]) or _match_step(clean)
+        back = STEP_BY_ID.get(_EDIT_TARGETS.get(clean[:12]) or "") or _match_step(clean)
         if back:
             return _ask(db, auth, profile, state, back, prefix="")
+        return _fail(db, auth, profile, state, step, "کدوم مرحله؟ یکی از گزینه‌ها را انتخاب کن.")
 
     if step["id"] == "prompts_confirm":
         ok, value, err = parse_answer(step, clean)

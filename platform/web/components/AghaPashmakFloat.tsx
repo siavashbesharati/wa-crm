@@ -214,7 +214,6 @@ export function AghaPashmakFloat() {
         });
         return;
       }
-      if (pathname === "/onboarding" || pathname.startsWith("/onboarding/")) return;
       router.push(CHAT_HREF);
     },
     [pathname, router]

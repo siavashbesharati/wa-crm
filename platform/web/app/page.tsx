@@ -22,7 +22,7 @@ export default function Home() {
           ]);
           if (cancelled) return;
           if (me.needs_onboarding || (me.onboarding_step && me.onboarding_step !== "done")) {
-            router.replace("/onboarding");
+            router.replace("/ai-coach");
             return;
           }
         } catch {
