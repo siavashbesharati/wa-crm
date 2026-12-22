@@ -11,7 +11,7 @@
 |---|-----|------|-----|
 | B1 | **ارسال واتساپ روی سرور هرگز موفق نبوده.** تمام jobهای خروجی با `bad-request` در `assertSessions` (Baileys) fail می‌شوند. | `select sender_type,status,count(*) from outbound_jobs group by 1,2` → `ai/failed=2`, `system/failed=1`، هیچ `sent` نیست. لاگ `iranexpedia-wa`: `send failed … assertNodeErrorFree … messages-send.ts:265`. دو fail مربوط به ۱۳:۵۷ و **قبل** از دیپلوی امروز است. دریافت سالم است: همان ساعت ۵ پیام inbound. | blocker |
 | B2 | **پاسخ‌های ربات به مشتری نمی‌رسد.** همان مسیر B1 است: پاسخ AI هم `OutboundJob` می‌سازد، پس هر دو پاسخ `ai` ثبت‌شده fail شده‌اند. پنل این را به‌عنوان «پاسخ داده شد» نشان می‌دهد. | مثل B1 + `messages` ردیف outbound با `delivery_status='pending'` | blocker |
-| B3 | **وقتی job fail می‌شود، ردیف `Message` برای همیشه `pending` می‌ماند.** | `select count(*) from messages where direction='outbound' and delivery_status='pending' and created_at < now()-interval '10 min'` → ۲. در `routers/wa_connector.py:370 complete_job` فقط در حالت `ok` وضعیت را به‌روز می‌کند. | بالا |
+| B3 | **رفع شد (D313، کامیت `efcc05e`).** قبلاً وقتی job fail می‌شد ردیف `Message` برای همیشه `pending` می‌ماند؛ حالا `outbound_results.apply_job_outcome` حکم را برای هر چهار کانکتور (baileys/bale/divar/کانال عمومی) یکجا می‌نویسد و `heal_stuck_bubbles` ردیف‌های گیرکردهٔ قدیمی را اصلاح می‌کند. | شاهد قبلی: `select count(*) … delivery_status='pending' and created_at < now()-interval '10 min'` → ۲؛ divar هرگز Message را لمس نمی‌کرد. | ✅ |
 | B4 | **پیام‌های رسانه‌ای ورودی نادیده گرفته می‌شوند.** | لاگ: `Cannot derive from empty media key` در `downloadMediaMessage` ← `session.ts:313 processInbound`. یعنی عکس/فایل/ویس مشتری نه دانلود می‌شود نه ingest. | بالا |
 | B6 | **کلید هاستed AI در `/super` نامعتبر است.** همان یک کلید برای chat و embeddings استفاده می‌شود و OpenRouter به هر دو `401 "User not found."` برمی‌گرداند. یعنی پاسخ ربات یا از مسیر دیگری (gemini) می‌آید یا fallback؛ و embedding واقعی هرگز ساخته نمی‌شود. | `POST https://openrouter.ai/api/v1/embeddings` و `/chat/completions` با کلید `platform_settings.ai_defaults` → `401` (۵ تا ۱۰ ثانیه طول می‌کشد). `get_org_ai_settings` همان کلید را می‌دهد. | blocker |
 | B7 | **هر برداشت دانش ~۵ ثانیه تاخیر شبکه می‌خرید**؛ بعد از timeout به هش محلی می‌افتاد (۱۶۱ تست، از جمله ۷ تست جدید fallback). | `kb search ms=5770` در لاگ؛ `embed_crm_text` با timeout ۴۵ ثانیه. **در D311 درست شد**: timeout ۶s + cooldown ۱۵ دقیقه‌ای پس از اولین خطا — روی سرور: اولین برداشت ۶٫۵s (سقف)، برداشت‌های بعدی ۲۷ms. | بالا |
@@ -22,8 +22,8 @@
 2. اگر ماند: **ارتقای Baileys**. نصب `@whiskeysockets/baileys 6.7.24`، آخرین `7.3.0`. الگوی «دریافت اوکی، ارسال bad-request» معمولاً همان شکستن پروتکل است. فقط build دوبارهٔ تصویر `wa-connector` روی سرور (بدون build ویندوزی).
 3. بعد از هر دو: **تست راند-تریپ واقعی** به یک شمارهٔ تستی خودت و بررسی `outbound_jobs.status='sent'`.
 
-### B3 را چطور درست کنم
-در `complete_job` وقتی `ok=false`، همان ردیف `Message` مرتبط را `delivery_status='failed'` + `error` کن و یک رویداد SSE بفرست؛ در `app/inbox` هم یک برچسب قرمز «ارسال نشد» کنار حباب.
+### B3 چه‌طور درست شد
+`delivery_status` حالا مقدار `failed` را می‌شناسد (قاعده: یک ack واقعی می‌تواند آن را پاک کند، یک `pending` سرگردان نه). باگ `ack` خطا هم اصلاح شد: `status='error'` دیگر `pending` ثبت نمی‌شود. در inbox علامت قرمز ✕ با عنوان «ارسال نشد» کنار حباب می‌آید و `message-status` همان مسیر را با SSE به‌روز می‌کند. **باقی‌ماندهٔ این خانواده:** دلیل خطا در خود Message نیست (فقط `outbound_jobs.error`)، پس tooltip فقط «ارسال نشد» می‌گوید.
 
 ## ۲) شکاف طراحی / بدهی فنی (تأییدشده، ولی باگ نیست)
 
@@ -37,7 +37,7 @@
 | D6 | **بله نمی‌تواند به خودِ اپراتور پیام بدهد**: آدرس خروجی بله peer id عددی است و کانکتور هرگز peer خودِ صاحب سشن را ثبت نمی‌کند، پس یادآوری روی بله عملاً ساختنی نیست. | `bale-connector/session.py:435-470`، `routers/bale_connector.py` |
 | D7 | **یادآوری فقط وقتی به واتساپ می‌رسد که شمارهٔ pairing == شمارهٔ اپراتور باشد** (گارد `_self_account`). اگر خط کسب‌وکار به شخص دیگری باشد، push بی‌صدا skip می‌شود و هیچ‌جا به کاربر گفته نمی‌شود. | `app/services/reminders.py self_account/push_reminder`، لاگ `push skipped: not self-paired` |
 | D8 | **دو ورکر uvicorn = دو ticker**. درست است چون `claim()` با `WHERE notified_at IS NULL` قفل می‌کند، ولی لاگ تکراری و بار دوبار‌خوانی دارد. | `docker logs iranexpedia-api` → دو خط `reminder ticker started` |
-| D9 | **رابط کاربری هیچ‌جا «ارسال نشد» را نشان نمی‌دهد** (ادامهٔ B3) و «چرا یادآوری arrived نشد» هم قابل‌مشاهده نیست (ادامهٔ D7). | — |
+| D9 | **نصفه رفع شد (D313):** «ارسال نشد» در inbox دیده می‌شود، ولی «چرا یادآوری arrived نشد» هنوز قابل‌مشاهده نیست (ادامهٔ D7) و دلیل خطای کانکتور در حباب نشان داده نمی‌شود. | `app/inbox/page.tsx DeliveryTicks` |
 
 ## ۳) لغوشده بر اساس حکم جدید تو (۱۴۰۵-۱۰-۰۱)
 
@@ -74,7 +74,8 @@
 
 - D305 ابزار رجیستری چت، D306/D307 بَج یادآوری در UI، D308 push یادآوری به واتساپ با گارد «شمارهٔ خودت»،
   D310 RAG فاز ۰، D311 cooldown مسیر embedding.
-- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۶۱ تست، فقط همان ۳ خطای شناخته‌شده.
+- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۷۸ تست، فقط همان ۳ خطای شناخته‌شده.
 - `LICENCE_ENFORCED=false`، `REMINDER_PUSH` روشن، `reminder ticker started every 30s` در هر دو ورکر.
+- D312 حذف کلیدواژهٔ غیرفارسی `playbook`، D313 B3.
 - D311: بدون Traceback در boot (ستون‌ها one-statement-per-transaction ساخته می‌شوند)، `knowledge_chunks.doc_id` روی Postgres `confdeltype='c'`، ۵ chunk دارای `provider/dim/content_hash`، رویداد `kb_search` در `ai_events` ثبت می‌شود.
 - `/api/tasks/reminders/due` بدون توکن → ۴۰۱ (درسته).
