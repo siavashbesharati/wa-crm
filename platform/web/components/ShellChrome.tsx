@@ -18,6 +18,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PageLoading } from "@/components/ui/Spinner";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { LiveClock } from "@/components/ui/LiveClock";
+import { ReminderBell } from "@/components/ui/ReminderBell";
 import VersionFooter from "@/components/ui/VersionFooter";
 import {
   IconBilling,
@@ -441,6 +442,7 @@ export default function ShellChrome({
             </div>
             <LiveClock calendarHref="/tasks/calendar" />
             <div className="topbar-end">
+              <ReminderBell />
               {onSearch && (
                 <input
                   className="top-search"

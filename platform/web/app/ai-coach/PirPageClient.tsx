@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading } from "@/components/ui/Spinner";
+import { ReminderBell } from "@/components/ui/ReminderBell";
 import { IconBack } from "@/components/ui/Icons";
 import { MarkdownContent } from "@/components/ui/MarkdownContent";
 import ChatWidget, { type ChatWidgetData } from "@/components/coach/ChatWidget";
@@ -470,6 +471,7 @@ export default function PirPageClient() {
             <div className="coach-list-head-row">
               <h1 className="chat-list-title">{PASHMAK_NAME}</h1>
               <div className="coach-list-actions">
+                <ReminderBell tone="wa" />
                 <button
                   type="button"
                   className="coach-icon-btn"

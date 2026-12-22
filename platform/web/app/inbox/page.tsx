@@ -7,6 +7,7 @@ import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { ReminderBell } from "@/components/ui/ReminderBell";
 import { IconBack } from "@/components/ui/Icons";
 import {
   initials,
@@ -704,8 +705,9 @@ function InboxPageInner() {
       ) : (
         <div className={`chat-app${active ? " chat-thread-open" : ""}`}>
           <aside className="chat-list" aria-label="لیست گفتگوها">
-            <div className="chat-list-head">
+            <div className="chat-list-head chat-list-head-row">
               <h1 className="chat-list-title">گفتگوها</h1>
+              <ReminderBell tone="wa" />
               <input
                 className="chat-list-search"
                 type="search"

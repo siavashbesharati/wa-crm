@@ -46,6 +46,10 @@ export function IconTasks(p: IconProps) {
   return <FaIcon icon="list-check" {...p} />;
 }
 
+export function IconBell(p: IconProps) {
+  return <FaIcon icon="bell" {...p} />;
+}
+
 export function IconMore(p: IconProps) {
   return <FaIcon icon="ellipsis" {...p} />;
 }
