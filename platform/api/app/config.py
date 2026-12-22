@@ -193,6 +193,11 @@ class Settings(BaseSettings):
     # Second pass of the agent planner: ask the model which tool a message needs when no
     # keyword matched. Costs one short completion per unmatched instruction.
     agent_llm_planner: bool = True
+    # Retrieval reads at most this many chunks of one org into Python for scoring.
+    # Postgres/pgvector removes the need (phase 1); until then the cap bounds the damage.
+    kb_scan_limit: int = 2500
+    # 0 = pick per provider (0.02 local hash, 0.20 real model); set it to override.
+    kb_min_score: float = 0.0
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends

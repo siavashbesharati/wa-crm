@@ -18,7 +18,6 @@ from app.models import (
 )
 from app.services import gemini, openai_compat
 from app.services.channel_labels import format_channel_awareness_for_prompt
-from app.services.embeddings import cosine, embed_text
 
 AI_DEFAULTS_KEY = "ai_defaults"
 # Recent turns included in LLM context (inbound + outbound)
@@ -283,37 +282,10 @@ def generate_llm_text(
 def retrieve_knowledge(
     db: Session, org_id: str, query: str, k: int = 4
 ) -> list[tuple[KnowledgeChunk, float]]:
-    """Top-k knowledge chunks for RAG. Prefer Pinecone when configured."""
-    from types import SimpleNamespace
+    """Top-k knowledge chunks for RAG. See app.services.kb_retrieval for the ranking."""
+    from app.services.kb_retrieval import retrieve
 
-    from app.services import pinecone_kb
-
-    if pinecone_kb.is_configured(db):
-        try:
-            hits = pinecone_kb.search(org_id=org_id, query=query, k=k, db=db)
-            out: list[tuple[KnowledgeChunk, float]] = []
-            for h in hits:
-                # Ephemeral stand-in with .content for prompt formatters
-                chunk = SimpleNamespace(
-                    id=h.id,
-                    content=h.content,
-                    doc_id=h.doc_id,
-                    org_id=org_id,
-                    embedding=[],
-                )
-                out.append((chunk, float(h.score)))  # type: ignore[arg-type]
-            if out:
-                return out
-        except Exception as exc:  # noqa: BLE001
-            from app.services.stdio_utf8 import safe_print
-
-            safe_print(f"[ai_reply] Pinecone search failed, SQLite fallback: {exc}")
-
-    qv = embed_text(query)
-    chunks = db.query(KnowledgeChunk).filter(KnowledgeChunk.org_id == org_id).all()
-    scored = [(c, cosine(qv, c.embedding or [])) for c in chunks]
-    scored.sort(key=lambda x: x[1], reverse=True)
-    return scored[:k]
+    return retrieve(db, org_id, query, k=k)
 
 
 def _platform_system_prompt(platform: dict) -> str:

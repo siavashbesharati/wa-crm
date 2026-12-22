@@ -553,6 +553,28 @@ def reindex_knowledge(
     return {"ok": True, **result}
 
 
+@router.post("/ai/stamp-knowledge")
+def stamp_knowledge(
+    org_id: str = "",
+    limit: int = 0,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Give knowledge chunks their embedding provenance (hash, dim, provider).
+
+    Rows written before provenance existed have no provider, so a search cannot tell a
+    384-d local-hash vector from a model vector. This stamps them and, when a model key is
+    configured, upgrades them in the same pass. `limit` keeps a big corpus interruptible.
+    """
+    from app.services.kb_retrieval import stamp_existing
+
+    try:
+        stats = stamp_existing(db, org_id=org_id.strip(), limit=max(0, int(limit or 0)))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"خطای embedding: {exc}") from exc
+    return {"ok": True, "org_id": org_id.strip(), **stats}
+
+
 @router.post("/ai/reindex-crm")
 def reindex_crm(
     org_id: str = "",

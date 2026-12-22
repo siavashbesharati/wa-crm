@@ -594,9 +594,17 @@ class KnowledgeChunk(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    doc_id: Mapped[str] = mapped_column(ForeignKey("knowledge_docs.id"), index=True)
+    # CASCADE so a deleted doc can never leave retrievable text behind
+    doc_id: Mapped[str] = mapped_column(
+        ForeignKey("knowledge_docs.id", ondelete="CASCADE"), index=True
+    )
     content: Mapped[str] = mapped_column(Text, default="")
     embedding: Mapped[list] = mapped_column(JSON, default=list)
+    # Provenance: a 1536-d OpenAI vector and a 384-d local-hash vector must never be
+    # ranked against each other, and re-embedding unchanged text is wasted money.
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    dim: Mapped[int] = mapped_column(Integer, default=0)
+    provider: Mapped[str] = mapped_column(String(60), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

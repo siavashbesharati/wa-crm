@@ -269,6 +269,20 @@ def _ensure_db_columns() -> None:
                 )
             if "faq" not in cols:
                 conn.execute(text("ALTER TABLE blog_posts ADD COLUMN faq JSON DEFAULT '[]'"))
+    if "knowledge_chunks" in tables:
+        cols = {c["name"] for c in insp.get_columns("knowledge_chunks")}
+        with engine.begin() as conn:
+            if "content_hash" not in cols:
+                conn.execute(
+                    text("ALTER TABLE knowledge_chunks ADD COLUMN content_hash VARCHAR(64) DEFAULT ''")
+                )
+            if "dim" not in cols:
+                conn.execute(text("ALTER TABLE knowledge_chunks ADD COLUMN dim INTEGER DEFAULT 0"))
+            if "provider" not in cols:
+                conn.execute(
+                    text("ALTER TABLE knowledge_chunks ADD COLUMN provider VARCHAR(60) DEFAULT ''")
+                )
+        _upgrade_kb_chunk_fk(insp)
     if "leads" in tables:
         cols = {c["name"] for c in insp.get_columns("leads")}
         with engine.begin() as conn:
@@ -508,6 +522,64 @@ def _ensure_pgvector() -> None:
     # Extension presence is enough for future Vector columns / raw SQL.
 
 
+def _upgrade_kb_chunk_fk(insp) -> None:
+    """Make knowledge_chunks.doc_id ON DELETE CASCADE on Postgres.
+
+    Without it, a deleted document leaves text behind that retrieval still returns.
+    SQLite has no ALTER for foreign keys, so those installs rely on the explicit chunk
+    delete in routers/ai.py plus purge_orphans() at boot. Any failure here is logged and
+    ignored: retrieval is correct without the cascade, and a crash at boot is not.
+    """
+    if engine.dialect.name != "postgresql" or "knowledge_chunks" not in insp.get_table_names():
+        return
+    from sqlalchemy import text
+
+    targets = [
+        fk
+        for fk in insp.get_foreign_keys("knowledge_chunks")
+        if (fk.get("constrained_columns") or []) == ["doc_id"]
+        and (fk.get("options") or {}).get("ondelete") != "CASCADE"
+    ]
+    if not targets:
+        return
+    name = (targets[0].get("name") or "").strip()
+    if not re.fullmatch(r"[a-z_0-9]+", name):
+        logger.warning("unexpected knowledge_chunks fk name %r; leaving it alone", name)
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM knowledge_chunks WHERE doc_id IS NULL "
+                    "OR doc_id NOT IN (SELECT id FROM knowledge_docs)"
+                )
+            )
+            conn.execute(text(f'ALTER TABLE knowledge_chunks DROP CONSTRAINT "{name}"'))
+            conn.execute(
+                text(
+                    f"ALTER TABLE knowledge_chunks ADD CONSTRAINT {name} "
+                    "FOREIGN KEY (doc_id) REFERENCES knowledge_docs (id) ON DELETE CASCADE"
+                )
+            )
+        logger.info("knowledge_chunks.doc_id -> ON DELETE CASCADE")
+    except Exception:  # noqa: BLE001 - the column migration above already landed
+        logger.exception("could not make knowledge_chunks.doc_id cascade")
+
+
+def _purge_kb_orphans() -> None:
+    """Drop knowledge chunks whose document no longer exists (pre-CASCADE installs)."""
+    from app.database import SessionLocal
+    from app.services.kb_retrieval import purge_orphans
+
+    db = SessionLocal()
+    try:
+        purge_orphans(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("knowledge chunk cleanup failed")
+    finally:
+        db.close()
+
+
 # These feature-specific tables are intentionally removed from existing databases.
 def _remove_okr_kpi_tables() -> None:
     from sqlalchemy import text
@@ -533,6 +605,10 @@ except Exception:  # noqa: BLE001
     # The backup has been restored and schema_state["read_only"] is set. Starting in
     # read-only beats not starting: the customer can still export and call for help.
     logger.exception("schema migration failed — continuing in read-only mode")
+
+
+if not schema_state.get("read_only"):
+    _purge_kb_orphans()
 
 
 @app.middleware("http")

@@ -453,17 +453,18 @@ def _team_members(db: Session, org_id: str, args: Args) -> str:
 
 def _search_kb(db: Session, org_id: str, args: Args) -> str:
     try:
-        from app.services.ai_reply import retrieve_knowledge
+        from app.services.kb_retrieval import retrieve, titles_for
 
-        chunks = retrieve_knowledge(db, org_id, args.text, k=3)
+        chunks = retrieve(db, org_id, args.text, k=3)
     except Exception:  # noqa: BLE001 - embeddings may be unconfigured on a fresh install
         return "- دانش: جستجوی معنایی روی این سازمان آماده نیست."
     if not chunks:
         return "- دانش: نتیجه‌ای برای این پرسش پیدا نشد."
+    titles = titles_for(db, chunks)
     lines = ["- از دانش سازمان:"]
     for chunk, score in chunks:
-        title = getattr(chunk, "title", "") or getattr(chunk, "source", "") or "برگه"
-        body = (getattr(chunk, "text", "") or "").strip().replace("\n", " ")[:220]
+        title = titles.get(getattr(chunk, "doc_id", ""), "") or "برگه"
+        body = " ".join((chunk.content or "").split())[:220]
         lines.append(f"  · {title} ({float(score):.2f}): {body}")
     return "\n".join(lines)
 

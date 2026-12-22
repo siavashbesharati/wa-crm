@@ -26,7 +26,6 @@ from app.services.ai_reply import (
     retrieve_knowledge,
 )
 from app.services.wa_crypto import encrypt_text
-from app.services.embeddings import chunk_text, embed_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
     normalize_group_keywords,
@@ -344,18 +343,12 @@ def upload_knowledge(
     from app.models import KnowledgeChunk
     from app.services import pinecone_kb
 
+    from app.services.kb_retrieval import index_doc
+
     doc = KnowledgeDoc(org_id=auth.org.id, title=body.title, source="upload")
     db.add(doc)
     db.flush()
-    for part in chunk_text(body.content):
-        db.add(
-            KnowledgeChunk(
-                org_id=auth.org.id,
-                doc_id=doc.id,
-                content=part,
-                embedding=embed_text(part),
-            )
-        )
+    index_doc(db, org_id=auth.org.id, doc_id=doc.id, content=body.content, commit=False)
     db.commit()
 
     pinecone_ok = False
@@ -410,17 +403,11 @@ def update_knowledge(
         KnowledgeChunk.org_id == auth.org.id, KnowledgeChunk.doc_id == doc.id
     ).delete(synchronize_session=False)
 
+    from app.services.kb_retrieval import index_doc
+
     doc.title = title
     db.add(doc)
-    for part in chunk_text(content):
-        db.add(
-            KnowledgeChunk(
-                org_id=auth.org.id,
-                doc_id=doc.id,
-                content=part,
-                embedding=embed_text(part),
-            )
-        )
+    index_doc(db, org_id=auth.org.id, doc_id=doc.id, content=content, commit=False, reason="edit")
     db.commit()
     db.refresh(doc)
 

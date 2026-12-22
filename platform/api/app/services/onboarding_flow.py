@@ -32,7 +32,6 @@ from app.models import (
 from app.plans import list_plans_public, plan_exists, plan_limits
 from app.services.ai_events import record_ai_event
 from app.services.ai_reply import generate_llm_text, get_org_ai_settings
-from app.services.embeddings import chunk_text, embed_text
 from app.services.phone import normalize_ir_mobile
 from app.services.pir_kharabat import (
     COACH_NAME,
@@ -455,16 +454,12 @@ def ingest_knowledge(
     db: Session, *, org_id: str, title: str, content: str, source: str
 ) -> KnowledgeDoc:
     """Chunk + embed one document. Lifted from the retired POST /orgs/onboarding/knowledge."""
+    from app.services.kb_retrieval import index_doc
+
     doc = KnowledgeDoc(org_id=org_id, title=title[:200], source=source[:200])
     db.add(doc)
     db.flush()
-    for part in chunk_text(content):
-        db.add(
-            KnowledgeChunk(
-                org_id=org_id, doc_id=doc.id, content=part, embedding=embed_text(part)
-            )
-        )
-    db.flush()
+    index_doc(db, org_id=org_id, doc_id=doc.id, content=content, commit=False, reason=source[:60])
     return doc
 
 
@@ -503,13 +498,11 @@ def rag_append(
     text = (text or "").strip()
     if len(text) < 8:
         return False
+    from app.services.kb_retrieval import append_chunk
+
     doc = _training_doc(db, org_id, state)
     content = f"سوال: {question}\nجواب: {text}"[:4000]
-    db.add(
-        KnowledgeChunk(
-            org_id=org_id, doc_id=doc.id, content=content, embedding=embed_text(content)
-        )
-    )
+    append_chunk(db, org_id=org_id, doc_id=doc.id, text=content)
     state["rag"]["chunked"] = int(state["rag"].get("chunked") or 0) + 1
     return True
 

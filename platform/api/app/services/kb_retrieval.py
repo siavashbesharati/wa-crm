@@ -1,0 +1,353 @@
+"""Knowledge-base indexing and retrieval — the only place RAG touches embeddings.
+
+Before this module existed, four call sites wrote KnowledgeChunk.embedding with the
+local hashing trick and the reader pulled every chunk of the organisation into Python.
+Both ends are here now, and every chunk carries the model that produced it, because a
+1536-d OpenAI vector and a 384-d local vector must never be ranked against each other.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import KnowledgeChunk, KnowledgeDoc
+from app.services.embeddings import (
+    chunk_text,
+    cosine,
+    content_sha1,
+    embed_crm_text,
+    embed_text,
+)
+
+logger = logging.getLogger("kb")
+
+EVENT_INDEX = "kb_index"
+EVENT_SEARCH = "kb_search"
+
+# The local hash puts nearly all its mass in a few buckets, so unrelated Persian text
+# scores ~0.001. A real model scores unrelated text ~0.15, so the same floor would let
+# the whole knowledge base into the prompt.
+MIN_SCORE_LOCAL = 0.02
+MIN_SCORE_MODEL = 0.20
+
+
+def embed_for_kb(db: Session | None, org_id: str, text: str) -> tuple[list[float], str]:
+    """(vector, provider) for one string: the configured model, else the local hash."""
+    try:
+        return embed_crm_text(db, text, org_id=org_id)
+    except Exception:  # noqa: BLE001 - a missing key must not break an upload
+        logger.exception("kb embed failed org=%s; using local hash", org_id)
+        return embed_text(text), "local_hash"
+
+
+def min_score_for(provider: str, dim: int) -> float:
+    settings = get_settings()
+    if settings.kb_min_score > 0:
+        return settings.kb_min_score
+    return MIN_SCORE_LOCAL if provider == "local_hash" or dim <= 512 else MIN_SCORE_MODEL
+
+
+def index_doc(
+    db: Session,
+    *,
+    org_id: str,
+    doc_id: str,
+    content: str,
+    commit: bool = True,
+    reason: str = "upload",
+) -> int:
+    """Rebuild a doc's chunks. Text whose hash is already stored keeps its vector.
+
+    Returns the chunk count the doc ends up with. Rows whose text disappeared are
+    deleted, so an edited document cannot keep answering with a removed paragraph.
+    """
+    parts = list(dict.fromkeys(chunk_text(content)))
+    stored = {
+        c.content_hash: c
+        for c in db.query(KnowledgeChunk)
+        .filter(KnowledgeChunk.org_id == org_id, KnowledgeChunk.doc_id == doc_id)
+        .all()
+        if c.content_hash
+    }
+    wanted = {content_sha1(part) for part in parts}
+    for digest, chunk in stored.items():
+        if digest not in wanted:
+            db.delete(chunk)
+
+    embedded = 0
+    for part in parts:
+        digest = content_sha1(part)
+        if digest in stored:
+            continue
+        vector, provider = embed_for_kb(db, org_id, part)
+        db.add(
+            KnowledgeChunk(
+                org_id=org_id,
+                doc_id=doc_id,
+                content=part,
+                embedding=vector,
+                content_hash=digest,
+                dim=len(vector),
+                provider=provider,
+            )
+        )
+        embedded += 1
+
+    db.flush()
+    if commit:
+        db.commit()
+    logger.info(
+        "kb indexed org=%s doc=%s parts=%s embedded=%s reason=%s",
+        org_id,
+        doc_id,
+        len(parts),
+        embedded,
+        reason,
+    )
+    _record(
+        db,
+        org_id=org_id,
+        event_type=EVENT_INDEX,
+        payload={"doc_id": doc_id, "parts": len(parts), "embedded": embedded, "reason": reason},
+    )
+    return len(parts)
+
+
+def append_chunk(db: Session, *, org_id: str, doc_id: str, text: str, commit: bool = False) -> None:
+    """One chunk for the onboarding answers, with the same provenance as a document."""
+    body = (text or "").strip()
+    if not body:
+        return
+    vector, provider = embed_for_kb(db, org_id, body)
+    db.add(
+        KnowledgeChunk(
+            org_id=org_id,
+            doc_id=doc_id,
+            content=body,
+            embedding=vector,
+            content_hash=content_sha1(body),
+            dim=len(vector),
+            provider=provider,
+        )
+    )
+    if commit:
+        db.commit()
+
+
+def search(
+    db: Session, org_id: str, query: str, *, k: int = 4, record: bool = True
+) -> tuple[list[tuple[Any, float]], dict[str, Any]]:
+    """Top-k chunks plus the numbers behind the decision. Prefer Pinecone when configured."""
+    from types import SimpleNamespace
+
+    from app.services import pinecone_kb
+
+    started = time.perf_counter()
+    qv, provider = embed_for_kb(db, org_id, query)
+    if not any(qv):
+        return [], {"skipped": "empty_query"}
+
+    if pinecone_kb.is_configured(db):
+        try:
+            hits = pinecone_kb.search(org_id=org_id, query=query, k=k, db=db)
+            out = [
+                (
+                    SimpleNamespace(
+                        id=h.id, content=h.content, doc_id=h.doc_id, org_id=org_id, embedding=[]
+                    ),
+                    float(h.score),
+                )
+                for h in hits
+            ]
+            if out:
+                meta = {"engine": "pinecone", "hits": len(out), "top": out[0][1], "provider": provider}
+                if record:
+                    _record(db, org_id=org_id, event_type=EVENT_SEARCH, payload=meta)
+                return out, meta
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("pinecone search failed org=%s: %s; falling back", org_id, exc)
+
+    settings = get_settings()
+    total = db.query(KnowledgeChunk.id).filter(KnowledgeChunk.org_id == org_id).count()
+    # Newest first: if the cap bites, it bites on the oldest text, not at random.
+    rows = (
+        db.query(KnowledgeChunk)
+        .filter(KnowledgeChunk.org_id == org_id)
+        .order_by(KnowledgeChunk.created_at.desc())
+        .limit(max(1, int(settings.kb_scan_limit)))
+        .all()
+    )
+
+    floor = min_score_for(provider, len(qv))
+    hits, mismatched = _rank(rows, qv, floor=floor, k=k)
+    model_dim = len(qv)
+    stale = bool(rows) and mismatched == len(rows) and provider != "local_hash"
+    if stale:
+        # The key arrived after the corpus was built, so nothing is comparable. Ranking on
+        # the hash the chunks actually have keeps answers grounded (at old quality) instead
+        # of silently returning nothing until someone reindexes.
+        qv, provider = embed_text(query), "local_hash"
+        floor = min_score_for(provider, len(qv))
+        hits, mismatched = _rank(rows, qv, floor=floor, k=k)
+
+    meta = {
+        "engine": "local",
+        "provider": provider,
+        "dim": len(qv),
+        "query_dim": model_dim,
+        "total": total,
+        "scanned": len(rows),
+        "dim_skipped": mismatched,
+        "hits": len(hits),
+        "top": round(float(hits[0][1]), 4) if hits else 0.0,
+        "floor": floor,
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+    }
+    if stale:
+        meta["stale_corpus"] = True
+        logger.warning(
+            "kb org=%s: no chunk matches the configured model (query dim %s) — ranked on the "
+            "local hash instead, run stamp_existing",
+            org_id,
+            model_dim,
+        )
+    elif mismatched:
+        logger.warning(
+            "kb org=%s skipped %s chunks with a different vector shape (query dim %s) — reindex",
+            org_id,
+            mismatched,
+            len(qv),
+        )
+    if record:
+        _record(db, org_id=org_id, event_type=EVENT_SEARCH, payload=meta)
+    return hits, meta
+
+
+def _rank(rows: list, qv: list[float], *, floor: float, k: int) -> tuple[list, int]:
+    scored: list[tuple[Any, float]] = []
+    mismatched = 0
+    for chunk in rows:
+        vector = chunk.embedding or []
+        if len(vector) != len(qv):
+            # A chunk embedded by another model (or never embedded) cannot be compared.
+            mismatched += 1
+            continue
+        scored.append((chunk, cosine(qv, vector)))
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return [pair for pair in scored[: max(1, int(k))] if pair[1] >= floor], mismatched
+
+
+def retrieve(db: Session, org_id: str, query: str, *, k: int = 4) -> list[tuple[Any, float]]:
+    """The list-only form callers want."""
+    hits, _meta = search(db, org_id, query, k=k)
+    return hits
+
+
+def titles_for(db: Session, hits: list[tuple[Any, float]]) -> dict[str, str]:
+    """Doc title per chunk, for answers that can cite where a line came from."""
+    doc_ids = {getattr(chunk, "doc_id", "") for chunk, _ in hits if getattr(chunk, "doc_id", "")}
+    if not doc_ids:
+        return {}
+    return {
+        doc.id: (doc.title or "").strip()
+        for doc in db.query(KnowledgeDoc).filter(KnowledgeDoc.id.in_(doc_ids)).all()
+    }
+
+
+def stamp_existing(db: Session, *, org_id: str = "", limit: int = 0, commit: bool = True) -> dict:
+    """Give chunks written before provenance existed a hash, a dim and a provider.
+
+    A row is only re-embedded when its stored vector cannot be trusted (no provider, or
+    a dim that does not match the vector). That is also how a hash-only base moves onto
+    the configured model: the first pass after a key is set rewrites every legacy row.
+    """
+    query = db.query(KnowledgeChunk)
+    if org_id:
+        query = query.filter(KnowledgeChunk.org_id == org_id)
+    if limit:
+        query = query.limit(int(limit))
+    rows = query.order_by(KnowledgeChunk.created_at.asc()).all()
+
+    kept = reembedded = 0
+    providers: dict[str, int] = {}
+    for row in rows:
+        vector = row.embedding or []
+        digest = content_sha1(row.content)
+        row.content_hash = row.content_hash or digest
+        trusted = (row.provider or "") and int(row.dim or 0) == len(vector)
+        if trusted:
+            kept += 1
+            providers[row.provider] = providers.get(row.provider, 0) + 1
+            continue
+        if _is_local_hash(vector, row.content):
+            # Proven rather than guessed from the length, so a stray model vector is
+            # never relabelled and then ranked as if it were a hash.
+            row.dim, row.provider = len(vector), "local_hash"
+            kept += 1
+            providers["local_hash"] = providers.get("local_hash", 0) + 1
+            continue
+        new_vector, provider = embed_for_kb(db, row.org_id, row.content)
+        row.embedding = new_vector
+        row.dim = len(new_vector)
+        row.provider = provider
+        row.content_hash = digest
+        reembedded += 1
+        providers[provider] = providers.get(provider, 0) + 1
+
+    db.flush()
+    if commit:
+        db.commit()
+    stats = {
+        "total": len(rows),
+        "kept": kept,
+        "reembedded": reembedded,
+        "providers": providers,
+    }
+    logger.info("kb stamp org=%s %s", org_id or "*", stats)
+    if org_id:
+        _record(db, org_id=org_id, event_type=EVENT_INDEX, payload={**stats, "reason": "stamp"})
+    return stats
+
+
+def _is_local_hash(vector: list, content: str) -> bool:
+    """True when the stored numbers are exactly what embed_text would produce today."""
+    if not vector or len(vector) != int(get_settings().embedding_dim):
+        return False
+    try:
+        mine = embed_text(content)
+    except Exception:  # noqa: BLE001
+        return False
+    if len(mine) != len(vector):
+        return False
+    return max((abs(a - float(b)) for a, b in zip(mine, vector)), default=1.0) < 1e-6
+
+
+def purge_orphans(db: Session) -> int:
+    """Delete chunks whose document is gone — the residue of pre-CASCADE installs."""
+    from sqlalchemy import not_, select
+
+    kept = select(KnowledgeDoc.id)
+    rows = (
+        db.query(KnowledgeChunk)
+        .filter(not_(KnowledgeChunk.doc_id.in_(kept)))
+        .delete(synchronize_session=False)
+    )
+    if rows:
+        db.commit()
+        logger.warning("removed %s knowledge chunks without a document", rows)
+    return int(rows or 0)
+
+
+def _record(db: Session, *, org_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    from app.services.ai_events import record_ai_event
+
+    try:
+        record_ai_event(db, org_id=org_id, event_type=event_type, payload=payload)
+        db.flush()
+    except Exception:  # noqa: BLE001 - telemetry never breaks an answer
+        logger.debug("kb telemetry failed org=%s event=%s", org_id, event_type, exc_info=True)
