@@ -8,7 +8,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import ChannelAccount, Lead, LeadAccountLink, Task, TaskStatus
+from app.models import (
+    ChannelAccount,
+    Lead,
+    LeadAccountLink,
+    Membership,
+    MemberRole,
+    OutboundJob,
+    Task,
+    TaskStatus,
+    User,
+)
 from app.services import pashmak_agent, reminders
 
 # Tuesday 1405-04-23, 08:00 in Tehran (stored naive UTC, as everywhere else).
@@ -20,7 +30,15 @@ class TestReminders(unittest.TestCase):
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(
             bind=engine,
-            tables=[Task.__table__, Lead.__table__, LeadAccountLink.__table__, ChannelAccount.__table__],
+            tables=[
+                Task.__table__,
+                Lead.__table__,
+                LeadAccountLink.__table__,
+                ChannelAccount.__table__,
+                User.__table__,
+                Membership.__table__,
+                OutboundJob.__table__,
+            ],
         )
         self.db = Session(engine)
 
@@ -100,6 +118,93 @@ class TestReminders(unittest.TestCase):
         )
         self.assertIn("زمانی نفهمیدم", report)
         self.assertEqual(self.db.query(Task).count(), 0)
+
+    # ── push to the operator's own WhatsApp ──────────────────────────────────
+
+    def pair_self_account(self, *, jid="989120674032@s.whatsapp.net", phone="09120674032"):
+        self.db.add(User(id="u-1", phone=phone, display_name="سیاوش"))
+        self.db.add(Membership(id="m-1", org_id="org-1", user_id="u-1", role=MemberRole.owner))
+        self.db.add(
+            ChannelAccount(
+                id="acc-1",
+                org_id="org-1",
+                label="شعبه",
+                wa_jid=jid,
+                pairing_state="connected",
+                connector_type="baileys",
+            )
+        )
+        self.db.commit()
+        return self.db.get(ChannelAccount, "acc-1")
+
+    def test_a_fired_reminder_is_queued_to_the_paired_number(self):
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="تمدید قرارداد", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        self.assertEqual(reminders.fire_due(self.db, now=NOW), 1)
+        job = self.db.query(OutboundJob).one()
+        self.assertEqual(job.target_jid, "989120674032@s.whatsapp.net")
+        self.assertEqual(job.account_id, "acc-1")
+        self.assertIsNone(job.lead_id)
+        self.assertIn("تمدید قرارداد", job.body)
+        self.assertIn("۱۴۰۵", job.body)  # Jalali stamp, Tehran clock
+
+    def test_a_business_number_that_is_not_the_operator_never_receives_it(self):
+        self.pair_self_account(jid="989129990000@s.whatsapp.net")
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="تماس", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        self.assertEqual(reminders.push_reminder(self.db, task=task, now=NOW), "")
+        self.assertEqual(self.db.query(OutboundJob).count(), 0)
+
+    def test_a_disconnected_pairing_is_not_used(self):
+        self.pair_self_account()
+        acc = self.db.get(ChannelAccount, "acc-1")
+        acc.pairing_state = "reconnecting"
+        self.db.add(acc)
+        self.db.commit()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="قرارداد", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        self.assertEqual(reminders.push_reminder(self.db, task=task, now=NOW), "")
+        self.assertEqual(self.db.query(OutboundJob).count(), 0)
+
+    def test_an_unassigned_reminder_falls_back_to_the_org_owner(self):
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="بسته‌های عقب‌مانده", due_at=NOW - timedelta(minutes=1)
+        )
+        self.assertIsNone(task.assignee_id)
+        self.assertTrue(reminders.push_reminder(self.db, task=task, now=NOW))
+        self.assertEqual(self.db.query(OutboundJob).one().created_by_id, "u-1")
+
+    def test_an_org_with_no_whatsapp_pairing_only_keeps_the_badge(self):
+        self.db.add(User(id="u-1", phone="09120674032", display_name="سیاوش"))
+        self.db.commit()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="زنگ زدن", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        self.assertEqual(reminders.push_reminder(self.db, task=task, now=NOW), "")
+        self.assertEqual(self.db.query(OutboundJob).count(), 0)
+
+    def test_switching_the_push_off_leaves_the_claim_and_the_badge_alone(self):
+        from app.config import get_settings
+
+        self.pair_self_account()
+        task = reminders.create_reminder(
+            self.db, org_id="org-1", text="فایل", due_at=NOW - timedelta(minutes=1), user_id="u-1"
+        )
+        settings = get_settings()
+        previous = settings.reminder_push
+        settings.reminder_push = False
+        try:
+            self.assertEqual(reminders.fire_due(self.db, now=NOW), 1)
+        finally:
+            settings.reminder_push = previous
+        self.db.refresh(task)
+        self.assertEqual(task.notified_at, NOW)
+        self.assertEqual(self.db.query(OutboundJob).count(), 0)
 
     def test_the_badge_endpoint_returns_the_org_summary(self):
         from app.routers.tasks import reminders_due

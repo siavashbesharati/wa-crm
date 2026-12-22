@@ -5,9 +5,10 @@ Tasks already carry due_at, but create_task_for_contact insists on a contact, an
 So this module owns the lead-less path, plus the bookkeeping the scheduler thread needs
 to fire each due time exactly once (tasks.notified_at).
 
-Firing means the in-app badge only. A WhatsApp/Bale push needs a verified recipient —
-an off-by-one there messages a real customer — so it stays out of this module until the
-target number can be asserted against the connector.
+Firing claims the due time, refreshes the in-app badge and mirrors the line into the
+operator's own WhatsApp chat — but only when the org's pairing *is* that operator's
+number (see _self_account). Bale stays out: its outbound address is a numeric peer id
+the connector never records for the session owner, so there is nothing to assert.
 """
 
 from __future__ import annotations
@@ -156,12 +157,111 @@ def claim(db: Session, task_id: str, *, at: datetime | None = None) -> bool:
     return bool(result.rowcount)
 
 
+def operator_for(db: Session, task: Task) -> Any | None:
+    """Whose day this is: whoever the task was given to, else the org owner."""
+    from app.models import Membership, MemberRole, User
+
+    if task.assignee_id:
+        user = db.get(User, task.assignee_id)
+        if user:
+            return user
+    return (
+        db.query(User)
+        .join(Membership, Membership.user_id == User.id)
+        .filter(Membership.org_id == task.org_id, Membership.role == MemberRole.owner)
+        .first()
+    )
+
+
+def self_account(db: Session, *, org_id: str, user: Any) -> Any | None:
+    """A connected WhatsApp pairing whose number belongs to this user.
+
+    The JID comparison is the entire safety story: it is what makes the push a
+    message-to-yourself rather than a message to whichever number the business line
+    happens to have paired. Anything but an exact match sends nothing.
+    """
+    from app.models import ChannelAccount, ChannelType
+    from app.services.phone import to_cc_digits
+
+    wanted = to_cc_digits(getattr(user, "phone", "") or "")
+    if not wanted:
+        return None
+    rows = (
+        db.query(ChannelAccount)
+        .filter(
+            ChannelAccount.org_id == org_id,
+            ChannelAccount.channel == ChannelType.whatsapp,
+            ChannelAccount.pairing_state == "connected",
+        )
+        .all()
+    )
+    for acc in rows:
+        local = (acc.wa_jid or "").split("@", 1)[0].lstrip("+")
+        if local and local == wanted:
+            return acc
+    return None
+
+
+def push_reminder(db: Session, *, task: Task, now: datetime | None = None) -> str:
+    """Queue the fired reminder as a WhatsApp message to the operator themself.
+
+    Returns the job id, or '' when there is no safe target — a skipped push is
+    normal (desktop-only org, operator number not paired) and never an error.
+    No Message row: Message.lead_id is NOT NULL and this is not a customer thread.
+    """
+    from app.config import get_settings
+    from app.models import OutboundJob, OutboundStatus, SenderType
+    from app.services.jalali import jalali_stamp
+    from app.services.wa_jid import normalize_to_jid
+
+    if not get_settings().reminder_push:
+        return ""
+    user = operator_for(db, task)
+    if not user:
+        logger.info("reminder push skipped org=%s task=%s: no operator", task.org_id, task.id)
+        return ""
+    acc = self_account(db, org_id=task.org_id, user=user)
+    if not acc:
+        logger.info("reminder push skipped org=%s task=%s: not self-paired", task.org_id, task.id)
+        return ""
+
+    when = task.due_at or (now or datetime.utcnow())
+    job = OutboundJob(
+        org_id=task.org_id,
+        account_id=acc.id,
+        lead_id=None,
+        target_name=getattr(user, "display_name", "") or "خودم",
+        target_jid=normalize_to_jid(acc.wa_jid),
+        body=f"یادآوری · {jalali_stamp(when)}\n{task.title}",
+        sender_type=SenderType.system,
+        created_by_id=user.id,
+        status=OutboundStatus.queued,
+    )
+    db.add(job)
+    db.commit()
+    try:
+        from app.services.sse_hub import publish_job_ready
+
+        publish_job_ready(acc.id, job_id=job.id, reason="reminder", org_id=task.org_id)
+    except Exception:  # noqa: BLE001
+        pass
+    logger.info("reminder pushed org=%s task=%s job=%s", task.org_id, task.id, job.id)
+    return job.id
+
+
 def fire_due(db: Session, *, now: datetime | None = None) -> int:
     """One scheduler tick. Returns how many reminders this process actually took."""
     fired = 0
     for task in collect_due(db, now=now):
         if not claim(db, task.id, at=now):
             continue
-        logger.info("reminder fired org=%s task=%s due=%s", task.org_id, task.id, task.due_at)
+        job_id = push_reminder(db, task=task, now=now)
+        logger.info(
+            "reminder fired org=%s task=%s due=%s push=%s",
+            task.org_id,
+            task.id,
+            task.due_at,
+            job_id or "-",
+        )
         fired += 1
     return fired

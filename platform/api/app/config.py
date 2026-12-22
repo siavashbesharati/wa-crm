@@ -187,6 +187,9 @@ class Settings(BaseSettings):
     # Chat reminders are checked in-process (app/services/reminder_loop.py), on both editions.
     reminders_enabled: bool = True
     reminder_tick_seconds: int = 30
+    # Mirror a fired reminder into WhatsApp. Sends only to a pairing whose number equals
+    # the operator's own, so it can never reach a customer thread.
+    reminder_push: bool = True
     # Second pass of the agent planner: ask the model which tool a message needs when no
     # keyword matched. Costs one short completion per unmatched instruction.
     agent_llm_planner: bool = True
