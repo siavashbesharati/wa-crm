@@ -1,0 +1,1357 @@
+"""آنبوردینگ گفتگومحور — یک ایجنت که سوال می‌پرسد، ذخیره می‌کند و همان لحظه یاد می‌گیرد.
+
+Replaces both old wizards (`/onboarding` REST steps and the PirPageClient form wizard).
+The LLM only ever decides *how a question reads*; which question comes next and what an
+answer means is pure code, so a hallucinated reply can never skip a database write.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.models import (
+    AiPolicy,
+    ChannelAccount,
+    ChannelType,
+    CoachMessage,
+    KnowledgeChunk,
+    KnowledgeDoc,
+    OrgCoachProfile,
+    Organization,
+    Payment,
+)
+from app.plans import list_plans_public, plan_exists, plan_limits
+from app.services.ai_events import record_ai_event
+from app.services.ai_reply import generate_llm_text, get_org_ai_settings
+from app.services.embeddings import chunk_text, embed_text
+from app.services.phone import normalize_ir_mobile
+from app.services.pir_kharabat import (
+    COACH_NAME,
+    GOAL_LABELS_FA,
+    TONE_HINTS,
+    apply_prompts_to_policy,
+    build_prompts_from_profile,
+)
+
+FLOW_ID = "agent_v1"
+MAX_RETRY = 2
+
+NICHES = [
+    "املاک", "خودرو", "پوشاک", "آرایشی", "خراسان و سفر", "خدمات آنلاین", "آموزش",
+    "رستوران و کافه", "پزشکی و سلامت", "فریلنسری", "عمده‌فروشی", "دیگر",
+]
+GOAL_CHIPS = [GOAL_LABELS_FA[k] for k in ("lead", "booking", "support", "recovery")]
+GOAL_BY_LABEL = {v: k for k, v in GOAL_LABELS_FA.items()}
+TONE_CHIPS = list(TONE_HINTS.keys())
+YES = {"بله", "آره", "آری", "Yes", "yes", "خبره", "فعال"}
+NO = {"نه", "خیر", "No", "no", "خاموش"}
+SKIP_WORDS = {
+    "بعداً", "بعدا", "بعداً", "رد", "رد کن", "ردکن", "skip", "ندارم",
+    "نمی‌دونم", "نمیدونم", "فعلاً", "فعلا", "مهم نیست", "ندارد",
+}
+EDIT_WORDS = {"ویرایش", "ویرایش کن", "تغییر", "دوباره", "بازنویسی"}
+
+_QUESTION_WORDS = re.compile(
+    r"(چطور|چگونه|چه جوری|چرا|آیا|کجا|کِی|کی |آسون|سخته|میشه|می‌شه|چند|چیا)", re.IGNORECASE
+)
+
+
+# ---------------------------------------------------------------------------
+# step script
+# ---------------------------------------------------------------------------
+
+STEPS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "biz_name", "gate": "profile", "label": "نام کسب‌وکار", "parse": "name",
+        "q": "اسم کسب‌وکارت چیه؟ همان چیزی که مشتری‌ها صدایت می‌کنند.",
+    },
+    {
+        "id": "your_name", "gate": "profile", "label": "نام شما", "parse": "name",
+        "q": "خودت رو چطور صدا بزنم؟ این اسم تو تیم دیده می‌شه.",
+    },
+    {
+        "id": "industry", "gate": "profile", "label": "حوزه کاری", "parse": "niche",
+        "q": "تو چه حوزه‌ای کار می‌کنی؟",
+        "chips": NICHES,
+    },
+    {
+        "id": "city", "gate": "profile", "label": "شهر", "parse": "short", "skip": True,
+        "q": "کدوم شهر؟ اگه چند شهریه، اصلی‌ترینش رو بنویس.",
+    },
+    {
+        "id": "audience", "gate": "profile", "label": "مشتری هدف", "parse": "long", "rag": True, "skip": True,
+        "q": "مشتری هدفت کیه؟ مثلاً «زوج جوانی که اولین آپارتمان رو می‌خرن».",
+    },
+    {
+        "id": "tone", "gate": "profile", "label": "لحن", "parse": "tone",
+        "q": "لحن پیام‌هایی که ربات می‌فرسته چطور باشه؟",
+        "chips": TONE_CHIPS,
+    },
+    {
+        "id": "goals", "gate": "profile", "label": "اهداف", "parse": "goals", "multi": True,
+        "q": "هدفت از این سیستم چیه؟ هر چندتا رو با ویرگول جدا کن.",
+        "chips": GOAL_CHIPS,
+    },
+    {
+        "id": "offers", "gate": "profile", "label": "محصول/خدمت", "parse": "long", "rag": True, "skip": True,
+        "q": "دقیقاً چی می‌فروشی؟ یک دو خط کافی‌ه؛ بعداً می‌شه کاملش کرد.",
+    },
+    {
+        "id": "banned", "gate": "profile", "label": "خط قرمز", "parse": "long", "skip": True,
+        "q": "چه وعده یا کلمه‌ای رو به‌هیچ‌وجه نمی‌خوای رباتت به مشتری بده؟",
+    },
+    {
+        "id": "prompts_confirm", "gate": "profile", "label": "تأیید پرامپت", "parse": "confirm",
+        "q": "دستور ربات مشتری رو از روی همین‌ها نوشتم؛ تأیید می‌کنی؟",
+        "chips": ["تأیید", "ویرایش"],
+    },
+    {
+        "id": "plan", "gate": "plan", "label": "پلن", "parse": "plan", "widget": "plan_card",
+        "q": "کدوم پلن برات مناسب‌تره؟",
+    },
+    {
+        "id": "pay", "gate": "payment", "label": "پرداخت", "parse": "pay", "skip": True,
+        "q": "پرداخت رو انجام بده تا حساب باز بشه.",
+    },
+    {
+        "id": "ai_auto", "gate": "ai_settings", "label": "ارسال خودکار", "parse": "bool",
+        "q": "می‌خوای پاسخ‌های ربات بدون تأیید انسانی خودش ارسال بشه؟",
+        "chips": ["بله", "نه"],
+    },
+    {
+        "id": "kb_faq", "gate": "knowledge", "label": "سوالات پرتکرار", "parse": "faq", "skip": True,
+        "rag": True,
+        "q": "سه سوال پرتکرار مشتری و جوابشون رو با قیمت‌ها بنویس تا ربات از روز اول دقیق جواب بده.",
+    },
+    {
+        "id": "kb_more", "gate": "knowledge", "label": "فایل دانش", "parse": "choice",
+        "q": "فایل (متن یا PDF) هم داری که به ربات یاد بدم؟",
+        "chips": ["فایل می‌فرستم", "کافیه، بریم بعدی"],
+    },
+    {
+        "id": "wa_phone", "gate": "guides", "label": "واتساپ", "parse": "phone", "skip": True,
+        "q": "حالا وصلش می‌کنیم به کانال‌ها. شماره واتساپی که روی گوشی خودت بازه رو تایپ کن.",
+    },
+    {
+        "id": "wa_pair", "gate": "guides", "label": "اتصال واتساپ", "parse": "wa_status", "skip": True,
+        "q": "واتساپ موبایلت رو باز کن: تنظیمات ← دستگاه‌های متصل ← پیوند دستگاه، و این کد رو اسکن کن.",
+    },
+    {
+        "id": "bale_phone", "gate": "guides", "label": "بله", "parse": "phone", "skip": True,
+        "q": "شماره بله‌ات رو تایپ کن (اگه بله داری).",
+    },
+    {
+        "id": "bale_otp", "gate": "guides", "label": "کد بله", "parse": "otp", "skip": True,
+        "q": "کدی که توی بله برات اومد رو همین‌جا تایپ کن.",
+    },
+    {
+        "id": "divar_phone", "gate": "guides", "label": "دیوار", "parse": "phone", "skip": True,
+        "q": "شماره دیوارت رو تایپ کن (اگه آگهی فعال داری).",
+    },
+    {
+        "id": "divar_otp", "gate": "guides", "label": "کد دیوار", "parse": "otp", "skip": True,
+        "q": "کد ۵ رقمی دیوار رو بنویس.",
+    },
+    {
+        "id": "complete", "gate": "done", "label": "پایان", "parse": "done",
+        "q": "آماده‌ام. از این به هر سوالی درباره لید، پیگیری یا متن پیام‌ها داری همین‌جا بپرس.",
+    },
+)
+
+STEP_BY_ID = {s["id"]: s for s in STEPS}
+STEP_INDEX = {s["id"]: i for i, s in enumerate(STEPS)}
+TOTAL = len(STEPS)
+
+_CHANNEL_FOLLOWUP = {
+    "wa_phone": "wa_pair", "bale_phone": "bale_otp", "divar_phone": "divar_otp",
+}
+
+
+INTRO = (
+    f"سلام! من {COACH_NAME} هستم؛ ایجنت فروش و پشتیبانی تیم شما.\n\n"
+    "هر چیزی که اینجا بگید همون لحظه تو دیتابیس ثبت می‌شه و من از همون لحظه باهاش تمرین "
+    "می‌کنم — یعنی دفعه بعد که درباره یک لید یا یک پیام نظر می‌خوام، این گفتگو یادم هست.\n\n"
+    "چند سوال کوتاه می‌پرسم، یکی‌یکی. هر جا هم نگفتید کافیه بنویسید «بعداً»."
+)
+
+
+def _iso(dt: datetime | None = None) -> str:
+    return (dt or datetime.utcnow()).replace(microsecond=0).isoformat()
+
+
+def default_state() -> dict[str, Any]:
+    return {
+        "flow": FLOW_ID,
+        "step": STEPS[0]["id"],
+        "thread_id": "",
+        "started_at": _iso(),
+        "done_at": "",
+        "answers": {},
+        "asked": [],
+        "widgets": {},
+        "rag": {"doc_id": "", "chunked": 0},
+        "retries": {},
+    }
+
+
+def state_of(profile: OrgCoachProfile | None) -> dict[str, Any]:
+    raw = getattr(profile, "onboarding_state", None)
+    if isinstance(raw, dict) and raw.get("flow") == FLOW_ID:
+        return raw
+    return {}
+
+
+def is_active(org: Organization, profile: OrgCoachProfile | None) -> bool:
+    state = state_of(profile)
+    if state.get("flow") == FLOW_ID and state.get("step") != "complete":
+        return True
+    return (getattr(org, "onboarding_step", None) or "done") != "done"
+
+
+def progress(state: dict[str, Any]) -> list[dict[str, str]]:
+    cur = STEP_INDEX.get(state.get("step") or "", 0)
+    answers = state.get("answers") or {}
+    out = []
+    for i, s in enumerate(STEPS):
+        if s["id"] in answers:
+            st = "done"
+        elif i < cur:
+            st = "done"
+        elif i == cur:
+            st = "now"
+        else:
+            st = "todo"
+        out.append({"id": s["id"], "label": s["label"], "state": st})
+    return out
+
+
+def snapshot(state: dict[str, Any], status: str = "awaiting_answer") -> dict[str, Any]:
+    step_id = state.get("step") or STEPS[0]["id"]
+    step = STEP_BY_ID.get(step_id) or STEPS[0]
+    return {
+        "flow": FLOW_ID,
+        "step": step_id,
+        "gate": step["gate"],
+        "index": STEP_INDEX.get(step_id, 0) + 1,
+        "total": TOTAL,
+        "status": status,
+        "progress": progress(state),
+    }
+
+
+# ---------------------------------------------------------------------------
+# persistence of flags
+# ---------------------------------------------------------------------------
+
+
+def sync_flags(
+    db: Session, org, profile: OrgCoachProfile, state: dict[str, Any]
+) -> None:
+    """Single writer for both gate flags — the client no longer sets wizard_completed."""
+    if state.get("flow") != FLOW_ID:
+        return
+    step = STEP_BY_ID.get(state.get("step") or "") or STEPS[0]
+    gate = step["gate"] if step["id"] != "complete" else "done"
+    org.onboarding_step = gate
+    profile.wizard_completed = gate == "done"
+    profile.onboarding_state = state
+    # JSON columns do not notice in-place mutation, and re-assigning the very same
+    # dict object is a no-op for the attribute history — force the dirty flag.
+    flag_modified(profile, "onboarding_state")
+    db.add(org)
+    db.add(profile)
+
+
+# ---------------------------------------------------------------------------
+# parsing — never an LLM
+# ---------------------------------------------------------------------------
+
+_WS = re.compile(r"\s+")
+
+
+def parse_answer(step: dict[str, Any], raw: str) -> tuple[bool, Any, str]:
+    text = _WS.sub(" ", (raw or "").strip())
+    kind = step["parse"]
+
+    if kind == "done":
+        return True, text, ""
+    if kind == "confirm":
+        low = text.lower()
+        if any(w in text for w in EDIT_WORDS):
+            return True, "edit", ""
+        if any(w in low for w in YES) or text.startswith("تأیید") or text.startswith("تايد"):
+            return True, "ok", ""
+        return False, None, "برای ادامه «تأیید» یا «ویرایش» رو انتخاب کن"
+
+    if kind == "bool":
+        if any(w == text or w in text for w in YES):
+            return True, True, ""
+        if any(w == text or w in text for w in NO):
+            return True, False, ""
+        return False, None, "فقط «بله» یا «نه»"
+
+    if kind == "tone":
+        norm = _normalize_fa(text)
+        for tone in TONE_CHIPS:
+            if _normalize_fa(tone) in norm:
+                return True, tone, ""
+        return False, None, "یکی از این‌ها را انتخاب کن: " + "، ".join(TONE_CHIPS)
+
+    if kind == "goals":
+        keys: list[str] = []
+        for token in re.split(r"[،,\n]+| - ", text):
+            token = token.strip(" .-/")
+            if not token:
+                continue
+            if token in GOAL_BY_LABEL:
+                keys.append(GOAL_BY_LABEL[token])
+                continue
+            if token.lower() in GOAL_LABELS_FA:
+                keys.append(token.lower())
+                continue
+            norm = _normalize_fa(token)
+            for label, key in GOAL_BY_LABEL.items():
+                label_norm = _normalize_fa(label)
+                # "رزرو / فروش" is also typed or joined as "رزرو و فروش"
+                if label_norm in norm or label_norm.replace(" / ", " و ") in norm:
+                    keys.append(key)
+        out = _dedupe(keys)
+        if not out:
+            return False, None, "حداقل یک هدف از گزینه‌ها انتخاب کن: " + "، ".join(GOAL_CHIPS)
+        return True, out, ""
+
+    if kind == "plan":
+        for p in list_plans_public():
+            pid = str(p.get("id") or p.get("key") or "")
+            if pid and (pid.lower() in text.lower() or str(p.get("label") or "") in text):
+                if plan_exists(pid):
+                    return True, pid, ""
+        names = "، ".join(str(p.get("label") or p.get("id")) for p in list_plans_public())
+        return False, None, f"یکی از این پلن‌ها را بنویس: {names}"
+
+    if kind == "phone":
+        try:
+            return True, normalize_ir_mobile(text), ""
+        except ValueError:
+            return False, None, "شماره ایرانی معتبر نیست — مثلاً ۰۹۱۲۱۲۳۴۵۶۷"
+
+    if kind == "otp":
+        digits = re.sub(r"\D", "", text)
+        if 4 <= len(digits) <= 8:
+            return True, digits, ""
+        return False, None, "کد باید ۴ تا ۸ رقم باشد"
+
+    if kind == "name":
+        if len(text) < 2:
+            return False, None, "دست‌کم یک دو کلمه بنویس"
+        return True, text[:120], ""
+
+    if kind == "short":
+        return True, text[:120], ""
+
+    if kind == "niche":
+        if len(text) < 2:
+            return False, None, "حوزه کاری را کامل‌تر بنویس"
+        return True, text[:120], ""
+
+    if kind == "long":
+        if len(text) < 3:
+            return False, None, "یک توضیح کوتاه کافی‌ه، ولی خالی نذار"
+        return True, text[:4000], ""
+
+    if kind == "faq":
+        if len(text) < 30:
+            return False, None, "حداقل یک سوال و جواب کامل بنویس (دست‌کم ۳۰ حرف)"
+        return True, text[:8000], ""
+
+    if kind == "choice":
+        return True, text[:200], ""
+
+    if kind == "wa_status":
+        return True, text[:200], ""
+
+    if kind == "pay":
+        return True, text[:200], ""
+
+    return True, text[:2000], ""
+
+
+def _normalize_fa(text: str) -> str:
+    """Fold Arabic/Ye/Kaf variants and drop diacritics so chip matching survives typing."""
+    t = (text or "").strip().lower()
+    t = t.replace("ي", "ی").replace("ك", "ک").replace("ة", "ه")
+    t = unicodedata.normalize("NFKD", t)
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = t.replace("‌", " ").replace("­", " ")
+    return _WS.sub(" ", t).strip()
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    out, seen = [], set()
+    for it in items:
+        if it not in seen:
+            seen.add(it)
+            out.append(it)
+    return out
+
+
+def is_skip(text: str) -> bool:
+    t = _WS.sub(" ", (text or "").strip())
+    return t in SKIP_WORDS or t.lower() in SKIP_WORDS or t.startswith("بعداً") or t.startswith("بعدا")
+
+
+def looks_off_topic(text: str) -> bool:
+    t = (text or "").strip()
+    return t.endswith("؟") or t.endswith("?") or bool(_QUESTION_WORDS.search(t))
+
+
+# ---------------------------------------------------------------------------
+# voice — the only place the LLM writes user-visible prose
+# ---------------------------------------------------------------------------
+
+
+def _voice(db: Session, org, profile: OrgCoachProfile | None, template: str) -> str:
+    """Re-render a frozen question in natural Persian. The template is always the fallback."""
+    try:
+        from app.services.pir_kharabat import build_org_context
+
+        platform = get_org_ai_settings(db, org.id)
+        ctx = build_org_context(db, org, profile)
+        result = generate_llm_text(
+            platform,
+            system_prompt=(
+                f"تو {COACH_NAME} هستی و داری مرحله‌به‌مرحله یک کاربر تازه رو آنبوردینگ می‌کنی. "
+                "متن خواسته‌شده را در یک یا دو جمله فارسیِ صمیمی و کوتاه بازنویسی کن. "
+                "قیدا: سوال دیگری اضافه نکن، چیزی از خودت نپرس، لیست درنیاور، ایموجی نگذار، "
+                "اسم کسب‌وکار و اعداد را عیناً نگه دار."
+            ),
+            user_prompt=f"{ctx}\n\n### متن مرحله\n{template}\n\nفقط متن نهایی:",
+            temperature=0.7,
+        )
+        out = (result.get("reply") or "").strip()
+        out = out.strip('"«»')
+        if 8 <= len(out) <= 400 and out.count("؟") <= template.count("؟") + 1:
+            return out
+    except Exception:  # noqa: BLE001 — voice is decoration, never blocking
+        pass
+    return template
+
+
+# ---------------------------------------------------------------------------
+# knowledge ingestion (requirement: train while saving)
+# ---------------------------------------------------------------------------
+
+
+def ingest_knowledge(
+    db: Session, *, org_id: str, title: str, content: str, source: str
+) -> KnowledgeDoc:
+    """Chunk + embed one document. Lifted from the retired POST /orgs/onboarding/knowledge."""
+    doc = KnowledgeDoc(org_id=org_id, title=title[:200], source=source[:200])
+    db.add(doc)
+    db.flush()
+    for part in chunk_text(content):
+        db.add(
+            KnowledgeChunk(
+                org_id=org_id, doc_id=doc.id, content=part, embedding=embed_text(part)
+            )
+        )
+    db.flush()
+    return doc
+
+
+def _training_doc(db: Session, org_id: str, state: dict[str, Any]) -> KnowledgeDoc:
+    rag = state.setdefault("rag", {"doc_id": "", "chunked": 0})
+    doc_id = rag.get("doc_id") or ""
+    if doc_id:
+        found = db.query(KnowledgeDoc).filter(
+            KnowledgeDoc.id == doc_id, KnowledgeDoc.org_id == org_id
+        ).first()
+        if found:
+            return found
+    source = f"coach:onboarding:{state.get('thread_id') or ''}"
+    existing = db.query(KnowledgeDoc).filter(
+        KnowledgeDoc.org_id == org_id, KnowledgeDoc.source == source
+    ).first()
+    if existing:
+        rag["doc_id"] = existing.id
+        return existing
+    doc = KnowledgeDoc(org_id=org_id, title="آموزش ایجنت — گفتگوی آنبوردینگ", source=source)
+    db.add(doc)
+    db.flush()
+    rag["doc_id"] = doc.id
+    rag.setdefault("chunked", 0)
+    return doc
+
+
+def rag_append(
+    db: Session, org_id: str, state: dict[str, Any], step: dict[str, Any],
+    question: str, value: Any,
+) -> bool:
+    """One chunk per accepted answer, keyed the way retrieve_knowledge feeds the prompt."""
+    if not step.get("rag"):
+        return False
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = (text or "").strip()
+    if len(text) < 8:
+        return False
+    doc = _training_doc(db, org_id, state)
+    content = f"سوال: {question}\nجواب: {text}"[:4000]
+    db.add(
+        KnowledgeChunk(
+            org_id=org_id, doc_id=doc.id, content=content, embedding=embed_text(content)
+        )
+    )
+    state["rag"]["chunked"] = int(state["rag"].get("chunked") or 0) + 1
+    return True
+
+
+def pinecone_flush(db: Session, org_id: str, state: dict[str, Any]) -> bool:
+    doc_id = (state.get("rag") or {}).get("doc_id") or ""
+    if not doc_id:
+        return False
+    try:
+        from app.services import pinecone_kb
+
+        if not pinecone_kb.is_configured(db):
+            return False
+        return bool(pinecone_kb.upsert_doc_from_db(db, org_id=org_id, doc_id=doc_id))
+    except Exception:  # noqa: BLE001
+        try:
+            from app.services.queue import enqueue
+
+            enqueue("embed", {"doc_id": doc_id, "org_id": org_id, "pinecone_ok": False})
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+# ---------------------------------------------------------------------------
+# widgets
+# ---------------------------------------------------------------------------
+
+
+def _plan_card() -> dict[str, Any]:
+    return {
+        "kind": "plan_card",
+        "plans": [
+            {
+                "id": str(p.get("id") or p.get("key") or ""),
+                "label": str(p.get("label") or ""),
+                "price_label": str(p.get("price_label") or ""),
+                "price_irr": int(p.get("price_irr") or 0),
+                "max_seats": int(p.get("max_seats") or 0),
+                "features": list(p.get("features") or [])[:6],
+            }
+            for p in list_plans_public()
+        ],
+        "actions": [{"id": "pick", "label": "انتخاب"}],
+    }
+
+
+def _chips(step: dict[str, Any], *, allow_skip: bool) -> dict[str, Any] | None:
+    options = [{"label": c, "value": c} for c in (step.get("chips") or [])]
+    if not options:
+        return None
+    if allow_skip and step.get("skip"):
+        options.append({"label": "بعداً انجام می‌دم", "value": "بعداً"})
+    return {"kind": "chips", "options": options, "multi": bool(step.get("multi"))}
+
+
+# ---------------------------------------------------------------------------
+# the machine
+# ---------------------------------------------------------------------------
+
+
+def _write(
+    db: Session, org_id: str, state: dict[str, Any], role: str, body: str,
+    user_id: str | None, *, widget: dict[str, Any] | None = None,
+    status: str = "awaiting_answer", title: str = "آنبوردینگ",
+) -> CoachMessage:
+    meta: dict[str, Any] = {"onboarding": snapshot(state, status)}
+    if widget:
+        meta["widget"] = widget
+    msg = CoachMessage(
+        org_id=org_id,
+        thread_id=state.get("thread_id") or org_id,
+        title=title,
+        user_id=user_id,
+        role=role,
+        body=body,
+        meta=meta,
+    )
+    db.add(msg)
+    db.flush()
+    return msg
+
+
+def _out(
+    assistant: CoachMessage, state: dict[str, Any], reply: str,
+    widget: dict[str, Any] | None, status: str,
+) -> dict[str, Any]:
+    return {
+        "reply": reply,
+        "message": assistant,
+        "thread_id": state.get("thread_id") or "",
+        "provider": "",
+        "model": "",
+        "onboarding": snapshot(state, status),
+        "widget": widget,
+    }
+
+
+def _ask(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], *, prefix: str = "", voice: bool = True,
+) -> dict[str, Any]:
+    """Enter a step: run its side effect, then ask it in the thread."""
+    state["step"] = step["id"]
+    widget, status, body_override = _enter(db, auth, profile, state, step)
+
+    template = body_override or step["q"]
+    body = _voice(db, auth.org, profile, template) if voice else template
+    reply = (prefix + "\n\n" + body).strip() if prefix else body
+
+    if widget is None:
+        widget = _chips(step, allow_skip=True)
+
+    assistant = _write(
+        db, auth.org.id, state, "assistant", reply, None,
+        widget=widget, status=status,
+    )
+    if step["id"] not in state.setdefault("asked", []):
+        state["asked"].append(step["id"])
+    sync_flags(db, auth.org, profile, state)
+    return _out(assistant, state, reply, widget, status)
+
+
+def _pair_widget(state: dict[str, Any], sid: str) -> dict[str, Any] | None:
+    """Re-emit the pairing bubble so a wrong answer never hides the QR / OTP box."""
+    if sid == "wa_pair":
+        account_id = ((state.get("widgets") or {}).get("wa") or {}).get("account_id") or ""
+        if not account_id:
+            return None
+        return {
+            "kind": "qr", "channel": "whatsapp", "account_id": account_id,
+            "poll": {"path": f"/channels/accounts/{account_id}/pair/status", "every_ms": 2000},
+            "actions": [
+                {"id": "wa.retry", "label": "کد جدید"},
+                {"id": "skip_channel", "label": "بعداً"},
+            ],
+        }
+    if sid in ("bale_otp", "divar_otp"):
+        channel = sid.split("_")[0]
+        account_id = ((state.get("widgets") or {}).get(channel) or {}).get("account_id") or ""
+        return {
+            "kind": "otp_input", "channel": channel, "account_id": account_id,
+            "actions": [{"id": f"{channel}.resend", "label": "ارسال دوباره کد"},
+                        {"id": "skip_channel", "label": "بعداً"}],
+        }
+    return None
+
+
+def _next_of(step_id: str, state: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Next step, skipping any already answered (a skipped phone skips its pairing step too)."""
+    answers = (state or {}).get("answers") or {}
+    i = STEP_INDEX.get(step_id, -1)
+    while True:
+        i += 1
+        if i >= TOTAL:
+            return None
+        nxt = STEPS[i]
+        if nxt["id"] == "complete":
+            return None
+        if nxt["id"] not in answers:
+            return nxt
+
+
+def _accept(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], value: Any, *, note: str = "",
+) -> dict[str, Any]:
+    persist(db, auth, profile, state, step, value)
+    stored = rag_append(
+        db, auth.org.id, state, step,
+        step["q"], value if isinstance(value, str) else json.dumps(value, ensure_ascii=False),
+    )
+    state.setdefault("answers", {})[step["id"]] = {
+        "v": value, "at": _iso(), "rag": stored, "src": "chat"
+    }
+    state.setdefault("retries", {}).pop(step["id"], None)
+    record_ai_event(
+        db, org_id=auth.org.id, event_type=f"onboarding:{step['id']}",
+        payload={"value": value if isinstance(value, (str, bool, int, list)) else str(value)},
+    )
+    nxt = _next_of(step["id"], state)
+    if not nxt:
+        return _finish(db, auth, profile, state)
+    return _ask(db, auth, profile, state, nxt, prefix=note)
+
+
+def _fail(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], error: str, *, widget: dict[str, Any] | None = None,
+    status: str = "awaiting_answer",
+) -> dict[str, Any]:
+    """Nothing is written and the step does not advance."""
+    retries = state.setdefault("retries", {})
+    retries[step["id"]] = int(retries.get(step["id"]) or 0) + 1
+    tip = step["q"]
+    if step["id"] in ("wa_pair", "bale_otp", "divar_otp") and widget is None:
+        widget = _pair_widget(state, step["id"])
+    if retries[step["id"]] > MAX_RETRY:
+        extra = "اگر الان جوابش را نداری بنویس «بعداً»." if step.get("skip") else "از گزینه‌های زیر انتخاب کن."
+        tip = f"{error}\n\n{tip}\n{extra}"
+        if widget is None:
+            widget = _chips(step, allow_skip=True)
+    else:
+        tip = f"{error} دوباره: {step['q']}"
+    assistant = _write(
+        db, auth.org.id, state, "assistant", tip, None,
+        widget=widget, status=status,
+    )
+    sync_flags(db, auth.org, profile, state)
+    return _out(assistant, state, tip, widget, status)
+
+
+# ---------------------------------------------------------------------------
+# per-step persistence
+# ---------------------------------------------------------------------------
+
+
+def persist(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], value: Any,
+) -> None:
+    org, user = auth.org, auth.user
+    sid = step["id"]
+    if sid == "biz_name":
+        org.name = str(value)[:120]
+        db.add(org)
+    elif sid == "your_name":
+        user.display_name = str(value)[:120]
+        db.add(user)
+    elif sid == "industry":
+        org.industry = str(value)[:120]
+        profile.niche = str(value)[:120]
+        db.add(org)
+        db.add(profile)
+    elif sid == "city":
+        org.city = str(value)[:120]
+        db.add(org)
+    elif sid == "audience":
+        profile.audience = str(value)[:4000]
+        db.add(profile)
+    elif sid == "tone":
+        profile.tone = str(value)[:40]
+        db.add(profile)
+    elif sid == "goals":
+        profile.goals = list(value or [])
+        db.add(profile)
+    elif sid == "offers":
+        profile.offers = str(value)[:4000]
+        db.add(profile)
+    elif sid == "banned":
+        profile.banned_phrases = str(value)[:2000]
+        db.add(profile)
+    elif sid == "plan":
+        org.plan = str(value)
+        db.add(org)
+    elif sid == "ai_auto":
+        policy = db.query(AiPolicy).filter(AiPolicy.org_id == org.id).first()
+        if not policy:
+            policy = AiPolicy(org_id=org.id)
+            db.add(policy)
+        policy.auto_send_enabled = bool(value)
+        if not policy.allowed_stages:
+            policy.allowed_stages = ["جدید", "پیگیری", "پیشنهاد"]
+        db.add(policy)
+    elif sid == "kb_faq":
+        ingest_knowledge(
+            db, org_id=org.id, title="سوالهای پرتکرار (آنبوردینگ)",
+            content=str(value), source="onboarding",
+        )
+        pinecone_flush(db, org.id, state)
+    elif sid == "wa_phone":
+        state.setdefault("widgets", {}).setdefault("wa", {})["phone"] = str(value)
+    elif sid == "bale_phone":
+        state.setdefault("widgets", {}).setdefault("bale", {})["phone"] = str(value)
+    elif sid == "divar_phone":
+        state.setdefault("widgets", {}).setdefault("divar", {})["phone"] = str(value)
+
+
+# ---------------------------------------------------------------------------
+# channel side effects (reuse the pairing routers, per orgs.py:145 precedent)
+# ---------------------------------------------------------------------------
+
+
+def _enter(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any], step: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Returns (widget, status, body override)."""
+    sid = step["id"]
+    org = auth.org
+
+    if sid == "prompts_confirm":
+        role, system = build_prompts_from_profile(profile)
+        body = (
+            f"دستور ربات مشتری رو از روی جواب‌هات نوشتم:\n\n"
+            f"**نقش:** `{role}`\n\n{system}\n\nتأیید می‌کنی یا ویرایشش کنم؟"
+        )
+        return None, "awaiting_answer", body
+
+    if sid == "plan":
+        return _plan_card(), "awaiting_answer", ""
+
+    if sid == "pay":
+        return _start_payment(db, auth, state)
+
+    if sid == "kb_more":
+        w = _chips(step, allow_skip=True) or {"kind": "chips", "options": [], "multi": False}
+        w["upload"] = {"path": "/api/ai/pir/onboarding/widget", "accept": ".txt,.md,.csv,.pdf", "max_mb": 8}
+        return w, "awaiting_answer", ""
+
+    if sid == "wa_pair":
+        return _enter_whatsapp(db, auth, state)
+
+    if sid == "bale_otp":
+        return _enter_bale(db, auth, state)
+
+    if sid == "divar_otp":
+        return _enter_divar(db, auth, state)
+
+    if sid == "complete":
+        return _completion_widget(db, org, profile, state)
+
+    return None, "awaiting_answer", ""
+
+
+def _start_payment(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str, str]:
+    from app.services.payment_flow import apply_paid_plan, mark_payment_paid, receipt_for
+
+    plan = auth.org.plan or "starter"
+    amount = int(plan_limits(plan).get("price_irr") or 0)
+    try:
+        from app.routers.payments import _provider, _start_zibal_payment
+
+        provider = _provider()
+    except Exception:  # noqa: BLE001
+        provider = "mock"
+
+    if amount <= 0 or provider != "zibal":
+        ref = "MOCK-" + auth.org.id[:8].upper()
+        apply_paid_plan(db, auth.org, plan=plan, purpose="onboarding", user=auth.user)
+        if amount > 0:
+            payment = Payment(
+                org_id=auth.org.id, user_id=auth.user.id, purpose="onboarding", plan=plan,
+                amount_irr=amount, provider="mock", status="paid", ref_number=ref,
+                raw_request=json.dumps({"provider": "mock", "via": "onboarding"}, ensure_ascii=False),
+            )
+            mark_payment_paid(payment, ref_number=ref)
+            db.add(payment)
+        db.flush()
+        receipt = receipt_for(plan, ref=ref, amount_irr=amount)
+        widget = {"kind": "receipt", **receipt, "actions": [{"id": "continue", "label": "ادامه"}]}
+        body = (
+            f"حساب «{plan_limits(plan).get('label') or plan}» فعال شد — "
+            f"{receipt['label'] or 'بدون هزینه'}. رسیدش رو همین‌جا نگه می‌دارم."
+        )
+        return widget, "awaiting_answer", body
+
+    started = _start_zibal_payment(db, org=auth.org, user=auth.user, plan=plan, purpose="onboarding")
+    widget = {
+        "kind": "pay_link",
+        "url": started.get("payment_url") or "",
+        "amount_irr": amount,
+        "track_id": started.get("track_id") or "",
+        "label": plan_limits(plan).get("price_label") or "",
+        "actions": [{"id": "pay.returned", "label": "پرداخت کردم"}],
+    }
+    body = (
+        f"برای فعال‌سازی پلن {plan_limits(plan).get('label') or plan} روی لینک بزن و پرداخت رو انجام بده. "
+        "برگشتی که به همین صفحه رسیدی خودم چک می‌کنم."
+    )
+    return widget, "awaiting_external", body
+
+
+def _enter_whatsapp(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str, str]:
+    from app.routers.wa_pair import create_baileys_account, pair_start
+
+    wa = state.setdefault("widgets", {}).setdefault("wa", {})
+    phone = wa.get("phone") or ""
+    account_id = wa.get("account_id") or ""
+    try:
+        if not account_id:
+            acc = create_baileys_account(label="واتساپ", auth=auth, db=db)
+            account_id = acc.id
+            wa["account_id"] = account_id
+            if phone:
+                row = db.get(ChannelAccount, account_id)
+                if row:
+                    row.external_id = phone
+                    db.add(row)
+                db.flush()
+        pair_start(account_id=account_id, auth=auth, db=db)
+    except HTTPException as exc:
+        detail = str(exc.detail or "")
+        if exc.status_code == 429:
+            wa["retry_after"] = _iso(datetime.utcnow())
+            return (
+                {"kind": "qr", "account_id": account_id, "state": "rate_limited",
+                 "poll": {"path": f"/channels/accounts/{account_id}/pair/status", "every_ms": 5000},
+                 "actions": [{"id": "wa.retry", "label": "دوباره"}, {"id": "wa.use_code", "label": "با کد ۸ رقمی"}, {"id": "skip_channel", "label": "بعداً"}]},
+                "awaiting_external",
+                "چند دقیقه صبر کن — برای یک شماره نمی‌شه پشت سر هم کد گرفت. بعد از ۵ دقیقه «دوباره» رو بزن.",
+            )
+        return (
+            {"kind": "chips", "options": [{"label": "بعداً وصل می‌کنم", "value": "بعداً"}], "multi": False},
+            "awaiting_answer",
+            f"واتساپ رو نتونستم همین الان شروع کنم ({detail}). می‌تونیم بعداً از صفحه کانال‌ها انجامش بدیم.",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return (
+            {"kind": "chips", "options": [{"label": "بعداً وصل می‌کنم", "value": "بعداً"}], "multi": False},
+            "awaiting_answer",
+            f"سرویس واتساپ در دسترس نبود ({exc}). فعلاً رد می‌شیم.",
+        )
+    widget = {
+        "kind": "qr", "channel": "whatsapp", "account_id": account_id,
+        "hint": "واتساپ ← تنظیمات ← دستگاه‌های متصل ← پیوند دستگاه",
+        "poll": {"path": f"/channels/accounts/{account_id}/pair/status", "every_ms": 2000},
+        "actions": [
+            {"id": "wa.retry", "label": "کد جدید"},
+            {"id": "wa.use_code", "label": "با کد ۸ رقمی وصل شو"},
+            {"id": "skip_channel", "label": "بعداً انجام بدهم"},
+        ],
+    }
+    return widget, "awaiting_external", ""
+
+
+_OTP_FIELDS = {
+    "bale": ("بله", "create_bale_api_account", "bale_pair_start", "bale_pair_code", "BalePairStartIn", "BalePairCodeIn", "app.routers.bale_pair"),
+    "divar": ("دیوار", "create_divar_api_account", "divar_pair_start", "divar_pair_code", "DivarPairStartIn", "DivarPairCodeIn", "app.routers.divar_pair"),
+}
+
+
+def _enter_otp_channel(db: Session, auth, state: dict[str, Any], key: str) -> tuple[dict, str, str]:
+    """Create the account and fire the OTP; the code itself is typed in chat."""
+    label, create_name, start_name, _code, start_in, _ck, module = _OTP_FIELDS[key]
+    import importlib
+
+    mod = importlib.import_module(module)
+    schemas = importlib.import_module("app.schemas")
+
+    box = state.setdefault("widgets", {}).setdefault(key, {})
+    phone = box.get("phone") or ""
+    try:
+        account_id = box.get("account_id") or ""
+        if not account_id:
+            acc = getattr(mod, create_name)(label=label, auth=auth, db=db)
+            account_id = acc.id
+            box["account_id"] = account_id
+        out = getattr(mod, start_name)(
+            account_id=account_id,
+            body=getattr(schemas, start_in)(phone=phone),
+            auth=auth,
+            db=db,
+        )
+    except HTTPException as exc:
+        return (
+            {"kind": "chips", "options": [{"label": f"{label} را بعداً وصل می‌کنم", "value": "بعداً"}], "multi": False},
+            "awaiting_answer",
+            f"نتونستم کد {label} رو بفرستم ({exc.detail or 'خطا'}). بعداً از صفحه کانال‌ها انجامش می‌دیم.",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return (
+            {"kind": "chips", "options": [{"label": f"{label} را بعداً وصل می‌کنم", "value": "بعداً"}], "multi": False},
+            "awaiting_answer",
+            f"سرویس {label} جواب نداد ({exc}). فعلاً رد می‌شیم.",
+        )
+    widget = {
+        "kind": "otp_input", "channel": key, "account_id": account_id,
+        "hint": str(getattr(out, "message", "") or f"کد {label} را تایپ کن"),
+        "actions": [{"id": f"{key}.resend", "label": "کد مجدد"}, {"id": "skip_channel", "label": "بعداً"}],
+    }
+    return widget, "awaiting_answer", ""
+
+
+def _enter_bale(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str, str]:
+    return _enter_otp_channel(db, auth, state, "bale")
+
+
+def _enter_divar(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str, str]:
+    return _enter_otp_channel(db, auth, state, "divar")
+
+
+def _completion_widget(db: Session, org, profile: OrgCoachProfile, state: dict[str, Any]) -> tuple[dict, str, str]:
+    answers = state.get("answers") or {}
+    lines = [
+        f"نام کسب‌وکار: {answers.get('biz_name', {}).get('v') or org.name}",
+        f"حوزه: {answers.get('industry', {}).get('v') or profile.niche or '—'}",
+        f"لحن: {answers.get('tone', {}).get('v') or profile.tone or '—'}",
+        f"پلن: {plan_limits(org.plan).get('label') or org.plan}",
+    ]
+    channels = []
+    for key, name in (("whatsapp", "واتساپ"), ("bale", "بله"), ("divar", "دیوار")):
+        row = db.query(ChannelAccount).filter(
+            ChannelAccount.org_id == org.id, ChannelAccount.channel == ChannelType(key)
+        ).first()
+        if row and (row.pairing_state or "") == "connected":
+            channels.append(f"{name} ✓")
+        elif row:
+            channels.append(f"{name}: متصل نشده")
+    lines.append("کانال‌ها: " + ("، ".join(channels) if channels else "هیچ‌کدام"))
+    trained = int((state.get("rag") or {}).get("chunked") or 0)
+    lines.append(f"چیزهایی که از این گفتگو یاد گرفتم: {trained}")
+    body = "خلاصه‌ای که ذخیره شد:\n\n" + "\n".join(f"- {x}" for x in lines)
+    widget = {"kind": "progress", "index": TOTAL, "total": TOTAL, "items": progress(state)}
+    return widget, "awaiting_answer", body
+
+
+# ---------------------------------------------------------------------------
+# external-state verification (never trust what the client claims)
+# ---------------------------------------------------------------------------
+
+
+def verify(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], value: Any,
+) -> tuple[bool, str]:
+    sid = step["id"]
+    org = auth.org
+
+    if sid == "pay":
+        amount = int(plan_limits(org.plan or "starter").get("price_irr") or 0)
+        paid = (
+            db.query(Payment)
+            .filter(Payment.org_id == org.id, Payment.status == "paid")
+            .order_by(Payment.created_at.desc())
+            .first()
+        )
+        if amount <= 0 or paid is not None:
+            return True, "پرداخت ثبت شد ✓"
+        return False, "هنوز پرداخت موفقی در سیستم ثبت نشده. لینک را باز کن و بعد «پرداخت کردم» را بزن."
+
+    if sid == "wa_pair":
+        account_id = ((state.get("widgets") or {}).get("wa") or {}).get("account_id") or ""
+        row = db.get(ChannelAccount, account_id) if account_id else None
+        if row and (row.pairing_state or "") == "connected":
+            return True, "واتساپ متصل شد ✓"
+        if row and (row.status or "") == "online":
+            return True, "واتساپ متصل شد ✓"
+        return False, "واتساپ هنوز متصل نشده."
+
+    if sid in ("bale_otp", "divar_otp"):
+        key = "bale" if sid == "bale_otp" else "divar"
+        account_id = ((state.get("widgets") or {}).get(key) or {}).get("account_id") or ""
+        if not account_id:
+            return False, "شماره را دوباره بفرست تا کد رو ارسال کنم"
+        import importlib
+
+        mod = importlib.import_module(_OTP_FIELDS[key][6])
+        schemas = importlib.import_module("app.schemas")
+        try:
+            getattr(mod, _OTP_FIELDS[key][3])(
+                account_id=account_id,
+                body=getattr(schemas, _OTP_FIELDS[key][5])(code=str(value)),
+                auth=auth,
+                db=db,
+            )
+        except HTTPException as exc:
+            return False, str(exc.detail or "کد قبول نشد")
+        except Exception as exc:  # noqa: BLE001
+            return False, f"سرویس جواب نداد ({exc})"
+        label = "بله" if key == "bale" else "دیوار"
+        return True, f"{label} متصل شد ✓"
+
+    if sid in ("wa_phone", "bale_phone", "divar_phone"):
+        return True, ""
+
+    return True, ""
+
+
+# ---------------------------------------------------------------------------
+# public entry points
+# ---------------------------------------------------------------------------
+
+
+def start(
+    db: Session, auth, profile: OrgCoachProfile, *, force: bool = False
+) -> dict[str, Any]:
+    state = state_of(profile)
+    fresh = force or not state or state.get("step") in (None, "")
+    if fresh:
+        state = default_state()
+        if force:
+            profile.onboarding_state = None
+            db.flush()
+    if not state.get("thread_id"):
+        state["thread_id"] = uuid4().hex
+
+    answers = state.get("answers") or {}
+    target = None
+    for s in STEPS:
+        if s["id"] not in answers:
+            target = s
+            break
+    if target is None:
+        return _finish(db, auth, profile, state)
+
+    first_turn = not (
+        db.query(CoachMessage)
+        .filter(
+            CoachMessage.org_id == auth.org.id,
+            CoachMessage.thread_id == state["thread_id"],
+        )
+        .first()
+    )
+    profile.onboarding_state = state
+    return _ask(
+        db, auth, profile, state, target,
+        prefix=INTRO if first_turn else "", voice=not first_turn,
+    )
+
+
+def answer(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any], text: str
+) -> dict[str, Any]:
+    step = STEP_BY_ID.get(state.get("step") or "") or STEPS[0]
+    clean = _WS.sub(" ", (text or "").strip())
+
+    _write(
+        db, auth.org.id, state, "user", clean, auth.user.id,
+        status="awaiting_answer",
+    )
+
+    editing = (state.get("widgets") or {}).get("editing")
+    if editing:
+        (state.get("widgets") or {})["editing"] = False
+        back = _EDIT_TARGETS.get(clean[:12]) or _match_step(clean)
+        if back:
+            return _ask(db, auth, profile, state, back, prefix="")
+
+    if step["id"] == "prompts_confirm":
+        ok, value, err = parse_answer(step, clean)
+        if ok and value == "edit":
+            state.setdefault("widgets", {})["editing"] = True
+            widget = {
+                "kind": "chips", "multi": False,
+                "options": [{"label": lbl, "value": lbl} for lbl in _EDIT_TARGETS],
+            }
+            body = "کدوم رو عوض کنم؟"
+            assistant = _write(db, auth.org.id, state, "assistant", body, None, widget=widget)
+            sync_flags(db, auth.org, profile, state)
+            return _out(assistant, state, body, widget, "awaiting_answer")
+        if ok:
+            apply_prompts_to_policy(db, org_id=auth.org.id, profile=profile)
+            db.flush()
+            return _accept(
+                db, auth, profile, state, step, True,
+                note="دستور ربات مشتری ذخیره شد و از الان روی گفتگوهای تازه اعمال می‌شه.",
+            )
+        return _fail(db, auth, profile, state, step, err)
+
+    if is_skip(clean) and step.get("skip"):
+        state.setdefault("answers", {})[step["id"]] = {
+            "v": "", "at": _iso(), "rag": False, "src": "skip"
+        }
+        pair_step = _CHANNEL_FOLLOWUP.get(step["id"])
+        if pair_step:
+            state["answers"][pair_step] = {"v": "", "at": _iso(), "rag": False, "src": "skip"}
+        record_ai_event(
+            db, org_id=auth.org.id, event_type=f"onboarding:{step['id']}:skipped", payload={}
+        )
+        nxt = _next_of(step["id"], state)
+        if not nxt:
+            return _finish(db, auth, profile, state)
+        return _ask(
+            db, auth, profile, state, nxt,
+            prefix="باشه، این رو بعداً خودمون پر می‌کنیم.",
+        )
+
+    if is_skip(clean):
+        return _fail(
+            db, auth, profile, state, step,
+            "این مرحله لازم‌ه؛ یه جواب کوتاه هم کافیه.",
+        )
+
+    ok, value, err = parse_answer(step, clean)
+    if not ok:
+        if looks_off_topic(clean):
+            reply = _offtopic(db, auth.org, profile, state, step, clean)
+            assistant = _write(db, auth.org.id, state, "assistant", reply, None)
+            sync_flags(db, auth.org, profile, state)
+            return _out(assistant, state, reply, None, "awaiting_answer")
+        return _fail(db, auth, profile, state, step, err)
+
+    passed, note = verify(db, auth, profile, state, step, value)
+    if not passed:
+        if step["id"] in ("wa_pair", "bale_otp", "divar_otp"):
+            return _fail(
+                db, auth, profile, state, step,
+                note or "هنوز وصل نشده؛ مراحل روی همان کارت را ادامه بده.",
+                widget=_pair_widget(state, step["id"]),
+                status="awaiting_external",
+            )
+        return _fail(db, auth, profile, state, step, note)
+
+    return _accept(db, auth, profile, state, step, value, note=note)
+
+
+_EDIT_TARGETS = {
+    "حوزه کاری": "industry", "لحن": "tone", "اهداف": "goals",
+    "مخاطب": "audience", "پیشنهادها": "offers", "خط قرمز": "banned",
+    "نام کسب‌وکار": "biz_name", "شهر": "city",
+}
+
+
+def _match_step(text: str) -> dict[str, Any] | None:
+    for label, sid in _EDIT_TARGETS.items():
+        if label in text or sid in text:
+            return STEP_BY_ID[sid]
+    return None
+
+
+def _offtopic(
+    db: Session, org, profile: OrgCoachProfile, state: dict[str, Any],
+    step: dict[str, Any], question: str,
+) -> str:
+    """Answer a mid-flow question without letting it touch the CRM."""
+    answer_text = ""
+    try:
+        from app.services.pir_kharabat import build_org_context
+
+        platform = get_org_ai_settings(db, org.id)
+        res = generate_llm_text(
+            platform,
+            system_prompt=(
+                f"تو {COACH_NAME} هستی. کاربر وسط آنبوردینگ سوال پرسیده. در حداکثر دو جمله "
+                "فارسی جواب بده و در آخر در یک جمله بگو که مرحله جاری ادامه دارد. "
+                "هیچ اقدامی در سیستم انجام نده و هیچ وظیفه‌ای نساز."
+            ),
+            user_prompt=f"{build_org_context(db, org, profile)}\n\n### سوال\n{question}",
+            temperature=0.4,
+        )
+        answer_text = (res.get("reply") or "").strip()
+    except Exception:  # noqa: BLE001
+        answer_text = ""
+    if not answer_text:
+        answer_text = "بعد از آنبوردینگ کامل جواب این رو با جزئیات می‌دم."
+    return f"{answer_text}\n\n{step['q']}"
+
+
+def _finish(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    *, note: str = "",
+) -> dict[str, Any]:
+    from app.services.setup_tasks import ensure_onboarding_setup_tasks
+
+    ensure_onboarding_setup_tasks(db, org_id=auth.org.id, user_id=auth.user.id)
+    pinecone_flush(db, auth.org.id, state)
+    state["step"] = "complete"
+    state["done_at"] = _iso()
+    state.setdefault("answers", {})["complete"] = {
+        "v": True, "at": _iso(), "rag": False, "src": "flow",
+    }
+    _w, _st, summary = _completion_widget(db, auth.org, profile, state)
+    body = ((note + "\n\n") if note else "") + summary + "\n\n" + (
+        "آنبوردینگ تمام شد. هر وقت خواستی عدد، لحن یا محصولاتت را عوض کنیم کافی‌ه همین‌جا بگویی — "
+        "من از همین گفتگو یاد می‌گیرم."
+    )
+    done_widget = {"kind": "progress", "index": TOTAL, "total": TOTAL, "items": progress(state)}
+    assistant = _write(
+        db, auth.org.id, state, "assistant", body, None,
+        widget=done_widget, status="done",
+    )
+    record_ai_event(db, org_id=auth.org.id, event_type="onboarding:complete", payload={
+        "answers": len(state.get("answers") or {}),
+        "chunks": int((state.get("rag") or {}).get("chunked") or 0),
+    })
+    sync_flags(db, auth.org, profile, state)
+    return _out(assistant, state, body, done_widget, "done")
+
+
+def widget_action(
+    db: Session, auth, profile: OrgCoachProfile, state: dict[str, Any],
+    action: str, value: str = "",
+) -> dict[str, Any]:
+    step = STEP_BY_ID.get(state.get("step") or "") or STEPS[0]
+    act = (action or "").strip()
+    widgets = state.setdefault("widgets", {})
+
+    if act in ("wa.retry", "wa.use_code"):
+        wa = widgets.setdefault("wa", {})
+        account_id = wa.get("account_id") or ""
+        if act == "wa.use_code" and account_id:
+            from app.routers.wa_pair import pair_code_start
+            from app.schemas import WaPairCodeStartIn
+
+            try:
+                out = pair_code_start(
+                    account_id=account_id, body=WaPairCodeStartIn(phone=wa.get("phone") or value),
+                    auth=auth, db=db,
+                )
+            except HTTPException as exc:
+                return _fail(db, auth, profile, state, step, str(exc.detail or "شماره را دوباره بفرست"))
+            code = (out.qr_payload or "").strip()
+            widget = {
+                "kind": "pair_code", "channel": "whatsapp", "account_id": account_id,
+                "code": code, "poll": {"path": f"/channels/accounts/{account_id}/pair/status", "every_ms": 2000},
+                "actions": [{"id": "wa.retry", "label": "کد جدید"}, {"id": "skip_channel", "label": "بعداً"}],
+            }
+            body = f"این کد ۸ رقمی را در واتساپ وارد کن: **{code or 'در حال ساخت…'}**"
+            assistant = _write(db, auth.org.id, state, "assistant", body, None, widget=widget, status="awaiting_external")
+            sync_flags(db, auth.org, profile, state)
+            return _out(assistant, state, body, widget, "awaiting_external")
+        return _ask(db, auth, profile, state, step, prefix="یک کد دیگه می‌گیرم.")
+
+    if act in ("bale.resend", "divar.resend"):
+        key = act.split(".")[0]
+        box = widgets.setdefault(key, {})
+        box.pop("account_id", None)
+        return _ask(db, auth, profile, state, step, prefix="کد رو دوباره می‌فرستم.")
+
+    if act == "skip_channel":
+        nxt = _next_of(step["id"])
+        if not nxt:
+            return _finish(db, auth, profile, state)
+        return _ask(db, auth, profile, state, nxt, prefix="باشه، این کانال رو بعداً وصل می‌کنیم.")
+
+    if act == "pay.returned":
+        passed, note = verify(db, auth, profile, state, step, value)
+        if not passed:
+            return _fail(db, auth, profile, state, step, "هنوز پرداختی تو سیستم تأیید نشده.")
+        return _accept(db, auth, profile, state, step, value or "paid", note=note)
+
+    if act == "kb.upload":
+        content = (value or "").strip()
+        if len(content) < 30:
+            return _fail(db, auth, profile, state, step, "فایل خالی بود یا خونده نشد.")
+        ingest_knowledge(
+            db, org_id=auth.org.id, title="فایل آنبوردینگ", content=content, source="onboarding"
+        )
+        pinecone_flush(db, auth.org.id, state)
+        nxt = _next_of(step["id"])
+        if not nxt:
+            return _finish(db, auth, profile, state)
+        return _ask(db, auth, profile, state, nxt, prefix="فایل رو به دانش ربات اضافه کردم ✓")
+
+    return _fail(db, auth, profile, state, step, "این دکمه برای این مرحله نیست.")
+
+
+def ingest_file_text(name: str, blob: bytes) -> str:
+    """Best-effort plain-text extraction for the onboarding upload widget."""
+    raw = blob or b""
+    lowered = (name or "").lower()
+    if lowered.endswith(".pdf") or raw[:4] == b"%PDF":
+        return ""  # pdf ingestion stays with POST /api/ai/knowledge
+    text = raw.decode("utf-8", "replace").strip()
+    return text[:200_000]

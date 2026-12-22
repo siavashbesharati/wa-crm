@@ -190,6 +190,21 @@ def put_pair_state(
 
     maybe_complete_setup_tasks_for_account(db, acc)
     db.commit()
+    try:
+        from app.services.sse_hub import publish_org_event
+
+        publish_org_event(
+            acc.org_id,
+            "pair_update",
+            {
+                "account_id": acc.id,
+                "channel": "whatsapp",
+                "pairing_state": acc.pairing_state or "",
+                "status": acc.status or "",
+            },
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "ok": True,
         "account_id": acc.id,

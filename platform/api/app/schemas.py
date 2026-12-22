@@ -74,32 +74,6 @@ class OrgOut(BaseModel):
     plan_label: str = ""
 
 
-class OnboardingProfileIn(BaseModel):
-    org_name: str = Field(min_length=2)
-    display_name: str = ""
-    industry: str = ""
-    city: str = ""
-
-
-class OnboardingPlanIn(BaseModel):
-    plan: str
-
-
-class OnboardingPayIn(BaseModel):
-    plan: str = ""
-    mock_card: str = "4242"
-
-
-class OnboardingAiSettingsIn(BaseModel):
-    agent_role: str
-    auto_send_enabled: bool = True
-
-
-class OnboardingKnowledgeIn(BaseModel):
-    title: str
-    content: str
-
-
 class MemberOut(BaseModel):
     id: str
     user_id: str
@@ -719,6 +693,7 @@ class PirChatMessageOut(BaseModel):
     body: str
     created_at: datetime
     thread_id: str = ""
+    meta: dict = Field(default_factory=dict)
 
 
 class PirChatOut(BaseModel):
@@ -727,3 +702,15 @@ class PirChatOut(BaseModel):
     thread_id: str = ""
     provider: str = ""
     model: str = ""
+    onboarding: dict | None = None
+    widget: dict | None = None
+
+
+class PirOnboardingStartIn(BaseModel):
+    force: bool = False
+
+
+class PirOnboardingWidgetIn(BaseModel):
+    thread_id: str = ""
+    action: str = Field(min_length=2, max_length=40)
+    value: str = ""

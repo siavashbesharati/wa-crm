@@ -33,7 +33,7 @@ class PaymentStartIn(BaseModel):
 
 def _post_pay_path(purpose: str) -> str:
     if purpose == "onboarding":
-        return "onboarding"
+        return "ai-coach"
     return "billing"
 
 

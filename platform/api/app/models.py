@@ -640,6 +640,7 @@ class OrgCoachProfile(Base):
     offers: Mapped[str] = mapped_column(Text, default="")
     banned_phrases: Mapped[str] = mapped_column(Text, default="")
     wizard_completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    onboarding_state: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -656,6 +657,7 @@ class CoachMessage(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     role: Mapped[str] = mapped_column(String(20), default="user")  # user | assistant
     body: Mapped[str] = mapped_column(Text, default="")
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 

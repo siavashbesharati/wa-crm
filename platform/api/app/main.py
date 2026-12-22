@@ -466,6 +466,21 @@ def _ensure_db_columns() -> None:
                     "WHERE (title IS NULL OR title = '') AND role = 'user'"
                 )
             )
+    if "coach_messages" in tables and "meta" not in {
+        c["name"] for c in insp.get_columns("coach_messages")
+    }:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE coach_messages ADD COLUMN meta JSON DEFAULT '{}'"))
+    if "org_coach_profiles" in tables and "onboarding_state" not in {
+        c["name"] for c in insp.get_columns("org_coach_profiles")
+    }:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE org_coach_profiles "
+                    "ADD COLUMN onboarding_state JSON DEFAULT '{}'"
+                )
+            )
 
 
 def _ensure_pgvector() -> None:

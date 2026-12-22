@@ -93,6 +93,7 @@ def profile_to_dict(row: OrgCoachProfile | None) -> dict[str, Any]:
         "offers": row.offers or "",
         "banned_phrases": row.banned_phrases or "",
         "wizard_completed": bool(row.wizard_completed),
+        "onboarding_state": row.onboarding_state or {},
         "updated_at": row.updated_at,
     }
 
@@ -141,6 +142,24 @@ def apply_prompts_to_policy(db: Session, *, org_id: str, profile: OrgCoachProfil
     policy.agent_role = agent_role
     policy.system_prompt = system_prompt
     db.add(policy)
+
+
+def _onboarding_line(pdata: dict[str, Any]) -> str:
+    """How far the conversational onboarding got — the coach must know what it was never told."""
+    state = pdata.get("onboarding_state") or {}
+    if not isinstance(state, dict) or not state.get("flow"):
+        return f"آنبوردینگ: {'تکمیل‌شده' if pdata.get('wizard_completed') else 'انجام نشده'}"
+    if state.get("step") == "complete":
+        return "آنبوردینگ: تکمیل‌شده"
+    try:
+        from app.services.onboarding_flow import STEP_INDEX, STEPS
+
+        step_id = state.get("step") or ""
+        done = len(state.get("answers") or {})
+        label = (STEPS[STEP_INDEX[step_id]]["label"] if step_id in STEP_INDEX else step_id)
+        return f"آنبوردینگ: {done}/{len(STEPS)} پاسخ داده شده، مرحله جاری «{label}»"
+    except Exception:  # noqa: BLE001
+        return f"آنبوردینگ: {'تکمیل‌شده' if pdata.get('wizard_completed') else 'در جریان'}"
 
 
 def build_org_context(db: Session, org: Organization, profile: OrgCoachProfile | None) -> str:
@@ -193,7 +212,7 @@ def build_org_context(db: Session, org: Organization, profile: OrgCoachProfile |
         f"اهداف: {goals_fa or '—'}",
         f"پیشنهادها: {(pdata.get('offers') or '—')[:400]}",
         f"ممنوعیات: {(pdata.get('banned_phrases') or '—')[:200]}",
-        f"ویزارد تکمیل‌شده: {'بله' if pdata.get('wizard_completed') else 'خیر'}",
+        _onboarding_line(pdata),
         "",
         "### تنظیمات AI",
     ]

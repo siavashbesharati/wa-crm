@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -14,6 +14,8 @@ from app.schemas import (
     SuggestOut,
     PirProfileIn,
     PirChatIn,
+    PirOnboardingStartIn,
+    PirOnboardingWidgetIn,
 )
 from app.services.ai_reply import (
     PROVIDERS,
@@ -726,7 +728,11 @@ def put_pir_profile(
     row.goals = _normalize_goals(list(body.goals or []))
     row.offers = (body.offers or "").strip()
     row.banned_phrases = (body.banned_phrases or "").strip()
-    row.wizard_completed = bool(body.wizard_completed)
+    from app.services import onboarding_flow as flow
+
+    state = flow.state_of(row)
+    mid_flow = state.get("flow") == flow.FLOW_ID and state.get("step") != "complete"
+    row.wizard_completed = False if mid_flow else bool(body.wizard_completed)
     row.updated_at = datetime.utcnow()
     db.add(row)
 
@@ -767,6 +773,7 @@ def get_pir_messages(
                 "body": m.body or "",
                 "created_at": m.created_at.isoformat() if m.created_at else None,
                 "thread_id": (m.thread_id or "").strip(),
+                "meta": getattr(m, "meta", None) or {},
             }
             for m in rows
         ],
@@ -792,14 +799,24 @@ def pir_chat(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
+    from app.services import onboarding_flow
     from app.services.pir_kharabat import run_coach_turn
 
     message = (body.message or "").strip()
     if not message:
         raise HTTPException(status_code=400, detail="پیام لازم است")
 
-    profile = db.query(OrgCoachProfile).filter(OrgCoachProfile.org_id == auth.org.id).first()
+    profile = _coach_profile(db, auth.org.id, create=False)
+    state = onboarding_flow.state_of(profile)
+
     try:
+        if state.get("flow") == onboarding_flow.FLOW_ID and state.get("step") != "complete":
+            result = onboarding_flow.answer(
+                db, auth, profile, state, message
+            )
+            db.commit()
+            return _pir_turn_out(result)
+
         result = run_coach_turn(
             db,
             org=auth.org,
@@ -812,21 +829,156 @@ def pir_chat(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         raise HTTPException(status_code=500, detail=f"خطای ایجنت: {exc}") from exc
 
+    return _pir_turn_out(result)
+
+
+def _coach_profile(db: Session, org_id: str, *, create: bool = False) -> OrgCoachProfile | None:
+    row = db.query(OrgCoachProfile).filter(OrgCoachProfile.org_id == org_id).first()
+    if not row and create:
+        row = OrgCoachProfile(org_id=org_id)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def _pir_turn_out(result: dict) -> dict:
     msg = result["message"]
     return {
         "reply": result["reply"],
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
         "thread_id": result.get("thread_id") or "",
+        "onboarding": result.get("onboarding"),
+        "widget": result.get("widget"),
         "message": {
             "id": msg.id,
             "role": msg.role,
             "body": msg.body,
             "created_at": msg.created_at,
             "thread_id": getattr(msg, "thread_id", "") or "",
+            "meta": getattr(msg, "meta", None) or {},
         },
     }
+
+
+@router.get("/pir/onboarding")
+def get_pir_onboarding(
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """State of the conversational onboarding — replaces GET /orgs/onboarding."""
+    from app.plans import list_plans_public
+    from app.services import onboarding_flow as flow
+
+    profile = _coach_profile(db, auth.org.id, create=False)
+    state = flow.state_of(profile)
+    active = flow.is_active(auth.org, profile)
+    step = state.get("step") or ""
+    return {
+        "active": active,
+        "flow": flow.FLOW_ID if state.get("flow") == flow.FLOW_ID else "",
+        "step": step if active else "done",
+        "index": flow.STEP_INDEX.get(step, 0) + 1 if active else flow.TOTAL,
+        "total": flow.TOTAL,
+        "thread_id": state.get("thread_id") or "",
+        "gate": getattr(auth.org, "onboarding_step", "done") or "done",
+        "answers": list((state.get("answers") or {}).keys()),
+        "progress": flow.progress(state) if active else [],
+        "org": {
+            "name": auth.org.name,
+            "plan": auth.org.plan,
+            "industry": getattr(auth.org, "industry", "") or "",
+            "city": getattr(auth.org, "city", "") or "",
+        },
+        "user": {"id": auth.user.id, "phone": auth.user.phone, "display_name": auth.user.display_name},
+        "role": auth.role.value,
+        "plans": list_plans_public(),
+    }
+
+
+@router.post("/pir/onboarding/start")
+def post_pir_onboarding_start(
+    body: PirOnboardingStartIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services import onboarding_flow as flow
+
+    profile = _coach_profile(db, auth.org.id, create=True)
+    state = flow.state_of(profile)
+    force = bool(body.force) and auth.role == MemberRole.owner
+    if force:
+        state = {}
+        profile.onboarding_state = {}
+        db.flush()
+    if not state:
+        profile.onboarding_state = flow.default_state()
+    db.add(profile)
+    try:
+        result = flow.start(db, auth, profile, force=force)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"خطای آنبوردینگ: {exc}") from exc
+    return _pir_turn_out(result)
+
+
+@router.post("/pir/onboarding/widget")
+def post_pir_onboarding_widget(
+    body: PirOnboardingWidgetIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services import onboarding_flow as flow
+
+    profile = _coach_profile(db, auth.org.id, create=False)
+    state = flow.state_of(profile)
+    if state.get("flow") != flow.FLOW_ID:
+        raise HTTPException(status_code=400, detail="آنبوردینگ فعال نیست")
+    try:
+        result = flow.widget_action(db, auth, profile, state, body.action, body.value or "")
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"خطای آنبوردینگ: {exc}") from exc
+    return _pir_turn_out(result)
+
+
+@router.post("/pir/onboarding/upload")
+async def post_pir_onboarding_upload(
+    thread_id: str = Form(""),
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services import onboarding_flow as flow
+
+    profile = _coach_profile(db, auth.org.id, create=False)
+    state = flow.state_of(profile)
+    if state.get("flow") != flow.FLOW_ID:
+        raise HTTPException(status_code=400, detail="آنبوردینگ فعال نیست")
+    blob = await file.read()
+    if len(blob) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="حجم فایل بیشتر از ۸ مگابایت است")
+    text = flow.ingest_file_text(file.filename or "", blob)
+    if not text:
+        raise HTTPException(
+            status_code=400,
+            detail="این نوع فایل خوانده نمی‌شود — متن، Markdown یا CSV بفرستید",
+        )
+    result = flow.widget_action(db, auth, profile, state, "kb.upload", text)
+    db.commit()
+    return _pir_turn_out(result)
