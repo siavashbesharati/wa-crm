@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from app.deps import SuperAuthContext, get_super_auth
 from app.plans import ensure_default_plans, list_plans_admin, plan_exists, plan_limits, row_to_meta
 from app.schemas import LogoutIn, OtpRequestIn, OtpVerifyIn, TokenOut, TokenRefreshIn
 from app.services.otp import consume_otp, issue_otp
+from app.services import audit
 from app.services.sms import normalize_mobile_for_sms_ir
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 from app.services.security import (
@@ -25,6 +26,7 @@ from app.services.security import (
 )
 from app.models import (
     AiPolicy,
+    AuditEvent,
     ChannelAccount,
     Lead,
     Licence,
@@ -253,6 +255,13 @@ def super_otp_verify(body: OtpVerifyIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="این شماره مجاز به ورود سوپر ادمین نیست")
     consume_otp(db, expected, body.code)
     user = _ensure_platform_admin(db)
+    audit.record(
+        db,
+        "admin.login",
+        user_id=user.id,
+        message="ورود به پیشخوان سوپر با کد پیامکی",
+        meta={"phone": expected},
+    )
     access = create_platform_access_token(user.id)
     refresh = create_refresh_token(db, user.id)
     db.commit()
@@ -326,7 +335,7 @@ def list_businesses(
 def create_business(
     body: BusinessIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     phone = _normalize_phone(body.phone)
     if len(phone) < 8:
@@ -355,6 +364,14 @@ def create_business(
         )
     )
     # Channel accounts are created from the panel (Baileys QR / Divar OTP).
+    audit.record(
+        db,
+        "business.create",
+        org_id=org.id,
+        user_id=auth.user.id,
+        message=f"کسب‌وکار تازه «{name}» با شمارهٔ {phone}",
+        meta={"org_id": org.id, "plan": plan, "owner_user_id": user.id},
+    )
     db.commit()
     db.refresh(org)
     return _business_out(db, org)
@@ -365,11 +382,14 @@ def patch_business(
     org_id: str,
     body: BusinessPatchIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     org = db.get(Organization, org_id)
     if not org:
         raise HTTPException(status_code=404, detail="کسب‌وکار یافت نشد")
+
+    before = {"name": org.name, "plan": org.plan, "status": org.status}
+    owner_phone_change: dict | None = None
 
     if body.name is not None:
         name = body.name.strip()
@@ -394,8 +414,21 @@ def patch_business(
         if clash and (not owner or clash.id != owner.id):
             raise HTTPException(status_code=400, detail="این شماره متعلق به کاربر دیگری است")
         if owner:
+            owner_phone_change = {"from": owner.phone, "to": phone}
             owner.phone = phone
 
+    changes = audit.diff(before, {"name": org.name, "plan": org.plan, "status": org.status})
+    if owner_phone_change:
+        changes["owner_phone"] = owner_phone_change
+    if changes:
+        audit.record(
+            db,
+            "business.update",
+            org_id=org.id,
+            user_id=auth.user.id,
+            message=f"ویرایش کسب‌وکار «{org.name}»",
+            meta={"org_id": org.id, "changes": changes},
+        )
     db.commit()
     db.refresh(org)
     return _business_out(db, org)
@@ -405,7 +438,7 @@ def patch_business(
 def enter_business(
     body: EnterIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     """Impersonate business owner — for platform support only."""
     org = None
@@ -442,6 +475,14 @@ def enter_business(
     if not user or not org or not membership:
         raise HTTPException(status_code=404, detail="کسب‌وکار یافت نشد")
 
+    audit.record(
+        db,
+        "admin.enter_business",
+        org_id=org.id,
+        user_id=auth.user.id,
+        message=f"ورود پشتیبانی به «{org.name}»",
+        meta={"target_user_id": user.id, "target_phone": user.phone},
+    )
     access = create_access_token(user.id, org.id, membership.role.value, scope="org")
     refresh = create_refresh_token(db, user.id)
     return TokenOut(
@@ -466,7 +507,7 @@ def get_ai_defaults(
 def put_ai_defaults(
     body: AiDefaultsIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     from app.services import gemini as gemini_svc
     from app.services import openai_compat
@@ -521,6 +562,29 @@ def put_ai_defaults(
         "openai_model": model,
         "openai_base_url": base_url.rstrip("/"),
     }
+    secrets = ("api_key", "gemini_api_key", "pinecone_api_key")
+    replaced = [
+        name
+        for name, sent in (
+            ("api_key", new_api_key),
+            ("gemini_api_key", new_gemini_key),
+            ("pinecone_api_key", new_pinecone_key),
+        )
+        if sent
+    ]
+    audit.record(
+        db,
+        "ai.defaults.update",
+        user_id=auth.user.id,
+        message="تغییر پیش‌فرض‌های AI — روی همهٔ کسب‌وکارهای بدون تنظیمات محلی اثر می‌گذارد",
+        meta={
+            "changes": audit.diff(
+                {k: v for k, v in current.items() if k not in secrets},
+                {k: v for k, v in value.items() if k not in secrets},
+            ),
+            "secrets_replaced": replaced,
+        },
+    )
     row = db.get(PlatformSetting, AI_DEFAULTS_KEY)
     if not row:
         row = PlatformSetting(key=AI_DEFAULTS_KEY, value=value)
@@ -744,12 +808,58 @@ def list_exception_logs(
 @router.delete("/exception-logs")
 def delete_exception_logs(
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     from app.services.exception_log import clear_exceptions
 
     deleted = clear_exceptions(db)
+    audit.record(
+        db,
+        "admin.exception_logs.clear",
+        user_id=auth.user.id,
+        message=f"پاک کردن {deleted} رویداد خطا از پیشخوان",
+        meta={"deleted": deleted},
+        commit=True,
+    )
     return {"ok": True, "deleted": deleted}
+
+
+@router.get("/audit")
+def admin_audit(
+    limit: int = Query(default=100, ge=1, le=500),
+    event_type: str = Query(default=""),
+    org_id: str = Query(default=""),
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """What /super did, newest first. `event_type` matches a prefix, so `licence` covers
+    both licence.issue and licence.update. Platform actions have no org by design."""
+    query = db.query(AuditEvent).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+    if event_type:
+        query = query.filter(AuditEvent.event_type.like(f"{event_type}%"))
+    if org_id:
+        query = query.filter(AuditEvent.org_id == org_id)
+    rows = query.limit(limit).all()
+    actors = {
+        user.id: (user.display_name or user.phone or user.id)
+        for user in db.query(User).filter(User.id.in_({r.user_id for r in rows if r.user_id})).all()
+    }
+    return {
+        "ok": True,
+        "count": len(rows),
+        "events": [
+            {
+                "id": row.id,
+                "event_type": row.event_type,
+                "org_id": row.org_id or "",
+                "actor": actors.get(row.user_id, "") if row.user_id else "",
+                "message": row.message,
+                "meta": row.meta or {},
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
+    }
 
 
 # ── Pricing plans CRUD ──────────────────────────────────────────────
@@ -1453,7 +1563,7 @@ def admin_list_licences(
 def admin_create_licence(
     body: LicenceIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     from app.services.licensing import issue, row_out
 
@@ -1467,6 +1577,20 @@ def admin_create_licence(
         note=body.note,
         key=body.key,
     )
+    audit.record(
+        db,
+        "licence.issue",
+        user_id=auth.user.id,
+        message="صدور کلید " + _mask_key(row.key) + f" برای «{row.holder or 'بدون نام'}»",
+        meta={
+            "licence_id": row.id,
+            "key": _mask_key(row.key),
+            "plan": row.plan,
+            "expires_at": row.expires_at.isoformat(timespec="minutes") if row.expires_at else None,
+            "max_activations": row.max_activations,
+        },
+        commit=True,
+    )
     return {"ok": True, "licence": row_out(row, db)}
 
 
@@ -1475,7 +1599,7 @@ def admin_patch_licence(
     licence_id: str,
     body: LicencePatchIn,
     db: Session = Depends(get_db),
-    _auth: SuperAuthContext = Depends(get_super_auth),
+    auth: SuperAuthContext = Depends(get_super_auth),
 ):
     from app.plans import plan_exists
     from app.services.licensing import row_out
@@ -1484,6 +1608,8 @@ def admin_patch_licence(
     if not row:
         raise HTTPException(status_code=404, detail="کلید پیدا نشد")
     data = body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
+    tracked = ("holder", "plan", "status", "note", "max_activations", "expires_at", "install_id", "activations")
+    before = {name: getattr(row, name) for name in tracked}
 
     if data.get("holder") is not None:
         row.holder = str(data["holder"]).strip()[:120]
@@ -1511,6 +1637,15 @@ def admin_patch_licence(
         row.activations = 0
     row.updated_at = datetime.utcnow()
     db.add(row)
+    changes = audit.diff(before, {name: getattr(row, name) for name in tracked})
+    if changes:
+        audit.record(
+            db,
+            "licence.update",
+            user_id=auth.user.id,
+            message=("لغو کلید " if row.status == "revoked" else "ویرایش کلید ") + _mask_key(row.key),
+            meta={"licence_id": row.id, "holder": row.holder, "phone": row.phone, "changes": changes},
+        )
     db.commit()
     db.refresh(row)
     return {"ok": True, "licence": row_out(row, db)}

@@ -510,6 +510,41 @@ def _ensure_db_columns() -> None:
                     "ADD COLUMN onboarding_state JSON DEFAULT '{}'"
                 )
             )
+    _ensure_audit_scope()
+
+
+def _ensure_audit_scope() -> None:
+    """audit_events.org_id must allow NULL: a licence revoke or a /super login belongs
+    to no business. Postgres drops the constraint in place; SQLite cannot alter it, so
+    the (empty) table is rebuilt from the model instead."""
+    from sqlalchemy import inspect as sa_inspect
+
+    insp = sa_inspect(engine)
+    if "audit_events" not in insp.get_table_names():
+        return
+    column = next(
+        (c for c in insp.get_columns("audit_events") if c["name"] == "org_id"), None
+    )
+    if column is None:
+        return
+    if column.get("nullable") is True:
+        return  # only a proven-nullable column is left alone; the ALTER is idempotent
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE audit_events ALTER COLUMN org_id DROP NOT NULL"))
+        logger.info("audit_events.org_id is now nullable")
+        return
+    with engine.connect() as conn:
+        populated = conn.execute(text("SELECT 1 FROM audit_events LIMIT 1")).scalar()
+    if populated is not None:
+        logger.warning("audit_events has rows and a NOT NULL org_id; platform actions will not log")
+        return
+    from app.models import AuditEvent
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE audit_events"))
+    Base.metadata.create_all(bind=engine, tables=[AuditEvent.__table__])
+    logger.info("audit_events rebuilt with a nullable org_id")
 
 
 def _ensure_pgvector() -> None:

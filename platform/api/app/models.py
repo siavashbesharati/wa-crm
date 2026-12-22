@@ -704,7 +704,11 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # Null for platform-level actions (licence, /super login, global AI defaults) —
+    # those belong to no business. main._ensure_db_columns drops the old NOT NULL.
+    org_id: Mapped[str | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     event_type: Mapped[str] = mapped_column(String(80), index=True)
     message: Mapped[str] = mapped_column(Text, default="")
