@@ -127,7 +127,7 @@ services:
       LOG_LEVEL: info
     volumes:
       - wa_auth:/app/baileys_auth
-      - api_secrets:/app/api_secrets:ro
+      - api_secrets:/api/.local:ro
     expose:
       - "8090"
 
@@ -145,7 +145,7 @@ services:
       CRM_API_BASE: http://api:8000/api
       DIVAR_CONNECTOR_PORT: "8091"
     volumes:
-      - api_secrets:/app/api_secrets:ro
+      - api_secrets:/api/.local:ro
     expose:
       - "8091"
 
@@ -163,7 +163,7 @@ services:
       CRM_API_BASE: http://api:8000/api
       BALE_CONNECTOR_PORT: "8092"
     volumes:
-      - api_secrets:/app/api_secrets:ro
+      - api_secrets:/api/.local:ro
     expose:
       - "8092"
 

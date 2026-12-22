@@ -153,6 +153,13 @@ Redis: `redis:7-alpine`, volume `redisdata`.
 
 ### Deploy commands
 
+Every push to `master` triggers GitHub Actions (`.github/workflows/build-desktop-exe.yml`):
+it runs the smoke test, builds `bidar-app.D<commit-count>.exe` on a Windows runner, publishes the
+GitHub Release, uploads the exe/sidecar to this server, pulls the same commit, and runs
+`deploy-server.sh`. Required repository secrets are documented in `platform/desktop/README.md`.
+
+Manual deploy without Actions:
+
 ```bash
 cd /var/www/wa-crm
 git pull   # via git@github-wacrm:…

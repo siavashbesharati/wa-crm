@@ -11,7 +11,7 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `build.ps1` | Windows | the same product as a frozen, windowed `bidar-app.v1.exe` (or `-Version v2`, ...) via PyInstaller |
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
-| `publish.ps1` | Windows | pull → build exe → `scp` exe directly to the server → rebuild containers |
+| `publish.ps1` | Windows | manual fallback: pull → build exe → `scp` exe directly to the server → rebuild containers |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
 
 ## Recommended route: build on the server
@@ -50,7 +50,38 @@ git clone <repo> ; cd bidar
 Needs Python 3.11+ (64-bit) and Node 20+ on that machine. Choose it when a single icon-bearing
 `bidar-app.vN.exe` matters more than building without a Windows box.
 
-## Publishing the exe from a Windows checkout
+## Publishing with GitHub Actions (automatic)
+
+Every push to `master` (or a manual **Run workflow** from the Actions tab) runs
+`.github/workflows/build-desktop-exe.yml`:
+
+1. `verify` runs the server-edition smoke test on Linux.
+2. `build` checks out full Git history, computes `D<commit count>`, builds
+   `bidar-app.D<count>.exe` and `.sha256` on `windows-latest` (PyInstaller cannot cross-compile),
+   and re-verifies the checksum.
+3. `publish` downloads the artifact, creates/updates the GitHub Release `desktop-D<count>`, then
+   uploads the exe and sidecar over SSH to the VPS, pulls the same commit, verifies the SHA-256,
+   runs `fetch-release.sh`, and runs `deploy-server.sh` to rebuild/restart `api` and `web`.
+
+No PC is needed after the one-time repository setup. Add these **Settings → Secrets and variables →
+Actions** repository secrets (never commit them):
+
+| secret | example | purpose |
+| --- | --- | --- |
+| `VPS_HOST` | `203.0.113.10` | SSH host of the production server |
+| `VPS_USER` | `root` | SSH user allowed to deploy |
+| `VPS_SSH_KEY` | dedicated OpenSSH private key | Dedicated deploy private key |
+| `VPS_KNOWN_HOSTS` | `203.0.113.10 ssh-ed25519 AAAA...` | Pinned server host key (`StrictHostKeyChecking=yes`) |
+| `VPS_APP_DIR` | `/var/www/bidar` | Optional; defaults to `/var/www/bidar` |
+| `VPS_PORT` | `22` | Optional; defaults to `22` |
+
+Use a dedicated deploy key (not a personal SSH key) and add its public key to the server's
+`authorized_keys`. The workflow only deploys from `master`; it never runs on fork pull requests and
+never prints secrets. The GitHub `GITHUB_TOKEN` only needs `contents: write` for releases.
+
+## Manual fallback: publish from Windows
+
+If Actions is unavailable, the manual script still works:
 
 ```powershell
 .\platform\desktop\publish.ps1

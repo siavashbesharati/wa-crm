@@ -52,8 +52,8 @@ def _default_database_url() -> str:
 
 
 def _initial_secret(fallback: str) -> str:
-    """A shipped desktop build must never run on a published default secret."""
-    return secrets.token_urlsafe(48) if _desktop_mode() else fallback
+    """Never run on a published default secret; each deployment gets its own."""
+    return secrets.token_urlsafe(48)
 
 
 def _load_or_create_secret_file(path: Path, fallback: str, *, min_len: int = 8) -> str:
