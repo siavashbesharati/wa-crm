@@ -2104,6 +2104,10 @@ a.btn.wizard-btn:hover {
 .trust-avatar.tone-2 { background: #b45309; }
 .trust-avatar.tone-3 { background: #7c3aed; }
 .trust-avatar.tone-4 { background: #be123c; }
+.trust-avatar.is-photo {
+  object-fit: cover;
+  object-position: center top;
+}
 .trust-claim {
   color: var(--text);
   font-weight: 700;
