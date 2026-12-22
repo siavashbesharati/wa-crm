@@ -19,10 +19,15 @@ class TestNormalize(unittest.TestCase):
         self.assertNotIn("٠", kb_lexical.normalize_fa("۰٠"))
 
     def test_tokens_drops_stop_words_and_single_letters(self):
-        self.assertEqual(kb_lexical.tokens("قیمت چنده؟ ۲۰۰۰"), ["قیمت", "چنده", "2000"])
-        self.assertEqual(kb_lexical.tokens("این چه خبر است"), ["خبر"])
-        self.assertEqual(kb_lexical.tokens(""), [])
-        self.assertEqual(kb_lexical.tokens("!!!"), [])
+        self.assertEqual(kb_lexical.tokens("قیمت چنده؟ ۲۰۰۰"), ("قیمت", "چنده", "2000"))
+        self.assertEqual(kb_lexical.tokens("این چه خبر است"), ("خبر",))
+        self.assertEqual(kb_lexical.tokens(""), ())
+        self.assertEqual(kb_lexical.tokens("!!!"), ())
+
+    def test_the_same_text_is_tokenized_once_however_often_it_is_scored(self):
+        body = "گارانتی دستگاه دو سال است"
+        self.assertIs(kb_lexical.tokens(body), kb_lexical.tokens(body))
+        self.assertEqual(kb_lexical._profile.__wrapped__(body)[0][0], "گارانتی")
 
 
 class TestLexicalScore(unittest.TestCase):
@@ -34,6 +39,8 @@ class TestLexicalScore(unittest.TestCase):
     def test_a_suffix_is_the_same_word(self):
         self.assertGreater(kb_lexical.score("قیمت", "قیمت\u200cگذاری محصولات"), kb_lexical.LEX_MIN)
         self.assertGreater(kb_lexical.score("گارانتی", "گارانتیاست"), kb_lexical.LEX_MIN)
+        # and in the other direction: a longer question word still meets a short chunk word
+        self.assertGreater(kb_lexical.score("گارانتیاست", "گارانتی دستگاه"), kb_lexical.LEX_MIN)
 
     def test_three_letters_need_an_exact_match(self):
         self.assertEqual(kb_lexical.score("زرد", "زردرنگ"), 0.0)

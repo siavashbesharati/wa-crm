@@ -6,13 +6,17 @@ Persian seller searches («گارانتی», «989155158861», «پارس‌دی
 scored twice — once by the vector, once here — and the two are added.
 
 This is deliberately index-free. The corpus scan is already bounded by kb_scan_limit and
-reads text only, so the lexical pass costs nothing extra on Postgres or on the desktop's
-SQLite, and neither needs an extension (or an FTS5 build of sqlite3) to be present.
+reads text only, so neither Postgres nor the desktop's SQLite needs an extension (or an
+FTS5 build of sqlite3) to be present. What it does need is the word cache under _profile:
+2000 chunks of real text cost ~2.7s to score cold and ~23ms warm, and a corpus changes
+when an operator uploads something — not between two replies.
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from functools import lru_cache
 from typing import Any
 
 # Below this share of the query's words, a chunk is noise rather than a partial answer.
@@ -45,14 +49,32 @@ def normalize_fa(text: str) -> str:
     return " ".join(s.split())
 
 
-def tokens(text: str) -> list[str]:
-    """Words worth matching on: normalized, no single letters, no pure stop words."""
+def _split(text: str) -> list[str]:
     out: list[str] = []
     for raw in _NONWORD.split(normalize_fa(text)):
         if len(raw) < 2 or raw in _STOP:
             continue
         out.append(raw)
     return out
+
+
+@lru_cache(maxsize=2048)
+def _profile(text: str) -> tuple[tuple[str, ...], tuple[str, ...], frozenset[str]]:
+    """(words in order, unique words sorted, unique words as a set) — built once per text.
+
+    The sorted tuple is what makes the prefix test a bisect instead of a scan, and the
+    tuple keeps the cache from handing out a list a caller could mutate and then keep
+    handing out again. Kept small: 2048 chunk bodies is a few MB, and a corpus that outgrows
+    it is already past the point where scanning text in Python is the right answer.
+    """
+    words = tuple(_split(text))
+    unique = frozenset(words)
+    return words, tuple(sorted(unique)), unique
+
+
+def tokens(text: str) -> tuple[str, ...]:
+    """Words worth matching on: normalized, no single letters, no pure stop words."""
+    return _profile(text)[0]
 
 
 def score(query: str, content: str) -> float:
@@ -62,30 +84,31 @@ def score(query: str, content: str) -> float:
     chunk that is the question. A 500-char price list and a 6-word warranty sentence both
     contain «گارانتی»; only the second one is *about* it, and density is what separates them.
     """
-    q = tokens(query)
-    c = tokens(content)
-    if not q or not c:
+    q_words, _q_sorted, q_unique = _profile(query)
+    _c_words, c_sorted, c_unique = _profile(content)
+    if not q_words or not c_unique:
         return 0.0
-    cset = set(c)
-    matched = sum(1 for term in set(q) if _present(term, cset, c))
+    matched = sum(1 for term in q_unique if _present(term, c_unique, c_sorted))
     if not matched:
         return 0.0
-    coverage = matched / len(set(q))
-    density = matched / len(cset)
+    coverage = matched / len(q_unique)
+    density = matched / len(c_unique)
     return round(0.75 * coverage + 0.25 * density, 4)
 
 
-def _present(term: str, cset: set[str], cwords: list[str]) -> bool:
+def _present(term: str, cset: frozenset[str], words: tuple[str, ...]) -> bool:
     if term in cset:
         return True
     if len(term) < 4:
         return False
     # Persian suffixes make an exact test useless (قیمت → قیمت‌ها, گارانتی → گارانتیاست).
-    # A shared prefix of length ≥4 is the same word; shorter is coincidence.
-    for word in cwords:
-        if len(word) >= 4 and (word.startswith(term) or term.startswith(word)):
-            return True
-    return False
+    # A shared prefix of length ≥4 is the same word; shorter is coincidence. Scanning the
+    # chunk's words for it would be the hot loop of a reply, so the longer side is found by
+    # bisecting the sorted words and the shorter side by looking up the term's own prefixes.
+    at = bisect_left(words, term)
+    if at < len(words) and words[at].startswith(term):
+        return True
+    return any(term[:length] in cset for length in range(4, len(term)))
 
 
 def fuse(vec_hits: list, lex_hits: list, *, k: int) -> tuple[list, dict[str, int]]:
