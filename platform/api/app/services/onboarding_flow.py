@@ -1340,10 +1340,15 @@ def widget_action(
             db, org_id=auth.org.id, title="فایل آنبوردینگ", content=content, source="onboarding"
         )
         pinecone_flush(db, auth.org.id, state)
+        said = "فایل رو به دانش ربات اضافه کردم ✓"
+        if step["id"] != "kb_more":
+            # The button only exists on kb_more. A file sent elsewhere must add knowledge,
+            # not stand in for the answer to the current question.
+            return _ask(db, auth, profile, state, step, prefix=said)
         nxt = _next_of(step["id"])
         if not nxt:
             return _finish(db, auth, profile, state)
-        return _ask(db, auth, profile, state, nxt, prefix="فایل رو به دانش ربات اضافه کردم ✓")
+        return _ask(db, auth, profile, state, nxt, prefix=said)
 
     return _fail(db, auth, profile, state, step, "این دکمه برای این مرحله نیست.")
 
