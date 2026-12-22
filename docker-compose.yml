@@ -31,6 +31,8 @@ x-app-env: &app_env
   TZ: Asia/Tehran
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   WA_CONNECTOR_BASE_URL: http://wa-connector:8090
+  # Flip to true only after every live phone has been issued a licence key.
+  LICENCE_ENFORCED: ${LICENCE_ENFORCED:-false}
 
 services:
 

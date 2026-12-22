@@ -181,6 +181,9 @@ class Settings(BaseSettings):
     # How long a signed desktop licence ticket stays acceptable offline. Shorter means
     # revocation bites faster; longer means a customer without internet keeps AI.
     licence_ticket_days: int = 30
+    # Hosted AI gate. Off by default so installs made before licences exist keep working;
+    # flip it only after every live phone has been issued a key.
+    licence_enforced: bool = False
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends

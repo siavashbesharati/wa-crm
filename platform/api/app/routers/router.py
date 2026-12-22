@@ -170,6 +170,7 @@ def router_llm_chat(
     from app.services.ai_reply import generate_llm_text, get_platform_ai_settings, llm_is_configured
 
     settings = get_settings()
+    licensing.guard_llm(db, auth.phone)
     today = datetime.now().strftime("%Y-%m-%d")
     if auth.usage_day != today:
         auth.usage_day = today

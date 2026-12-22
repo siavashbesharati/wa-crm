@@ -3,6 +3,8 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -135,6 +137,42 @@ class TestLicenceActivation(unittest.TestCase):
         self.assertTrue((Path(self.tmp) / "licence_sign_private.pem").is_file())
         licensing._keys = None  # a new process loads the pair from disk instead of minting one
         self.assertEqual(licensing.decode_ticket(out["ticket"])["sub"], row.key)
+
+    # ── hosted AI gate (phase B) ────────────────────────────────────────────────
+
+    def _flags(self, enforced: bool):
+        return SimpleNamespace(licence_enforced=enforced, licence_ticket_days=30)
+
+    def test_the_gate_is_inert_until_licences_are_enforced(self):
+        with patch.object(licensing, "get_settings", lambda: self._flags(False)):
+            self.assertIsNone(licensing.guard_llm(self.db, "09120674032"))
+
+    def test_enforced_gate_needs_a_live_licence_on_the_same_phone(self):
+        row = licensing.issue(self.db, plan="scale")
+        with patch.object(licensing, "get_settings", lambda: self._flags(True)):
+            with self.assertRaises(HTTPException) as missing:
+                licensing.guard_llm(self.db, "09120674032")
+            self.assertEqual(missing.exception.status_code, 403)
+
+            licensing.activate(self.db, key=row.key, phone="09120674032", install_id="inst-aaaa")
+            self.assertEqual(licensing.guard_llm(self.db, "09120674032").id, row.id)
+            # Another spelling of the same number is the same licence holder.
+            self.assertEqual(licensing.guard_llm(self.db, "+98 912 067 4032").id, row.id)
+
+            held = self.db.get(Licence, row.id)
+            self.assertEqual(held.llm_calls, 2)
+
+            with self.assertRaises(HTTPException) as stranger:
+                licensing.guard_llm(self.db, "09120000000")
+            self.assertEqual(stranger.exception.status_code, 403)
+            self.assertIsNotNone(held.last_seen_at)
+
+            held.status = "revoked"
+            self.db.add(held)
+            self.db.commit()
+            with self.assertRaises(HTTPException) as revoked:
+                licensing.guard_llm(self.db, "09120674032")
+            self.assertEqual(revoked.exception.status_code, 403)
 
 
 if __name__ == "__main__":  # pragma: no cover
