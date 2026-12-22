@@ -271,17 +271,21 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE blog_posts ADD COLUMN faq JSON DEFAULT '[]'"))
     if "knowledge_chunks" in tables:
         cols = {c["name"] for c in insp.get_columns("knowledge_chunks")}
-        with engine.begin() as conn:
-            if "content_hash" not in cols:
-                conn.execute(
-                    text("ALTER TABLE knowledge_chunks ADD COLUMN content_hash VARCHAR(64) DEFAULT ''")
-                )
-            if "dim" not in cols:
-                conn.execute(text("ALTER TABLE knowledge_chunks ADD COLUMN dim INTEGER DEFAULT 0"))
-            if "provider" not in cols:
-                conn.execute(
-                    text("ALTER TABLE knowledge_chunks ADD COLUMN provider VARCHAR(60) DEFAULT ''")
-                )
+        # One transaction per column: two uvicorn workers boot at the same instant and both
+        # reflect before either commits, so "already exists" is a normal outcome, not a crash.
+        for name, ddl in (
+            ("content_hash", "VARCHAR(64) DEFAULT ''"),
+            ("dim", "INTEGER DEFAULT 0"),
+            ("provider", "VARCHAR(60) DEFAULT ''"),
+        ):
+            if name in cols:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE knowledge_chunks ADD COLUMN {name} {ddl}"))
+            except Exception as exc:  # noqa: BLE001
+                if "exist" not in str(exc).lower():
+                    raise
         _upgrade_kb_chunk_fk(insp)
     if "leads" in tables:
         cols = {c["name"] for c in insp.get_columns("leads")}

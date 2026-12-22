@@ -1,6 +1,6 @@
 # بک‌لاگ و باگ‌های تأییدشده (Bidar)
 
-تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D308 (`release/desktop-bidar-no-browser`)
+تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D311 (`release/desktop-bidar-no-browser`)
 
 شاهد هر ردیف یا کوئری روی `iranexpedia-db` است یا لاگ کانتینر؛ چیزی که فقط حدس است در بخش
 «نیاز به بررسی» آمده، نه در «تأییدشده».
@@ -13,6 +13,8 @@
 | B2 | **پاسخ‌های ربات به مشتری نمی‌رسد.** همان مسیر B1 است: پاسخ AI هم `OutboundJob` می‌سازد، پس هر دو پاسخ `ai` ثبت‌شده fail شده‌اند. پنل این را به‌عنوان «پاسخ داده شد» نشان می‌دهد. | مثل B1 + `messages` ردیف outbound با `delivery_status='pending'` | blocker |
 | B3 | **وقتی job fail می‌شود، ردیف `Message` برای همیشه `pending` می‌ماند.** | `select count(*) from messages where direction='outbound' and delivery_status='pending' and created_at < now()-interval '10 min'` → ۲. در `routers/wa_connector.py:370 complete_job` فقط در حالت `ok` وضعیت را به‌روز می‌کند. | بالا |
 | B4 | **پیام‌های رسانه‌ای ورودی نادیده گرفته می‌شوند.** | لاگ: `Cannot derive from empty media key` در `downloadMediaMessage` ← `session.ts:313 processInbound`. یعنی عکس/فایل/ویس مشتری نه دانلود می‌شود نه ingest. | بالا |
+| B6 | **کلید هاستed AI در `/super` نامعتبر است.** همان یک کلید برای chat و embeddings استفاده می‌شود و OpenRouter به هر دو `401 "User not found."` برمی‌گرداند. یعنی پاسخ ربات یا از مسیر دیگری (gemini) می‌آید یا fallback؛ و embedding واقعی هرگز ساخته نمی‌شود. | `POST https://openrouter.ai/api/v1/embeddings` و `/chat/completions` با کلید `platform_settings.ai_defaults` → `401` (۵ تا ۱۰ ثانیه طول می‌کشد). `get_org_ai_settings` همان کلید را می‌دهد. | blocker |
+| B7 | **هر برداشت دانش ~۵ ثانیه تاخیر شبکه می‌خرید**؛ بعد از timeout به هش محلی می‌افتاد (۱۶۱ تست، از جمله ۷ تست جدید fallback). | `kb search ms=5770` در لاگ؛ `embed_crm_text` با timeout ۴۵ ثانیه. **در D311 درست شد**: timeout ۶s + cooldown ۱۵ دقیقه‌ای پس از اولین خطا. | بالا |
 | B5 | **`executeInitQueries` تایم‌اوت می‌شود** (`fetchProps` → `Timed Out`). هم‌ریشهٔ B1 است: وضعیت سشن/پروتکل این pairing با سرور واتساپ هم‌خوان نیست. | لاگ `unexpected error in 'init queries'` در `iranexpedia-wa` | بالا |
 
 ### راه‌حل پیشنهادی B1/B2/B5 (به این ترتیب)
@@ -54,7 +56,8 @@
 
 ## ۴) صف کار (غیر از باگ‌ها)
 
-- **RAG فاز ۰/۱** — بعد از T1، بزرگ‌ترین تکه: الگوهای (embedding) واقعی به‌جای مقدار پیش‌فرض، ستون pgvector + بازیابی کران‌مند SQL، FTS، آبشار حذف سند، تلمتری. تا این نشود جستجوی دانش عملاً بی‌اثر است (`KnowledgeChunk.embedding` آرایهٔ JSON خالی است).
+- **RAG فاز ۰ — انجام شد (D310/D311، کامیت `651f4fa`).** `app/services/kb_retrieval.py` تنها نقطهٔ تماس با embedding است: هر chunk حالا `content_hash`/`dim`/`provider` دارد (ستون‌ها با `_ensure_db_columns` و به‌صورت race-safe اضافه می‌شوند)، `doc_id` روی Postgres `ON DELETE CASCADE` شد، `search()` سقف اسکن (`KB_SCAN_LIMIT=2500`) و floor جدا برای هش (۰٫۰۲) و مدل (۰٫۲۰) دارد، اگر هیچ chunk با مدل هم‌اندازه نباشد به هش برمی‌گردد (`stale_corpus`) و هر دو مسیر (`kb_index`/`kb_search`) در `ai_events` ثبت می‌شوند. `search_kb` ایجنت دیگر بدنهٔ خالی چاپ نمی‌کند (`agent_tools._search_kb`). روی production ۵ تا chunk با `POST /api/admin/ai/stamp-knowledge` (یا `stamp_existing`) ‌برچسب خوردند: همه `local_hash/384`. ۳۴ تست جدید (`test_kb_retrieval` ×۱۷، `test_embeddings_fallback` ×۷).
+- **RAG فاز ۱ — باقی‌مانده:** تا B6 درست نشود هیچ embedding واقعی نداریم (کلید embedding معتبر لازم است؛ OpenRouter فعلاً ۴۰۱ می‌دهد). بعد از آن: ستون `vector` + HNSW روی Postgres (dialect-conditional — نباید DDL مربوط به `vector(…)` هرگز به SQLite برود؛ `schema_migrations.py` فقط SQLite است)، FTS (`tsvector`/FTS5) و ادغام hybrid، اسکریپت backfill مثل `scripts/reindex_crm.py`، و story embedding دسکتاپ (`router_client.llm_chat` هست، مسیر embeddings نیست). یک آبشار: دو chunk از یک سند آنبوردینگ متن یکسان دارند (قدیم `append` بدون dedupe) — فاز ۱ موقع reindex ادغامشان می‌کند.
 - **تست‌های قرمز از قبل**: `test_blog` ×۲ (`create_generates_persian_slug…`, `public_listing_only_returns_published_posts`) و `test_messages_threads` ×۱ (`only_leads_with_messages_are_returned`). در HEAD تمیز هم قرمز بودند؛ تا سبز نشوند «سوییتر سبز» معنایی ندارد.
 - **RAG/ایجنت**: ۲۵ ابزار در `agent_tools.py` است؛ هر capability جدید = یک ردیف جدول + یک handler. چیزی که در صفحه هست و در چت نیست: هنوز `top_sellers/top_operators/top_buyers` روی دادهٔ واقعی production تست نشده‌اند (سازمان واقعی فقط ۵ لید دارد).
 - **دسکتاپ**: هیچ artifact هرگز منتشر نشده (`/var/lib/bidar/releases` وجود ندارد → `/api/desktop/releases` خالی). build ویندوزی فقط روی کامپیوتر شخصی تو، بدون CI.
@@ -68,7 +71,8 @@
 
 ## ۶) وضعیت دیپلوی (مرجع)
 
-- D305 ابزار رجیستری چت، D306/D307 بَج یادآوری در UI، D308 push یادآوری به واتساپ با گارد «شمارهٔ خودت».
-- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۳۷ تست، فقط همان ۳ خطای شناخته‌شده.
+- D305 ابزار رجیستری چت، D306/D307 بَج یادآوری در UI، D308 push یادآوری به واتساپ با گارد «شمارهٔ خودت»،
+  D310 RAG فاز ۰، D311 cooldown مسیر embedding.
+- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۶۱ تست، فقط همان ۳ خطای شناخته‌شده.
 - `LICENCE_ENFORCED=false`، `REMINDER_PUSH` روشن، `reminder ticker started every 30s` در هر دو ورکر.
 - `/api/tasks/reminders/due` بدون توکن → ۴۰۱ (درسته).

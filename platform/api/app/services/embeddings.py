@@ -1,14 +1,25 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
+import time
 from typing import Any
 
 import httpx
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+
+logger = logging.getLogger("embeddings")
+
+# An unreachable embedding endpoint must not sit in the reply path: it used to cost a
+# 45s timeout per call and, on this server, ~5s per retrieval before falling back to the
+# local hash anyway. Fail once, then skip the network for a while.
+EMBED_TIMEOUT_SECONDS = 6.0
+EMBED_RETRY_AFTER = 900.0
+_down_until: dict[tuple[str, str], float] = {}
 
 
 def _tokenize(text: str) -> list[str]:
@@ -62,15 +73,26 @@ def chunk_text(content: str, size: int = 500) -> list[str]:
     return parts
 
 
+def embedding_endpoint_down(base_url: str, model: str) -> bool:
+    """True while a failed endpoint is on cooldown (see EMBED_RETRY_AFTER)."""
+    return time.monotonic() < _down_until.get(((base_url or "").rstrip("/"), model), 0.0)
+
+
+def reset_embedding_endpoint_state() -> None:
+    _down_until.clear()
+
+
 def _openai_embed(api_key: str, base_url: str, model: str, text: str) -> list[float]:
     url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/embeddings"
     payload = {"model": model, "input": (text or "")[:8000]}
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=EMBED_TIMEOUT_SECONDS) as client:
         resp = client.post(url, json=payload, headers=headers)
         resp.raise_for_status()
         data = resp.json()
     vec = data["data"][0]["embedding"]
+    if not vec:
+        raise ValueError("empty embedding")
     return [float(x) for x in vec]
 
 
@@ -115,10 +137,20 @@ def embed_crm_text(
             pass
 
     if not prefer_local and api_key:
-        try:
-            return _openai_embed(api_key, base_url, model, raw), f"openai:{model}"
-        except Exception:  # noqa: BLE001
-            pass
+        if embedding_endpoint_down(base_url, model):
+            logger.debug("embeddings on cooldown (%s/%s); using local hash", base_url, model)
+        else:
+            try:
+                return _openai_embed(api_key, base_url, model, raw), f"openai:{model}"
+            except Exception as exc:  # noqa: BLE001 - a bad key must not break an answer
+                _down_until[(base_url.rstrip("/"), model)] = time.monotonic() + EMBED_RETRY_AFTER
+                logger.warning(
+                    "embedding endpoint %s model=%s failed (%s); local hash for %ss",
+                    base_url,
+                    model,
+                    type(exc).__name__,
+                    int(EMBED_RETRY_AFTER),
+                )
 
     # Degraded local embedding — works offline; quality is lower for Persian semantics
     return embed_text(raw), "local_hash"
