@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models import RouterToken
+from app.services import licensing
 from app.services.otp import consume_otp, issue_otp
 from app.services.phone import normalize_phone_for_storage
 
@@ -198,3 +199,61 @@ def router_llm_chat(
         "provider": str(out.get("provider") or "router"),
         "model": str(out.get("model") or ""),
     }
+
+
+# ── desktop licences ──────────────────────────────────────────────────────────
+# The phone a licence binds to is always auth.phone — the number the OTP actually proved.
+# Taking it from the request body would let anyone bind a key they guessed to any owner.
+
+
+class LicenceActivateIn(BaseModel):
+    key: str = Field(min_length=6, max_length=40)
+    install_id: str = Field(min_length=4, max_length=64)
+    app_version: str = Field(default="", max_length=24)
+
+
+class LicenceTicketIn(BaseModel):
+    ticket: str = Field(min_length=16, max_length=4000)
+    install_id: str = Field(default="", max_length=64)
+
+
+@router.get("/licence/public-key")
+def router_licence_public_key():
+    """Public half of the signing pair, for bundling into the desktop payload."""
+    _hosted_only()
+    return {"ok": True, "alg": "RS256", "pem": licensing.public_pem()}
+
+
+@router.post("/licence/activate")
+def router_licence_activate(
+    body: LicenceActivateIn,
+    request: Request,
+    auth: RouterToken = Depends(get_router_auth),
+    db: Session = Depends(get_db),
+):
+    _rate_limit_ip(request)
+    return licensing.activate(db, key=body.key, phone=auth.phone, install_id=body.install_id)
+
+
+@router.post("/licence/validate")
+def router_licence_validate(
+    body: LicenceTicketIn,
+    request: Request,
+    auth: RouterToken = Depends(get_router_auth),
+    db: Session = Depends(get_db),
+):
+    """Re-issue a ticket, so a revoked or reassigned licence stops working once online."""
+    _rate_limit_ip(request)
+    return licensing.validate(db, ticket=body.ticket, install_id=body.install_id)
+
+
+@router.post("/licence/deactivate")
+def router_licence_deactivate(
+    body: LicenceTicketIn,
+    request: Request,
+    auth: RouterToken = Depends(get_router_auth),
+    db: Session = Depends(get_db),
+):
+    """Release this machine's slot; the licence stays bound to the same phone."""
+    _rate_limit_ip(request)
+    return licensing.deactivate(db, ticket=body.ticket, phone=auth.phone)

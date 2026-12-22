@@ -44,6 +44,14 @@ _BALE_CONNECTOR_KEY_FILE = _SECRET_DIR / "bale_connector_key"
 _WA_CREDS_KEY_FILE = _SECRET_DIR / "wa_creds_fernet_key"
 
 
+def secret_dir() -> Path:
+    """Where long-lived secrets live: the api_secrets volume on the server, the data dir on desktop.
+
+    Public because anything that needs a key file must not re-derive the edition branch.
+    """
+    return _SECRET_DIR
+
+
 def _default_database_url() -> str:
     """Stable SQLite path — same DB regardless of process working directory."""
     if _desktop_mode():
@@ -170,6 +178,9 @@ class Settings(BaseSettings):
     router_base_url: str = "https://bidar-app.ir/api"
     router_token_days: int = 365
     router_llm_daily_limit: int = 300
+    # How long a signed desktop licence ticket stays acceptable offline. Shorter means
+    # revocation bites faster; longer means a customer without internet keeps AI.
+    licence_ticket_days: int = 30
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends

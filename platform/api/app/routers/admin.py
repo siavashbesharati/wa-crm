@@ -27,6 +27,7 @@ from app.models import (
     AiPolicy,
     ChannelAccount,
     Lead,
+    Licence,
     MemberRole,
     Membership,
     Organization,
@@ -1367,3 +1368,112 @@ def admin_reply_ticket(
     db.add(ticket)
     db.commit()
     return {"ok": True}
+
+
+# ── Desktop licences ─────────────────────────────────────────────
+
+
+class LicenceIn(BaseModel):
+    holder: str = Field(default="", max_length=120)
+    plan: str = Field(default="scale", min_length=2, max_length=40)
+    months: int | None = Field(default=None, ge=1, le=120)
+    max_activations: int = Field(default=3, ge=1, le=20)
+    note: str = Field(default="", max_length=400)
+    # Left empty the server generates one; only set it to import a key you already sold.
+    key: str = Field(default="", max_length=40)
+
+
+class LicencePatchIn(BaseModel):
+    holder: str | None = Field(default=None, max_length=120)
+    plan: str | None = Field(default=None, min_length=2, max_length=40)
+    status: str | None = Field(default=None, pattern="^(active|revoked)$")
+    note: str | None = Field(default=None, max_length=400)
+    max_activations: int | None = Field(default=None, ge=1, le=20)
+    extend_days: int | None = Field(default=None, ge=1, le=3650)
+    reset_device: bool | None = None
+
+
+@router.get("/licences")
+def admin_list_licences(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services.licensing import row_out
+
+    rows = db.query(Licence).order_by(Licence.created_at.desc()).limit(500).all()
+    active = sum(1 for r in rows if r.status == "active")
+    return {
+        "ok": True,
+        "count": len(rows),
+        "active": active,
+        "revoked": sum(1 for r in rows if r.status == "revoked"),
+        "activated": sum(1 for r in rows if r.install_id),
+        "licences": [row_out(r, db) for r in rows],
+    }
+
+
+@router.post("/licences")
+def admin_create_licence(
+    body: LicenceIn,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services.licensing import issue, row_out
+
+    row = issue(
+        db,
+        holder=body.holder,
+        plan=body.plan,
+        months=body.months,
+        perpetual=body.months is None,
+        max_activations=body.max_activations,
+        note=body.note,
+        key=body.key,
+    )
+    return {"ok": True, "licence": row_out(row, db)}
+
+
+@router.patch("/licences/{licence_id}")
+def admin_patch_licence(
+    licence_id: str,
+    body: LicencePatchIn,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.plans import plan_exists
+    from app.services.licensing import row_out
+
+    row = db.get(Licence, licence_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="کلید پیدا نشد")
+    data = body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
+
+    if data.get("holder") is not None:
+        row.holder = str(data["holder"]).strip()[:120]
+    if data.get("note") is not None:
+        row.note = str(data["note"]).strip()[:400]
+    if data.get("max_activations") is not None:
+        row.max_activations = int(data["max_activations"])
+    if data.get("plan"):
+        slug = str(data["plan"]).strip().lower()
+        if not plan_exists(slug, db=db):
+            raise HTTPException(status_code=400, detail=f"پلن «{slug}» تعریف نشده است")
+        row.plan = slug
+    if data.get("extend_days"):
+        # Extending a perpetual key is a no-op on purpose — perpetual keys never expire.
+        base = row.expires_at or datetime.utcnow()
+        if row.expires_at:
+            row.expires_at = max(base, datetime.utcnow()) + timedelta(days=int(data["extend_days"]))
+    if data.get("status"):
+        row.status = str(data["status"])
+    if data.get("reset_device"):
+        # The old machine keeps working until its ticket ages out. Only a human can
+        # rewind the move budget — a client-side deactivate deliberately cannot.
+        if row.install_id:
+            row.install_id = ""
+        row.activations = 0
+    row.updated_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"ok": True, "licence": row_out(row, db)}

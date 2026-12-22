@@ -282,6 +282,35 @@ class RouterToken(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class Licence(Base):
+    """Desktop activation key, issued on the server and bound to one phone on first use.
+
+    The key is a credential the operator hands out, not a password: it is stored in
+    plain text so /super can re-read it. Guessing is prevented by its length, and by the
+    router's per-IP rate limit on the activate call.
+    """
+
+    __tablename__ = "licences"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    key: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    holder: Mapped[str] = mapped_column(String(120), default="")
+    plan: Mapped[str] = mapped_column(String(40), default="scale")
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active | revoked
+    # None = perpetual, so a one-time sale needs no renewal at all
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    install_id: Mapped[str] = mapped_column(String(64), default="")
+    max_activations: Mapped[int] = mapped_column(Integer, default=3)
+    activations: Mapped[int] = mapped_column(Integer, default=0)
+    llm_calls: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class ChannelAccount(Base):
     __tablename__ = "channel_accounts"
 
