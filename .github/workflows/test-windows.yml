@@ -1,0 +1,21 @@
+name: Quick Windows EXE Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Create dummy EXE
+        shell: pwsh
+        run: |
+          $code = 'using System; class Test { static void Main() { Console.WriteLine("GitHub Windows Runner OK"); } }'
+          Add-Type -TypeDefinition $code -OutputAssembly test.exe -OutputType ConsoleApplication
+          .\test.exe
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-exe
+          path: test.exe
