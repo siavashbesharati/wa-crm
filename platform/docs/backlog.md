@@ -1,0 +1,72 @@
+# بک‌لاگ و باگ‌های تأییدشده (Bidar)
+
+تاریخ: ۱۴۰۵-۱۰-۰۱ — سرور D308 (`release/desktop-bidar-no-browser`)
+
+شاهد هر ردیف یا کوئری روی `iranexpedia-db` است یا لاگ کانتینر؛ چیزی که فقط حدس است در بخش
+«نیاز به بررسی» آمده، نه در «تأییدشده».
+
+## ۱) باگ‌های تأییدشده — مسیر ارسال پیام
+
+| # | باگ | شاهد | شدت |
+|---|-----|------|-----|
+| B1 | **ارسال واتساپ روی سرور هرگز موفق نبوده.** تمام jobهای خروجی با `bad-request` در `assertSessions` (Baileys) fail می‌شوند. | `select sender_type,status,count(*) from outbound_jobs group by 1,2` → `ai/failed=2`, `system/failed=1`، هیچ `sent` نیست. لاگ `iranexpedia-wa`: `send failed … assertNodeErrorFree … messages-send.ts:265`. دو fail مربوط به ۱۳:۵۷ و **قبل** از دیپلوی امروز است. دریافت سالم است: همان ساعت ۵ پیام inbound. | blocker |
+| B2 | **پاسخ‌های ربات به مشتری نمی‌رسد.** همان مسیر B1 است: پاسخ AI هم `OutboundJob` می‌سازد، پس هر دو پاسخ `ai` ثبت‌شده fail شده‌اند. پنل این را به‌عنوان «پاسخ داده شد» نشان می‌دهد. | مثل B1 + `messages` ردیف outbound با `delivery_status='pending'` | blocker |
+| B3 | **وقتی job fail می‌شود، ردیف `Message` برای همیشه `pending` می‌ماند.** | `select count(*) from messages where direction='outbound' and delivery_status='pending' and created_at < now()-interval '10 min'` → ۲. در `routers/wa_connector.py:370 complete_job` فقط در حالت `ok` وضعیت را به‌روز می‌کند. | بالا |
+| B4 | **پیام‌های رسانه‌ای ورودی نادیده گرفته می‌شوند.** | لاگ: `Cannot derive from empty media key` در `downloadMediaMessage` ← `session.ts:313 processInbound`. یعنی عکس/فایل/ویس مشتری نه دانلود می‌شود نه ingest. | بالا |
+| B5 | **`executeInitQueries` تایم‌اوت می‌شود** (`fetchProps` → `Timed Out`). هم‌ریشهٔ B1 است: وضعیت سشن/پروتکل این pairing با سرور واتساپ هم‌خوان نیست. | لاگ `unexpected error in 'init queries'` در `iranexpedia-wa` | بالا |
+
+### راه‌حل پیشنهادی B1/B2/B5 (به این ترتیب)
+1. **جفت‌سازی مجدد** — در محصول هست: `POST /api/wa/accounts/{id}/pair/logout` (مالک/ادمین) هم `wa_auth_states` را پاک می‌کند هم `wa_jid` را؛ کانکتور بعدی QR تازه در حباب چت می‌دهد. نیاز به اسکن با گوشی دارد → کار تو.
+2. اگر ماند: **ارتقای Baileys**. نصب `@whiskeysockets/baileys 6.7.24`، آخرین `7.3.0`. الگوی «دریافت اوکی، ارسال bad-request» معمولاً همان شکستن پروتکل است. فقط build دوبارهٔ تصویر `wa-connector` روی سرور (بدون build ویندوزی).
+3. بعد از هر دو: **تست راند-تریپ واقعی** به یک شمارهٔ تستی خودت و بررسی `outbound_jobs.status='sent'`.
+
+### B3 را چطور درست کنم
+در `complete_job` وقتی `ok=false`، همان ردیف `Message` مرتبط را `delivery_status='failed'` + `error` کن و یک رویداد SSE بفرست؛ در `app/inbox` هم یک برچسب قرمز «ارسال نشد» کنار حباب.
+
+## ۲) شکاف طراحی / بدهی فنی (تأییدشده، ولی باگ نیست)
+
+| # | شکاف | شاهد |
+|---|------|------|
+| D1 | **هیچ مدل Notification‌ای نیست.** بَج «یادآوری» از روی `tasks.due_at` محاسبه می‌شود؛ هیچ رکورد «خوانده‌شد»، هیچ اعلان per-user، و هیچ تاریخچه‌ای نیست. `EventSource` در `platform/web` هیچ‌جا استفاده نمی‌شود (بَج با polling ۶۰ ثانیه‌ای کار می‌کند). | `components/ui/ReminderBell.tsx`، `grep -rn EventSource platform/web` → خالی |
+| D2 | **SSE فقط سراسری است** (`sse_hub.publish(account_id | org:{id})`) — کانالی برای یک کاربر خاص وجود ندارد، پس اعلان شخصی قابل‌مسیریابی نیست. | `app/services/sse_hub.py:44` |
+| D3 | **صف Redis `outbound_send` هیچ‌وقت dequeue نمی‌شود**؛ فقط بیدارکردن worker است. | `app/workers/runner.py:733-814` |
+| D4 | **`audit_events` صفر رکورد دارد** — هیچ جایی نمی‌نویسد. برای «چه کسی این پیام را فرستاد/لایسنس را لغو کرد» هیچ ردی نداریم. | `select count(*) from audit_events` → 0 |
+| D5 | **هیچ سقف ارسال/allowlist‌ای نیست.** تنها pacing، تاخیر تصادفی ۴ تا ۱۲ ثانیه در کانکتور است؛ نه سقف روزانه، نه شمارهٔ مسدود، نه ثبت تصمیم. | `wa-connector/src/outbound-worker.ts:11-21` |
+| D6 | **بله نمی‌تواند به خودِ اپراتور پیام بدهد**: آدرس خروجی بله peer id عددی است و کانکتور هرگز peer خودِ صاحب سشن را ثبت نمی‌کند، پس یادآوری روی بله عملاً ساختنی نیست. | `bale-connector/session.py:435-470`، `routers/bale_connector.py` |
+| D7 | **یادآوری فقط وقتی به واتساپ می‌رسد که شمارهٔ pairing == شمارهٔ اپراتور باشد** (گارد `_self_account`). اگر خط کسب‌وکار به شخص دیگری باشد، push بی‌صدا skip می‌شود و هیچ‌جا به کاربر گفته نمی‌شود. | `app/services/reminders.py self_account/push_reminder`، لاگ `push skipped: not self-paired` |
+| D8 | **دو ورکر uvicorn = دو ticker**. درست است چون `claim()` با `WHERE notified_at IS NULL` قفل می‌کند، ولی لاگ تکراری و بار دوبار‌خوانی دارد. | `docker logs iranexpedia-api` → دو خط `reminder ticker started` |
+| D9 | **رابط کاربری هیچ‌جا «ارسال نشد» را نشان نمی‌دهد** (ادامهٔ B3) و «چرا یادآوری arrived نشد» هم قابل‌مشاهده نیست (ادامهٔ D7). | — |
+
+## ۳) لغوشده بر اساس حکم جدید تو (۱۴۰۵-۱۰-۰۱)
+
+- **کلید لایسنس لازم نیست.** فاز C قبلی (صفحهٔ فعال‌سازی با key، bundle کردن public key در payload، امضای ticket) و فاز D (صدور کلید برای شماره‌ها، بکاپ `licence_sign_private.pem`) **از صف حذف شد**.
+- جایش: **اعتبار شمارهٔ موبایل باید هر ۳۰ دقیقه با سرور چک شود**؛ اگر نامعتبر بود، AI قطع و بنر نشان داده شود (ورود قفل نمی‌شود، داده فقط‌خوانده نمی‌شود).
+
+### T1 — چک ۳۰ دقیقه‌ای اعتبار شماره (جای لایسنس)
+- [ ] تعریف «معتبر» روی سرور (تنها تصمیم باز؛ بخش ۵ را ببین).
+- [ ] endpoint: `POST /api/router/session/check` (یا همان `/licence/validate` ساده‌شده) با بدنهٔ `{phone, install_id}` → `{valid, reason, server_time}`. پاسخ باید امضا/توکن‌محور نباشد؛ فقط وضعیت لحظه‌ای.
+- [ ] سمت دسکتاپ: تایمر ۳۰ دقیقه‌ای که `router_client.current_router_session()` را با سرور revalidate کند؛ سه حالت: valid → عادی، نامعتبر → قطع AI + بنر، سرور در دسترس نبود → **حالت فعلی را نگه دارد** (قطع در زمان قطعی اینترنت، چون standalone بودن اصل معماری است).
+- [ ] حذف `DESKTOP_PLAN = "scale"` از `app/services/local_identity.py:22` و وصل‌کردن plan به همان پاسخ سرور.
+- [ ] `guard_llm` (`routers/router.py:173`) باید به‌جای کلید، همان بررسی شماره را بکند؛ `licensing.py` (new_key/sign_ticket/decode_ticket/activate) مرده می‌شود → حذف، نه flag.
+- [ ] تست: revoke → در عرض ۳۰ دقیقه AI قطع؛ قطعی شبکه → AI روشن می‌ماند.
+
+## ۴) صف کار (غیر از باگ‌ها)
+
+- **RAG فاز ۰/۱** — بعد از T1، بزرگ‌ترین تکه: الگوهای (embedding) واقعی به‌جای مقدار پیش‌فرض، ستون pgvector + بازیابی کران‌مند SQL، FTS، آبشار حذف سند، تلمتری. تا این نشود جستجوی دانش عملاً بی‌اثر است (`KnowledgeChunk.embedding` آرایهٔ JSON خالی است).
+- **تست‌های قرمز از قبل**: `test_blog` ×۲ (`create_generates_persian_slug…`, `public_listing_only_returns_published_posts`) و `test_messages_threads` ×۱ (`only_leads_with_messages_are_returned`). در HEAD تمیز هم قرمز بودند؛ تا سبز نشوند «سوییتر سبز» معنایی ندارد.
+- **RAG/ایجنت**: ۲۵ ابزار در `agent_tools.py` است؛ هر capability جدید = یک ردیف جدول + یک handler. چیزی که در صفحه هست و در چت نیست: هنوز `top_sellers/top_operators/top_buyers` روی دادهٔ واقعی production تست نشده‌اند (سازمان واقعی فقط ۵ لید دارد).
+- **دسکتاپ**: هیچ artifact هرگز منتشر نشده (`/var/lib/bidar/releases` وجود ندارد → `/api/desktop/releases` خالی). build ویندوزی فقط روی کامپیوتر شخصی تو، بدون CI.
+- **§۸ پلن سنجاقی** (`/root/.qoder/plans/pale-brook-chub.md`) — چهار بررسی فقط-مرتب: اسکن واقعی QR، رفت‌وبرگشت ذیل، مسیر ۴۲۹، کاربر غیر-مالک.
+
+## ۵) تصمیم‌های باز (منتظر تو)
+
+1. **«شماره معتبر» یعنی چه؟** (الف) شماره در جدول `licences` با `status='active'` باشد — یعنی تو در `/super` شماره را allowlist می‌کنی، بدون key؛ (ب) سازمانِ آن شماره اشتراک فعال/پرداخت‌شده داشته باشد؛ (ج) هر حساب کاربری که OTP‌اش موفق بوده معتبر است و فقط حالت «مسدودشده» نامعتبر است.
+2. **واتساپ روی دسکتاپ**: گزینهٔ A (باندل node.exe برای Baileys) یا B (ارسال از طریق `/api/router/send` روی سرور).
+3. **اولویت**: B1 (واتساپ) یا T1 (چک ۳۰ دقیقه‌ای) یا RAG؟
+
+## ۶) وضعیت دیپلوی (مرجع)
+
+- D305 ابزار رجیستری چت، D306/D307 بَج یادآوری در UI، D308 push یادآوری به واتساپ با گارد «شمارهٔ خودت».
+- `npx tsc --noEmit` پاک؛ `python -m unittest discover -s tests` → ۱۳۷ تست، فقط همان ۳ خطای شناخته‌شده.
+- `LICENCE_ENFORCED=false`، `REMINDER_PUSH` روشن، `reminder ticker started every 30s` در هر دو ورکر.
+- `/api/tasks/reminders/due` بدون توکن → ۴۰۱ (درسته).
