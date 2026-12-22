@@ -25,14 +25,14 @@ import {
   IconWiki
 } from "@/components/ui/Icons";
 
-/** Order matches RTL visual: میز کار | وظایف | مربی | صندوق ورودی (+ بیشتر) */
+/** Order matches RTL visual: میز کار | وظایف | ایجنت | صندوق ورودی (+ بیشتر) */
 export const PRIMARY_TABS = [
   { href: "/home", label: "میز کار", Icon: IconHome, featured: false },
   { href: "/tasks/list", label: "وظایف", Icon: IconTasks, featured: false },
   {
     href: "/ai-coach",
-    label: "مربی",
-    ariaLabel: "مربی هوش مصنوعی",
+    label: "ایجنت",
+    ariaLabel: "ایجنت هوش مصنوعی",
     Icon: IconSpark,
     featured: true
   },

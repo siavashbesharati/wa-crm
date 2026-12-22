@@ -484,7 +484,7 @@ export default function AiSettingsPage() {
               <div className="hint" style={{ margin: "4px 0 8px" }}>
                 مثلاً «مشاور فروش تورهای خارجی» — با ذخیره، بلافاصله روی پاسخ‌های بعدی اعمال
                 می‌شود. پیکربندی سریع:{" "}
-                <Link href="/ai-coach">پیکربندی با مربی هوش مصنوعی</Link>
+                <Link href="/ai-coach">پیکربندی با ایجنت هوش مصنوعی</Link>
               </div>
               <input
                 value={policy.agent_role || ""}

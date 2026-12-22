@@ -122,7 +122,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
           "/team": "تیم",
           "/knowledge": "دانش AI",
           "/ai-settings": "تنظیمات AI",
-          "/ai-coach": "مربی هوش مصنوعی",
+          "/ai-coach": "ایجنت هوش مصنوعی",
           "/billing": "اشتراک و پرداخت",
           "/support": "پشتیبانی"
         };

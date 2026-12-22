@@ -1,4 +1,4 @@
-"""مربی هوش مصنوعی — per-org business coach (wizard prompts + internal chat)."""
+"""ایجنت هوش مصنوعی — per-org business coach (wizard prompts + internal chat)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from app.services.ai_reply import generate_llm_text, get_org_ai_settings, retrie
 
 COACH_HISTORY_LIMIT = 50
 COACH_CONTEXT_MSG_CHARS = 600
-COACH_NAME = "مربی هوش مصنوعی"
+COACH_NAME = "ایجنت هوش مصنوعی"
 
 # Floating mascot thresholds
 EXHAUST_OPEN_TASKS = 8
@@ -45,7 +45,7 @@ TONE_HINTS = {
 
 def coach_system_prompt() -> str:
     return (
-        f"تو «{COACH_NAME}» هستی — مربی و عامل داخلی "
+        f"تو «{COACH_NAME}» هستی — ایجنت و عامل داخلی "
         "فقط برای تیم همین کسب‌وکار. "
         "هرگز داده سازمان دیگر را حدس نزن یا قاطی نکن. "
         "فقط به تیم داخلی مشاوره بده؛ پیام واتساپ/دیوار نفرست مگر سیستم صریحاً پیش‌نویس بخواهد. "
@@ -186,7 +186,7 @@ def build_org_context(db: Session, org: Organization, profile: OrgCoachProfile |
         f"نام سازمان: {org.name}",
         f"پلن: {getattr(org, 'plan', '')}",
         "",
-        "### پروفایل مربی هوش مصنوعی",
+        "### پروفایل ایجنت هوش مصنوعی",
         f"حوزه: {pdata.get('niche') or '—'}",
         f"مخاطب: {pdata.get('audience') or '—'}",
         f"لحن: {pdata.get('tone') or '—'}",
@@ -430,7 +430,7 @@ def run_coach_turn(
     system = coach_system_prompt()
     user_prompt = (
         f"{ctx}{analytics_bits}{crm_bits}{kb_bits}{agent_bits}\n\n"
-        f"### تاریخچه گفتگوی مربی\n"
+        f"### تاریخچه گفتگوی ایجنت\n"
         f"{chr(10).join(hist_lines) if hist_lines else '(خالی)'}\n\n"
         f"### سوال کاربر تیم\n{text}\n\n"
         f"پاسخ {COACH_NAME} را فقط با Markdown معتبر بنویس "

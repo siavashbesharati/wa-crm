@@ -112,7 +112,7 @@ def maybe_run_coach_tools(
     report = oa.format_analytics_report(results)
     if not report:
         return ""
-    return "### ابزارهای ساخت‌یافته مربی\n" + report.replace("### گزارش تحلیلی (SQL)\n", "")
+    return "### ابزارهای ساخت‌یافته ایجنت\n" + report.replace("### گزارش تحلیلی (SQL)\n", "")
 
 
 def run_tool(

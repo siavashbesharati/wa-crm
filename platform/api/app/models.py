@@ -627,7 +627,7 @@ class AiPolicy(Base):
 
 
 class OrgCoachProfile(Base):
-    """Per-org «مربی هوش مصنوعی» business profile from the onboarding wizard."""
+    """Per-org «ایجنت هوش مصنوعی» business profile from the onboarding wizard."""
 
     __tablename__ = "org_coach_profiles"
 
@@ -645,7 +645,7 @@ class OrgCoachProfile(Base):
 
 
 class CoachMessage(Base):
-    """Internal coach chat thread (team ↔ مربی هوش مصنوعی), never sent to WhatsApp."""
+    """Internal coach chat thread (team ↔ ایجنت هوش مصنوعی), never sent to WhatsApp."""
 
     __tablename__ = "coach_messages"
 

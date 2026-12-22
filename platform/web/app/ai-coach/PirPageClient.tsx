@@ -379,7 +379,7 @@ export default function PirPageClient() {
 
   if (loading) {
     return (
-      <Shell title={PASHMAK_NAME} sub="مربی هوشمند کسب‌وکار" hideTopBar fullBleed>
+      <Shell title={PASHMAK_NAME} sub="ایجنت هوشمند کسب‌وکار" hideTopBar fullBleed>
         <PageLoading variant="list" />
       </Shell>
     );
@@ -395,7 +395,7 @@ export default function PirPageClient() {
               <p className="pir-brand">{PASHMAK_NAME}</p>
             </div>
             <p className="pir-lead">
-              پروفایل کسب‌وکارتان را بسازید تا دستور AI مشتری نوشته شود؛ سپس گفتگوهای مربی مثل
+              پروفایل کسب‌وکارتان را بسازید تا دستور AI مشتری نوشته شود؛ سپس گفتگوهای ایجنت مثل
               واتساپ اینجا می‌مانند.
             </p>
             {profile.wizard_completed ? (
@@ -575,7 +575,7 @@ export default function PirPageClient() {
   return (
     <Shell
       title={PASHMAK_NAME}
-      sub="گفتگوهای مربی"
+      sub="گفتگوهای ایجنت"
       hideTabBar={!!activeId}
       fullBleed
       hideTopBar
@@ -833,7 +833,7 @@ export default function PirPageClient() {
             <CoachAvatar size={72} />
             <div>
               <strong>{PASHMAK_NAME}</strong>
-              <p>مربی هوشمند داخلی — فقط برای تیم شما، نه مشتری.</p>
+              <p>ایجنت هوشمند داخلی — فقط برای تیم شما، نه مشتری.</p>
             </div>
           </div>
           <dl className="pir-info-facts">

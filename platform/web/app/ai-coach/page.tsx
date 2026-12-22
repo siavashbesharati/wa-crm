@@ -10,7 +10,7 @@ export default function Page() {
   return (
     <Suspense
       fallback={
-        <Shell title={PASHMAK_NAME} sub="مربی هوشمند کسب‌وکار">
+        <Shell title={PASHMAK_NAME} sub="ایجنت هوشمند کسب‌وکار">
           <PageLoading />
         </Shell>
       }

@@ -75,7 +75,7 @@ const NAV_GROUPS: {
   {
     label: "هوش مصنوعی",
     items: [
-      { href: "/ai-coach", label: "مربی هوش مصنوعی", Icon: IconSpark },
+      { href: "/ai-coach", label: "ایجنت هوش مصنوعی", Icon: IconSpark },
       { href: "/knowledge", label: "ویکی", Icon: IconWiki },
       { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings }
     ]
