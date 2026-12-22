@@ -74,7 +74,13 @@ async def lifespan(_app: FastAPI):
         sse_hub.bind_loop()
     except RuntimeError:
         pass
-    yield
+    from app.services import reminder_loop
+
+    reminder_loop.start()
+    try:
+        yield
+    finally:
+        reminder_loop.stop()
 
 
 app = FastAPI(
@@ -338,6 +344,9 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE payments ADD COLUMN raw_callback TEXT DEFAULT ''"))
     if "tasks" in tables:
         cols = {c["name"] for c in insp.get_columns("tasks")}
+        if "notified_at" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE tasks ADD COLUMN notified_at {stamp_type}"))
         if "board_order" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN board_order INTEGER DEFAULT 0"))

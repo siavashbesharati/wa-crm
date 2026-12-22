@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     # Hosted AI gate. Off by default so installs made before licences exist keep working;
     # flip it only after every live phone has been issued a key.
     licence_enforced: bool = False
+    # Chat reminders are checked in-process (app/services/reminder_loop.py), on both editions.
+    reminders_enabled: bool = True
+    reminder_tick_seconds: int = 30
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends

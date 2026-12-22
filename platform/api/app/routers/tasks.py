@@ -426,6 +426,14 @@ def _set_status(db: Session, auth: AuthContext, task_id: str, status: TaskStatus
     return task
 
 
+@router.get("/reminders/due")
+def reminders_due(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    """Badge feed: what is due now, plus the rest of the week."""
+    from app.services.reminders import summary
+
+    return summary(db, org_id=auth.org.id)
+
+
 @router.get("/{task_id}", response_model=TaskDetailOut)
 def get_task(task_id: str, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     task = _get_task(db, auth, task_id)

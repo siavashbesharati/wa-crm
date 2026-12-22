@@ -10,7 +10,7 @@ import { LeadModal } from "@/components/crm/LeadModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
 import { api } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
-import { formatJalali } from "@/lib/jalali";
+import { formatJalali, formatJalaliDue } from "@/lib/jalali";
 import {
   TASK_STATUS_LABELS,
   setupTaskHref,
@@ -416,7 +416,7 @@ export default function HomePage() {
                           {lead ? <Badge tone="accent">{lead.name}</Badge> : null}
                         </div>
                         {t.due_at ? (
-                          <span className="hint">{formatJalali(t.due_at)}</span>
+                          <span className="hint">{formatJalaliDue(t.due_at)}</span>
                         ) : null}
                         {t.message ? (
                           <span className="hint dash-today-msg">{t.message}</span>

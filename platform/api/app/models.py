@@ -500,6 +500,8 @@ class Task(Base):
     assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set when the scheduler has already surfaced this due time, so a tick cannot fire it twice.
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.open)
     board_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | ai | system

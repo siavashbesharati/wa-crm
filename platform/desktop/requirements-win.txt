@@ -26,3 +26,5 @@ pydantic-settings>=2.9.0
 python-jose[cryptography]>=3.4.0
 httpx>=0.28.0
 requests>=2.32.0
+# pure-python, py3-none-any wheel — safe for --only-binary=:all:
+jdatetime>=5.0.0

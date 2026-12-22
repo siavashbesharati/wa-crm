@@ -117,6 +117,24 @@ export function jalaliToIso(jy: number, jm: number, jd: number): string {
   return `${gy}-${pad(gm)}-${pad(gd)}T12:00:00`;
 }
 
+/**
+ * due_at is written naive-UTC by the API, but `new Date("2026-07-15T04:30:00")` is parsed as
+ * browser-local. Appending Z is what makes a reminder for «ساعت ۸» show 08:00 and not 04:30.
+ */
+export function parseAsUtc(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const withZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`;
+  const d = new Date(withZone);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatJalaliDue(iso: string | null | undefined): string {
+  const d = parseAsUtc(iso);
+  if (!d) return "";
+  const [jy, jm, jd] = gregorianToJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  return `${jd} ${PERSIAN_MONTHS[jm - 1]} ${jy} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function formatJalali(iso: string | null | undefined): string {
   const parts = isoToJalali(iso);
   if (!parts) return "";

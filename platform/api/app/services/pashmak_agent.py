@@ -54,6 +54,7 @@ ACTION_ASSIGN = "assign_lead"
 ACTION_SET_STAGE = "set_stage"
 ACTION_DRAFT = "draft_followup"
 ACTION_PAUSE_BOT = "pause_bot"
+ACTION_REMIND = "remind"
 
 AGENT_ACTIONS = frozenset(
     {
@@ -63,7 +64,20 @@ AGENT_ACTIONS = frozenset(
         ACTION_SET_STAGE,
         ACTION_DRAFT,
         ACTION_PAUSE_BOT,
+        ACTION_REMIND,
     }
+)
+
+
+REMIND_KEYS = (
+    "یادم بیار",
+    "یادم بیانداز",
+    "یادم بنداز",
+    "یاد اوری",
+    "یادآوری",
+    "فراموش نکن",
+    "نباید فراموش",
+    "remind me",
 )
 
 
@@ -252,6 +266,35 @@ def format_brief_report(brief: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def create_reminder_from_message(
+    db: Session,
+    *,
+    org_id: str,
+    message: str,
+    user_id: str | None = None,
+    now: datetime | None = None,
+) -> str:
+    from app.services.jalali import jalali_stamp, resolve_datetime_fa
+    from app.services.reminders import create_reminder
+
+    due = resolve_datetime_fa(message, now=now)
+    if due is None:
+        return (
+            "- یادآوری: زمانی نفهمیدم. «فردا ساعت ۸ صبح» یا «۲ ساعت دیگه» بنویس تا ثبتش کنم."
+        )
+    lead = _pick_lead(db, org_id, message)
+    task = create_reminder(
+        db,
+        org_id=org_id,
+        text=message,
+        due_at=due,
+        user_id=user_id,
+        lead_id=lead.id if lead else None,
+    )
+    logger.info("pashmak remind org=%s task=%s due=%s", org_id, task.id, due)
+    return f"- یادآوری: ثبت شد · {jalali_stamp(due)} · {task.title}"
+
+
 def create_followup_task(
     db: Session,
     *,
@@ -430,6 +473,11 @@ def detect_agent_actions(message: str) -> list[str]:
     if any(k in text for k in ("ربات را متوقف", "توقف ربات", "pause bot", "ربات رو قطع")):
         found.append(ACTION_PAUSE_BOT)
 
+    # "یادم بیار" is about the operator's own day, not a CRM record, so it must not be
+    # collapsed into create_task (which demands a lead).
+    if any(k in text for k in REMIND_KEYS):
+        found.append(ACTION_REMIND)
+
     return found[:2]
 
 
@@ -516,6 +564,10 @@ def run_agent_for_message(
         if action == ACTION_BRIEF:
             brief = build_morning_brief(db, oid)
             blocks.append(format_brief_report(brief))
+            continue
+
+        if action == ACTION_REMIND:
+            blocks.append(create_reminder_from_message(db, org_id=oid, message=message, user_id=user_id))
             continue
 
         lead = _pick_lead(db, oid, message)
