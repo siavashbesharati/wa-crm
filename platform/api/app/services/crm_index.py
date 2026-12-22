@@ -23,6 +23,7 @@ from app.models import (
     TaskStatus,
     User,
 )
+from app.services import kb_lexical
 from app.services.embeddings import content_sha1, cosine, embed_crm_text
 
 logger = logging.getLogger("crm_index")
@@ -479,7 +480,11 @@ def retrieve_crm_context(
         if score >= 0.02:
             scored.append((row, float(score)))
     scored.sort(key=lambda x: -x[1])
-    return scored[: max(1, min(int(k or 6), 20))]
+    limit = max(1, min(int(k or 6), 20))
+    # Same fusion the knowledge base uses: the coach is asked about a lead by name, and a
+    # hashing vector is not reliable enough to be the only thing that decides what it reads.
+    hits, _stats = kb_lexical.fuse(scored, kb_lexical.rank(rows, q, k=max(1, len(rows))), k=limit)
+    return hits
 
 
 def format_crm_hits(hits: list[tuple[CrmIndexChunk, float]]) -> str:

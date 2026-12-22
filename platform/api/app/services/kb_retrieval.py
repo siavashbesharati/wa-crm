@@ -314,30 +314,9 @@ def _ann_hits(db: Session, org_id: str, qv: list[float], *, floor: float, k: int
 
 
 def _fuse(rows: list, query: str, vec_hits: list, *, k: int) -> tuple[list, dict[str, int]]:
-    """Let the words a cosine missed still reach the prompt, without overrating them.
-
-    A chunk needs either score to be a candidate; having both is a bonus, never a penalty:
-    `vec + W_LEX*lex*(1-vec)` keeps a pure semantic hit at its own number and lifts a
-    half-matching one, while a word-only hit caps at W_LEX and so stays below any decent
-    semantic hit. Both ends of that formula are what the tests and the operator see.
-    """
+    """Word pass over the same scanned rows, then the shared fusion (see kb_lexical.fuse)."""
     lex_all = kb_lexical.rank(rows, query, k=max(1, len(rows)))
-    if not lex_all:
-        return vec_hits, {"matched": 0, "promoted": 0}
-    by_id = {chunk.id: value for chunk, value in lex_all}
-    out = [
-        (chunk, round(vec + kb_lexical.W_LEX * by_id.get(chunk.id, 0.0) * (1.0 - vec), 4))
-        for chunk, vec in vec_hits
-    ]
-    seen = {chunk.id for chunk, _ in vec_hits}
-    promoted = 0
-    for chunk, lex in lex_all[: max(1, int(k))]:
-        if chunk.id in seen:
-            continue
-        out.append((chunk, round(kb_lexical.W_LEX * lex, 4)))
-        promoted += 1
-    out.sort(key=lambda pair: pair[1], reverse=True)
-    return out[: max(1, int(k))], {"matched": len(lex_all), "promoted": promoted}
+    return kb_lexical.fuse(vec_hits, lex_all, k=k)
 
 
 def retrieve(db: Session, org_id: str, query: str, *, k: int = 4) -> list[tuple[Any, float]]:

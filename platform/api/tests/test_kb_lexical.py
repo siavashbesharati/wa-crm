@@ -81,5 +81,41 @@ class TestLexicalRank(unittest.TestCase):
         self.assertEqual(kb_lexical.rank([], "گارانتی"), [])
 
 
+class TestFuse(unittest.TestCase):
+    class Chunk:
+        def __init__(self, cid, content=""):
+            self.id, self.content = cid, content
+
+    def fused(self, vec, lex, k=4):
+        return kb_lexical.fuse(vec, lex, k=k)
+
+    def test_a_semantic_hit_is_left_at_its_own_score(self):
+        a = self.Chunk("a")
+        hits, stats = self.fused([(a, 0.62)], [])
+        self.assertEqual(hits, [(a, 0.62)])
+        self.assertEqual(stats["matched"], 0)
+
+    def test_a_word_only_hit_caps_below_a_decent_semantic_one(self):
+        a, b = self.Chunk("a"), self.Chunk("b")
+        hits, stats = self.fused([(a, 0.55)], [(b, 1.0)])
+        self.assertEqual([chunk.id for chunk, _ in hits], ["a", "b"])
+        self.assertEqual(hits[1][1], kb_lexical.W_LEX)
+        self.assertEqual(stats["promoted"], 1)
+
+    def test_agreement_lifts_without_ever_lowering(self):
+        a = self.Chunk("a")
+        hits, _stats = self.fused([(a, 0.5)], [(a, 1.0)])
+        self.assertGreater(hits[0][1], 0.5)
+        self.assertLessEqual(hits[0][1], 1.0)
+        hits, _stats = self.fused([(a, 1.0)], [(a, 1.0)])
+        self.assertEqual(hits[0][1], 1.0)
+
+    def test_k_limits_who_may_push_in(self):
+        chunks = [self.Chunk(str(i)) for i in range(5)]
+        _hits, stats = self.fused([], [(c, 0.9) for c in chunks], k=2)
+        self.assertEqual(stats["promoted"], 2)
+        self.assertEqual(stats["matched"], 5)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

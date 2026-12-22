@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -54,7 +55,7 @@ class FakeClient:
         return FakeClient.reply
 
 
-class TestEmbeddingFallback(unittest.TestCase):
+class EndpointFixture(unittest.TestCase):
     def setUp(self):
         embeddings.reset_embedding_endpoint_state()
         FakeClient.calls = []
@@ -72,6 +73,8 @@ class TestEmbeddingFallback(unittest.TestCase):
         with patch.object(embeddings, "get_settings", return_value=CFG):
             return embeddings.embed_crm_text(None, text)
 
+
+class TestEmbeddingFallback(EndpointFixture):
     def test_a_working_endpoint_returns_model_vectors(self):
         vector, provider = self._embed()
         self.assertEqual(provider, "openai:text-embedding-3-small")
@@ -127,6 +130,51 @@ class TestEmbeddingFallback(unittest.TestCase):
         self._embed()
         self.assertIsNotNone(FakeClient.last_timeout)
         self.assertLessEqual(FakeClient.last_timeout, 10.0)
+
+
+class TestProbe(EndpointFixture):
+    """What embedding_keeper.warm() relies on: one call, then the cooldown holds."""
+
+    def _warm(self):
+        with patch.object(embeddings, "get_settings", return_value=CFG):
+            return embeddings.warm(None)
+
+    def test_a_probe_opens_the_cooldown_so_the_next_query_skips_the_network(self):
+        FakeClient.reply = FakeResponse({"error": "User not found."}, status=401)
+        out = self._warm()
+        self.assertEqual(out["provider"], "local_hash")
+        self.assertEqual(len(FakeClient.calls), 1)
+        self.assertEqual(embeddings.pending_cooldowns(), [])
+
+        _vector, provider = self._embed()
+        self.assertEqual(provider, "local_hash")
+        self.assertEqual(len(FakeClient.calls), 1)
+
+    def test_a_working_endpoint_reports_the_model(self):
+        self.assertEqual(self._warm()["provider"], "openai:text-embedding-3-small")
+        self.assertEqual(embeddings.pending_cooldowns(), [])
+
+    def test_an_expired_cooldown_is_listed_as_pending(self):
+        FakeClient.reply = FakeResponse({"error": "boom"}, status=500)
+        self._warm()
+        embeddings._down_until[(CFG.openai_base_url, CFG.crm_embedding_model)] = (
+            time.monotonic() - 1.0
+        )
+        self.assertEqual(
+            embeddings.pending_cooldowns(), [(CFG.openai_base_url, CFG.crm_embedding_model)]
+        )
+        self._warm()
+        self.assertEqual(len(FakeClient.calls), 2)  # retried, and cold again
+
+    def test_without_a_key_the_probe_costs_nothing(self):
+        with patch.object(
+            embeddings,
+            "get_settings",
+            return_value=SimpleNamespace(**{**CFG.__dict__, "openai_api_key": ""}),
+        ):
+            out = embeddings.warm(None)
+        self.assertEqual(out["provider"], "local_hash")
+        self.assertEqual(FakeClient.calls, [])
 
 
 if __name__ == "__main__":  # pragma: no cover

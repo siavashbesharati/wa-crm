@@ -19,6 +19,7 @@ logger = logging.getLogger("embeddings")
 # local hash anyway. Fail once, then skip the network for a while.
 EMBED_TIMEOUT_SECONDS = 6.0
 EMBED_RETRY_AFTER = 900.0
+PROBE_TEXT = "bidar"
 _down_until: dict[tuple[str, str], float] = {}
 
 
@@ -76,6 +77,29 @@ def chunk_text(content: str, size: int = 500) -> list[str]:
 def embedding_endpoint_down(base_url: str, model: str) -> bool:
     """True while a failed endpoint is on cooldown (see EMBED_RETRY_AFTER)."""
     return time.monotonic() < _down_until.get(((base_url or "").rstrip("/"), model), 0.0)
+
+
+def pending_cooldowns() -> list[tuple[str, str]]:
+    """Endpoints whose cooldown has run out: the next real query would wait for them."""
+    now = time.monotonic()
+    return [key for key, until in list(_down_until.items()) if until <= now]
+
+
+def warm(db: object | None = None) -> dict:
+    """Ask the embedding endpoint so a customer never pays for the answer.
+
+    A broken key (B6) costs up to EMBED_TIMEOUT_SECONDS on the first query after every
+    cooldown window. Nothing about the reply path improves by that query being the one to
+    discover the endpoint is still down, so a thread asks it instead — once at boot, then
+    only while an expired cooldown is waiting.
+    """
+    started = time.perf_counter()
+    provider = "error"
+    try:
+        _vector, provider = embed_crm_text(db, PROBE_TEXT)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001 - a probe is best-effort by definition
+        logger.warning("embedding probe failed: %s", type(exc).__name__)
+    return {"provider": provider, "ms": round((time.perf_counter() - started) * 1000, 1)}
 
 
 def reset_embedding_endpoint_state() -> None:

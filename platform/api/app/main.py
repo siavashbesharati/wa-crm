@@ -74,13 +74,15 @@ async def lifespan(_app: FastAPI):
         sse_hub.bind_loop()
     except RuntimeError:
         pass
-    from app.services import reminder_loop
+    from app.services import embedding_keeper, reminder_loop
 
     reminder_loop.start()
+    embedding_keeper.start()
     try:
         yield
     finally:
         reminder_loop.stop()
+        embedding_keeper.stop()
 
 
 app = FastAPI(
