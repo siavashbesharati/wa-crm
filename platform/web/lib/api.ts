@@ -180,7 +180,7 @@ function redirectToLogin(platform: boolean) {
     }
     return;
   }
-  if (!path.startsWith("/login") && !path.startsWith("/onboarding")) {
+  if (!path.startsWith("/login")) {
     window.location.href = "/login";
   }
 }
