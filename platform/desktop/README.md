@@ -16,8 +16,9 @@ Turn this checkout into something a customer runs without installing Python, Nod
 
 ## Publishing (manual — there is no CI)
 
-GitHub is the source repository only: `.github/workflows` was deleted and the former
-`platform/desktop/ci/` release tooling is gone with it. PyInstaller cannot cross-compile, so the
+GitHub is the source repository only — the former `platform/desktop/ci/` release tooling is gone,
+and the sole workflow in `.github/workflows/` is `test-windows.yml`, a manual probe that compiles a
+throwaway exe to check the Windows runner. PyInstaller cannot cross-compile, so the
 `.exe` has to be built on a Windows machine — a personal Windows PC *is* now part of the release
 path, which used to be forbidden.
 
