@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import KnowledgeChunk, KnowledgeDoc
+from app.services import kb_lexical
 from app.services.embeddings import (
     chunk_text,
     cosine,
@@ -119,9 +120,24 @@ def index_doc(
 
 
 def append_chunk(db: Session, *, org_id: str, doc_id: str, text: str, commit: bool = False) -> None:
-    """One chunk for the onboarding answers, with the same provenance as a document."""
+    """One chunk for the onboarding answers, with the same provenance as a document.
+
+    Twice the same answer is twice the same weight in the ranking, so a repeat is dropped
+    rather than deduped later: onboarding appends as the operator answers, and an edited
+    answer gets appended again before the doc is reindexed.
+    """
     body = (text or "").strip()
     if not body:
+        return
+    if (
+        db.query(KnowledgeChunk.id)
+        .filter(
+            KnowledgeChunk.org_id == org_id,
+            KnowledgeChunk.doc_id == doc_id,
+            KnowledgeChunk.content == body,
+        )
+        .first()
+    ):
         return
     vector, provider = embed_for_kb(db, org_id, body)
     db.add(
@@ -142,7 +158,11 @@ def append_chunk(db: Session, *, org_id: str, doc_id: str, text: str, commit: bo
 def search(
     db: Session, org_id: str, query: str, *, k: int = 4, record: bool = True
 ) -> tuple[list[tuple[Any, float]], dict[str, Any]]:
-    """Top-k chunks plus the numbers behind the decision. Prefer Pinecone when configured."""
+    """Top-k chunks plus the numbers behind the decision. Prefer Pinecone when configured.
+
+    Cosine decides the order, exact words decide who is allowed in and get a bonus — a
+    hashing vector forgets «گارانتی» often enough that words alone carry the answer.
+    """
     from types import SimpleNamespace
 
     from app.services import pinecone_kb
@@ -194,6 +214,7 @@ def search(
         qv, provider = embed_text(query), "local_hash"
         floor = min_score_for(provider, len(qv))
         hits, mismatched = _rank(rows, qv, floor=floor, k=k)
+    hits, lex = _fuse(rows, query, hits, k=k)
 
     meta = {
         "engine": "local",
@@ -206,6 +227,8 @@ def search(
         "hits": len(hits),
         "top": round(float(hits[0][1]), 4) if hits else 0.0,
         "floor": floor,
+        "lexical": lex["matched"],
+        "promoted": lex["promoted"],
         "ms": round((time.perf_counter() - started) * 1000, 1),
     }
     if stale:
@@ -240,6 +263,33 @@ def _rank(rows: list, qv: list[float], *, floor: float, k: int) -> tuple[list, i
         scored.append((chunk, cosine(qv, vector)))
     scored.sort(key=lambda pair: pair[1], reverse=True)
     return [pair for pair in scored[: max(1, int(k))] if pair[1] >= floor], mismatched
+
+
+def _fuse(rows: list, query: str, vec_hits: list, *, k: int) -> tuple[list, dict[str, int]]:
+    """Let the words a cosine missed still reach the prompt, without overrating them.
+
+    A chunk needs either score to be a candidate; having both is a bonus, never a penalty:
+    `vec + W_LEX*lex*(1-vec)` keeps a pure semantic hit at its own number and lifts a
+    half-matching one, while a word-only hit caps at W_LEX and so stays below any decent
+    semantic hit. Both ends of that formula are what the tests and the operator see.
+    """
+    lex_all = kb_lexical.rank(rows, query, k=max(1, len(rows)))
+    if not lex_all:
+        return vec_hits, {"matched": 0, "promoted": 0}
+    by_id = {chunk.id: value for chunk, value in lex_all}
+    out = [
+        (chunk, round(vec + kb_lexical.W_LEX * by_id.get(chunk.id, 0.0) * (1.0 - vec), 4))
+        for chunk, vec in vec_hits
+    ]
+    seen = {chunk.id for chunk, _ in vec_hits}
+    promoted = 0
+    for chunk, lex in lex_all[: max(1, int(k))]:
+        if chunk.id in seen:
+            continue
+        out.append((chunk, round(kb_lexical.W_LEX * lex, 4)))
+        promoted += 1
+    out.sort(key=lambda pair: pair[1], reverse=True)
+    return out[: max(1, int(k))], {"matched": len(lex_all), "promoted": promoted}
 
 
 def retrieve(db: Session, org_id: str, query: str, *, k: int = 4) -> list[tuple[Any, float]]:

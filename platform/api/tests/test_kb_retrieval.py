@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import AiEvent, KnowledgeChunk, KnowledgeDoc, Organization
-from app.services import kb_retrieval
+from app.services import kb_lexical, kb_retrieval
 from app.services.embeddings import chunk_text, content_sha1, embed_text
 
 ORG = "org-1"
@@ -103,6 +103,16 @@ class TestKbRetrieval(unittest.TestCase):
         with patch.object(kb_retrieval, "embed_for_kb") as embed:
             kb_retrieval.append_chunk(self.db, org_id=ORG, doc_id=self.doc.id, text="   ")
         self.assertEqual(embed.call_count, 0)
+
+    def test_appending_the_same_answer_twice_stores_it_once(self):
+        answer = "ارسال از تهران دو روز کاری"
+        with patch.object(
+            kb_retrieval, "embed_for_kb", return_value=(hot(4, 1), "local_hash")
+        ) as embed:
+            kb_retrieval.append_chunk(self.db, org_id=ORG, doc_id=self.doc.id, text=answer)
+            kb_retrieval.append_chunk(self.db, org_id=ORG, doc_id=self.doc.id, text=f"  {answer} \n")
+        self.assertEqual(embed.call_count, 1)
+        self.assertEqual(self.db.query(KnowledgeChunk).count(), 1)
 
     # ——— searching ———
 
@@ -245,6 +255,78 @@ class TestKbRetrieval(unittest.TestCase):
             kb_retrieval.index_doc(self.db, org_id=ORG, doc_id=self.doc.id, content=TWO)
         stored = {c.content for c in self.db.query(KnowledgeChunk).all()}
         self.assertEqual(stored, set(parts))
+
+
+class TestSearchFusion(unittest.TestCase):
+    """The word pass is what carries an answer when the hashing vector forgets it."""
+
+    def setUp(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(
+            bind=engine,
+            tables=[
+                Organization.__table__,
+                KnowledgeDoc.__table__,
+                KnowledgeChunk.__table__,
+                AiEvent.__table__,
+            ],
+        )
+        self.db = Session(engine)
+        self.db.add(Organization(id=ORG, name="bidar"))
+        self.db.add(KnowledgeDoc(id="doc-1", org_id=ORG, title="قیمت روز"))
+        self.db.commit()
+        self.settings = SimpleNamespace(kb_scan_limit=100, kb_min_score=0.0)
+
+    def tearDown(self):
+        self.db.close()
+
+    def add(self, content: str, vector: list[float]) -> KnowledgeChunk:
+        chunk = KnowledgeChunk(
+            org_id=ORG, doc_id="doc-1", content=content, embedding=vector,
+            dim=len(vector), provider="local_hash",
+        )
+        self.db.add(chunk)
+        self.db.commit()
+        return chunk
+
+    def search(self, query: str, vector: list[float], **kw):
+        with patch.object(kb_retrieval, "get_settings", return_value=self.settings), patch.object(
+            kb_retrieval, "embed_for_kb", return_value=(vector, "local_hash")
+        ):
+            return kb_retrieval.search(self.db, ORG, query, **kw)
+
+    def test_a_word_match_enters_when_the_vector_misses(self):
+        chunk = self.add("گارانتی دستگاه دو سال است", hot(5, 0))
+        hits, meta = self.search("گارانتی چند سال است", hot(5, 4))
+        self.assertEqual([c.id for c, _ in hits], [chunk.id])
+        self.assertAlmostEqual(hits[0][1], round(kb_lexical.W_LEX * 0.875, 4))
+        self.assertEqual((meta["lexical"], meta["promoted"]), (1, 1))
+        self.assertEqual(meta["hits"], 1)
+
+    def test_a_pure_semantic_hit_keeps_its_cosine(self):
+        self.add("قیمت باند", hot(5, 2))
+        hits, _meta = self.search("سلام", hot(5, 2))
+        self.assertAlmostEqual(hits[0][1], 1.0, places=4)
+
+    def test_agreement_lifts_a_weak_hit_and_stays_below_one(self):
+        self.add("گارانتی", [0.7071, 0.7071])
+        hits, _meta = self.search("گارانتی چطور", [1.0, 0.0])
+        self.assertGreater(hits[0][1], 0.7071)
+        self.assertLess(hits[0][1], 0.9)
+
+    def test_fused_hits_are_still_capped_by_k(self):
+        for i in range(4):
+            self.add(f"گارانتی بند {i}", hot(6, i))
+        hits, meta = self.search("گارانتی", hot(6, 5), k=2)
+        self.assertEqual(len(hits), 2)
+        self.assertEqual(meta["lexical"], 4)
+        self.assertEqual(meta["promoted"], 2)
+
+    def test_a_question_in_another_language_of_the_same_words_still_finds_nothing(self):
+        self.add("گارانتی دستگاه", hot(5, 1))
+        hits, meta = self.search("warranty", hot(5, 4))
+        self.assertEqual(hits, [])
+        self.assertEqual((meta["lexical"], meta["promoted"]), (0, 0))
 
 
 if __name__ == "__main__":  # pragma: no cover
