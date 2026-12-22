@@ -153,12 +153,12 @@ Redis: `redis:7-alpine`, volume `redisdata`.
 
 ### Deploy commands
 
-Every push to `master` triggers GitHub Actions (`.github/workflows/build-desktop-exe.yml`):
-it runs the smoke test, builds `bidar-app.D<commit-count>.exe` on a Windows runner, publishes the
-GitHub Release, uploads the exe/sidecar to this server, pulls the same commit, and runs
-`deploy-server.sh`. Required repository secrets are documented in `platform/desktop/README.md`.
+There is **no CI**. GitHub Actions was deleted and the CircleCI release tooling
+(`.circleci/`, `platform/desktop/ci/`) was removed with it — do not look for a pipeline. The
+`bidar-app.D<commit-count>.exe` is built on a Windows machine and pushed by hand; see
+`platform/desktop/README.md`.
 
-Manual deploy without Actions:
+Manual deploy of server code (web/API):
 
 ```bash
 cd /var/www/wa-crm

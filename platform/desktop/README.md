@@ -8,53 +8,49 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `requirements-win.txt` | (read by the script) | the desktop dependency set — only packages with Windows wheels |
 | `payload/python312._pth` | inside the zip | sys.path of the shipped runtime; ignores the customer's own Python |
 | `payload/bidar.cmd` | inside the zip | the launcher the customer double-clicks |
-| `build.ps1` | Windows (CircleCI Windows executor) | freezes the windowed `bidar-app.D<commit-count>.exe` via PyInstaller |
+| `build.ps1` | Windows (your own machine) | freezes the windowed `bidar-app.D<commit-count>.exe` via PyInstaller |
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
-| `publish.ps1` | legacy | old manual publish script; not used by the release pipeline |
+| `publish.ps1` | Windows | one-shot release: build, push the branch, ship the exe to this server, deploy |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
-| `ci/bidar_release.py` (+ `bidar`) | Linux VPS | `bidar release` / `bidar status`: signed CircleCI trigger, artifact download, local VPS deploy, production verification |
-| `ci/*.py`, `ci/*.ps1`, `ci/deploy_remote.sh` | CircleCI Cloud + Linux VPS | authorization gates and Windows build/tests on CircleCI; GitHub Release on CircleCI; local deploy/rollback and production verification on the VPS |
 
-## Legacy packaging notes (not used for releases)
+## Publishing (manual — there is no CI)
 
-`build-payload.sh` and `build.ps1` describe older manual packaging routes. Production releases are
-built and tested **only** on CircleCI Cloud's Windows executor; the Linux VPS never builds the
-Windows EXE, and a personal Windows PC is not part of Build, Test, Release, or Deployment.
+GitHub is the source repository only: `.github/workflows` was deleted and the former
+`platform/desktop/ci/` release tooling is gone with it. PyInstaller cannot cross-compile, so the
+`.exe` has to be built on a Windows machine — a personal Windows PC *is* now part of the release
+path, which used to be forbidden.
 
-## Publishing with CircleCI (VPS-only operator)
-
-GitHub is only the private source repository and GitHub Release destination; **GitHub Actions is
-not used** (`.github/workflows` has been removed). The release operator runs on the Linux VPS, not
-on a Windows PC:
-
-```bash
-bidar release --dry-run   # read-only preflight: tree/secrets/CI/version-guard checks and trigger plan
-bidar release             # confirm commit/push if needed, push branch, trigger CircleCI, track jobs, deploy locally, verify production
-bidar status <pipeline-id> --watch
+```powershell
+.\platform\desktop\publish.ps1 -Server <ssh-host>   # build + push + ship + deploy, one shot
+.\platform\desktop\build.ps1                        # build only -> dist\desktop\bidar-app.D<commit-count>.exe
 ```
 
-`bidar release` runs on the Linux VPS, checks the local Git tree, refuses sensitive paths, Windows
-operator launchers, and GitHub Actions workflows, confirms before committing dirty changes and
-before a plain (never force) push, verifies the PR head, enforces the fail-closed monotonic version
-guard against production, signs a fresh CircleCI API v2 trigger with `BIDAR_TRIGGER_HMAC_KEY` (kept
-only in a mode-600 file on the VPS and in the restricted `bidar-ci-trigger` context), triggers
-`release_requested=true` on `master`, and tracks all five jobs: `authorize_pr`, `build_windows`,
-`test_windows`, `release_gate`, and `release`. The Windows build/tests run exclusively on CircleCI
-Cloud's native Windows executor with no secret contexts; release gates re-check PR
-approval/mergeability, artifact integrity, the monotonic version guard, and serial-group
-concurrency. After CircleCI succeeds, the VPS downloads and verifies the CircleCI artifacts,
-deploys locally with `deploy_remote.sh` (atomic placement, health check, rollback on failure), and
-verifies production health, release listing, downloads, and deployed frontend version. The command
-is idempotent (reattaches to an active pipeline, resumes local deploy/verify after a successful
-pipeline, detects duplicate versions and tag collisions; `--rerun` never bypasses security gates or
-the monotonic guard).
+`publish.ps1` resolves the branch and version itself: it builds, verifies the exe against its
+`.sha256`, pushes the branch, requires a clean server tree, pulls `--ff-only`, stages the upload in
+`/tmp`, re-checks the checksum remotely, moves both files into `platform/desktop/releases`, then
+runs `fetch-release.sh` and `deploy-server.sh`. `-SkipBuild`, `-SkipWeb` and `-SkipServer` do one
+half at a time.
 
-One-time VPS setup — CircleCI personal API token and HMAC key files, contexts,
-least-privilege GitHub tokens, branch protection, failure recovery, and remaining live
-prerequisites — is documented in [`ci/README.md`](ci/README.md). The legacy comment trigger,
-GitHub Actions workflows/secrets, Windows operator launcher (`bidar.cmd`), and CircleCI SSH deploy
-secrets/context (`bidar-ci-vps`) are obsolete and must not be restored.
+Uploading an exe by hand needs no rebuild: `platform/desktop/releases` is bind-mounted read-only
+into the API as `/var/lib/bidar/releases`, and `/api/desktop/releases` selects the newest
+`bidar-app.*` on its own.
+
+```bash
+scp bidar-app.D<ver>.exe bidar-app.D<ver>.exe.sha256 \
+    root@87.107.110.202:/var/www/wa-crm/platform/desktop/releases/
+```
+
+Server code (web/API) is the separate step — `bash platform/desktop/deploy-server.sh` stamps
+`NEXT_PUBLIC_APP_VERSION=D<commit-count>` and rebuilds only api+web with `--no-deps`. Check
+`curl -sS https://bidar-app.ir/api/health` afterwards.
+
+The version is monotonic by construction: `D<commit-count>` comes from `git rev-list --count HEAD`
+and `build.ps1` writes it to `platform/web/VERSION`. Never hand-edit that file, and never reissue a
+version production already serves.
+
+`build-payload.sh` is the no-Windows fallback: it assembles an embeddable CPython plus win_amd64
+wheels into a **zip**, not an exe, so it is for verification only.
 
 ## What the customer does
 
