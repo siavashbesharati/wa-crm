@@ -123,7 +123,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool("top_operators", "اپراتورهای کارآمد", ("اپراتور", "کارآمد", "بهترین اپراتور"), intent=oa.INTENT_TOP_OPERATOR),
     Tool("top_buyers", "خریداران برتر", ("خریدار برتر", "پرخریدار"), intent=oa.INTENT_TOP_BUYER),
     Tool("task_stats", "رتبه‌بندی انجام وظایف هر کارمند", ("وظایف انجام", "تکمیل وظیفه", "کارنامه"), intent=oa.INTENT_TASKS_COMPLETED),
-    Tool("playbook", "قدم بعدی برای هر لید داغ", ("قدم بعدی", "下一步", "پلی‌بوک", "چیک کنم"), intent=oa.INTENT_LEAD_PLAYBOOK),
+    Tool("playbook", "قدم بعدی برای هر لید داغ", ("قدم بعدی", "پلی‌بوک", "چیک کنم", "چیکار کنم"), intent=oa.INTENT_LEAD_PLAYBOOK),
     # ── writes ───────────────────────────────────────────────────────────────
     Tool(
         "remind",
