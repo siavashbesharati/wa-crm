@@ -33,21 +33,7 @@ from app.services.org_analytics import (
 
 logger = logging.getLogger("pashmak_agent")
 
-# Imperative verbs → allow mutation without extra confirm phrase
-_MUTATE_VERBS = (
-    "بساز",
-    "بسازید",
-    "ثبت کن",
-    "ثبت کنید",
-    "انجام بده",
-    "انجام بدهید",
-    "اختصاص بده",
-    "واگذار کن",
-    "تغییر بده",
-    "بزن",
-    "ایجاد کن",
-)
-
+# Registry tool names (app/services/agent_tools.py) — kept as constants for callers.
 ACTION_BRIEF = "brief"
 ACTION_CREATE_TASK = "create_task"
 ACTION_ASSIGN = "assign_lead"
@@ -66,18 +52,6 @@ AGENT_ACTIONS = frozenset(
         ACTION_PAUSE_BOT,
         ACTION_REMIND,
     }
-)
-
-
-REMIND_KEYS = (
-    "یادم بیار",
-    "یادم بیانداز",
-    "یادم بنداز",
-    "یاد اوری",
-    "یادآوری",
-    "فراموش نکن",
-    "نباید فراموش",
-    "remind me",
 )
 
 
@@ -282,7 +256,7 @@ def create_reminder_from_message(
         return (
             "- یادآوری: زمانی نفهمیدم. «فردا ساعت ۸ صبح» یا «۲ ساعت دیگه» بنویس تا ثبتش کنم."
         )
-    lead = _pick_lead(db, org_id, message)
+    lead = pick_lead(db, org_id, message)
     task = create_reminder(
         db,
         org_id=org_id,
@@ -303,6 +277,7 @@ def create_followup_task(
     title: str,
     message: str = "",
     created_by_id: str | None = None,
+    due_at: datetime | None = None,
 ) -> dict[str, Any]:
     oid = _require_org_id(org_id)
     lead = get_org_lead(db, oid, lead_id)
@@ -317,6 +292,7 @@ def create_followup_task(
         title=(title or f"پیگیری {lead.name}").strip()[:200],
         message=(message or "").strip(),
         created_by_id=created_by_id,
+        due_at=due_at,
         source="ai",
         commit=False,
     )
@@ -327,6 +303,7 @@ def create_followup_task(
         "lead_id": lead.id,
         "lead_name": lead.name,
         "title": task.title,
+        "due_at": task.due_at,
     }
 
 
@@ -446,54 +423,158 @@ def draft_followup_for_lead(
     }
 
 
-def detect_agent_actions(message: str) -> list[str]:
-    text = _normalize(message)
+def create_org_lead(
+    db: Session,
+    *,
+    org_id: str,
+    name: str = "",
+    phone: str = "",
+    notes: str = "",
+) -> dict[str, Any]:
+    """Register a lead dictated in chat. The phone is the dedupe key."""
+    oid = _require_org_id(org_id)
+    from app.services.phone import normalize_phone_for_storage
+
+    clean_name = (name or "").strip()[:200]
+    digits = normalize_phone_for_storage(phone or "")
+    if not clean_name and not digits:
+        return {"ok": False, "error": "نام یا شماره لازم است"}
+    if digits:
+        from app.services.lead_identity import find_leads_by_mobile
+
+        hits = find_leads_by_mobile(db, oid, digits)
+        if hits:
+            return {
+                "ok": False,
+                "exists": True,
+                "lead_id": hits[0].id,
+                "lead_name": hits[0].name,
+            }
+    lead = Lead(
+        org_id=oid,
+        name=clean_name or digits,
+        phone=digits,
+        notes=(notes or "").strip(),
+        source_channel="chat",
+        stage="جدید",
+    )
+    db.add(lead)
+    db.flush()
+    logger.info("pashmak create_lead org=%s lead=%s", oid, lead.id)
+    return {"ok": True, "lead_id": lead.id, "lead_name": lead.name, "phone": lead.phone}
+
+
+def append_lead_note(db: Session, *, org_id: str, lead_id: str, note: str) -> dict[str, Any]:
+    oid = _require_org_id(org_id)
+    lead = get_org_lead(db, oid, lead_id)
+    if not lead:
+        return {"ok": False, "error": "لید در این سازمان پیدا نشد"}
+    text = (note or "").strip()
     if not text:
-        return []
-    found: list[str] = []
+        return {"ok": False, "error": "متن یادداشت خالی است"}
+    from app.services.jalali import jalali_date_label
 
-    brief_keys = ("بریفینگ", "خلاصه امروز", "گزارش امروز", "صبح بخیر", "وضعیت امروز", "morning brief")
-    if any(k in text for k in brief_keys):
-        found.append(ACTION_BRIEF)
-
-    if any(k in text for k in ("وظیفه بساز", "تسک بساز", "ایجاد وظیفه", "ثبت وظیفه", "task بساز")):
-        found.append(ACTION_CREATE_TASK)
-
-    if any(k in text for k in ("اختصاص بده", "واگذار کن", "assign", "مسئول کن")):
-        found.append(ACTION_ASSIGN)
-
-    if any(k in text for k in ("مرحله", "stage")) and any(
-        k in text for k in ("کن", "بزن", "تغییر", "ببر", "بذار")
-    ):
-        found.append(ACTION_SET_STAGE)
-
-    if any(k in text for k in ("پیش‌نویس", "پیش نویس", "draft", "متن پیام برای", "پیام بنویس برای")):
-        found.append(ACTION_DRAFT)
-
-    if any(k in text for k in ("ربات را متوقف", "توقف ربات", "pause bot", "ربات رو قطع")):
-        found.append(ACTION_PAUSE_BOT)
-
-    # "یادم بیار" is about the operator's own day, not a CRM record, so it must not be
-    # collapsed into create_task (which demands a lead).
-    if any(k in text for k in REMIND_KEYS):
-        found.append(ACTION_REMIND)
-
-    return found[:2]
+    stamp = jalali_date_label(datetime.utcnow())
+    lead.notes = f"{(lead.notes or '').strip()}\n[{stamp}] {text}".strip()
+    lead.updated_at = datetime.utcnow()
+    db.add(lead)
+    db.flush()
+    return {"ok": True, "lead_id": lead.id, "lead_name": lead.name, "notes": lead.notes}
 
 
-def _wants_mutate(message: str) -> bool:
+def add_lead_tag(db: Session, *, org_id: str, lead_id: str, tag: str) -> dict[str, Any]:
+    oid = _require_org_id(org_id)
+    lead = get_org_lead(db, oid, lead_id)
+    if not lead:
+        return {"ok": False, "error": "لید در این سازمان پیدا نشد"}
+    clean = (tag or "").strip().strip("«»").lstrip("#")[:40]
+    if not clean:
+        return {"ok": False, "error": "برچسب خالی است"}
+    tags = list(lead.tags or [])
+    if clean not in tags:
+        tags.append(clean)
+        lead.tags = tags
+        lead.updated_at = datetime.utcnow()
+        db.add(lead)
+        db.flush()
+    return {"ok": True, "lead_id": lead.id, "lead_name": lead.name, "tags": tags}
+
+
+def complete_org_task(db: Session, *, org_id: str, text: str = "", task_id: str = "") -> dict[str, Any]:
+    """Close an open task the operator named. Ambiguity is refused, never guessed —
+    marking the wrong work item done loses the follow-up silently."""
+    oid = _require_org_id(org_id)
+    from app.services.jalali import normalize
+
+    open_rows = (
+        db.query(Task)
+        .filter(
+            Task.org_id == oid,
+            Task.status.in_((TaskStatus.open, TaskStatus.in_progress)),
+        )
+        .order_by(Task.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    if task_id:
+        exact = next((t for t in open_rows if t.id == task_id), None)
+        if not exact:
+            return {"ok": False, "error": "وظیفه‌ای با آن شناسه باز نیست"}
+        exact.status = TaskStatus.done
+        db.add(exact)
+        db.flush()
+        return {"ok": True, "task_id": exact.id, "title": exact.title}
+
+    words = [w for w in re.split(r"\s+", normalize(text)) if len(w) > 2]
+    scored = [
+        (sum(1 for w in words if w in normalize(t.title or "")), t)
+        for t in open_rows
+    ]
+    scored = [(s, t) for s, t in scored if s]
+    if not scored:
+        names = "، ".join((t.title or "بی‌نام") for t in open_rows[:3]) or "—"
+        return {"ok": False, "error": f"وظیفه مشخصی پیدا نشد. بازها: {names}"}
+    top = max(s for s, _ in scored)
+    tied = [t for s, t in scored if s == top]
+    if len(tied) > 1:
+        names = "، ".join((t.title or "بی‌نام") for t in tied[:3])
+        return {"ok": False, "error": f"چند وظیفه یکسان نامزدند؛ دقیق‌تر بگو ({names})"}
+    task = tied[0]
+    task.status = TaskStatus.done
+    db.add(task)
+    db.flush()
+    logger.info("pashmak complete_task org=%s task=%s", oid, task.id)
+    return {"ok": True, "task_id": task.id, "title": task.title}
+
+
+def detect_agent_actions(message: str) -> list[str]:
+    """Names of the agent actions this message asks for.
+
+    The keyword table lives in app.services.agent_tools (one registry, so the chat path
+    and this helper cannot drift apart); these names stay for existing callers.
+    """
+    from app.services.agent_tools import detected_action_names
+
+    return detected_action_names(message)
+
+
+# Persian commands put the verb anywhere («روی پیشنهاد ببر», «قطع کن»), so the commit
+# signal is a whole imperative token; a substring test would let «ممکن» authorize a write.
+_MUTATE_TOKENS = frozenset(
+    {
+        "کن", "کنید", "بزن", "بزنید", "بذار", "ببر", "بردار", "حذف", "اضافه",
+        "بساز", "ساز", "انجام", "واگذار", "اختصاص", "تغییر", "ثبت", "ایجاد", "به‌روز",
+    }
+)
+
+
+def wants_mutation(message: str) -> bool:
     text = _normalize(message)
-    return any(v in text for v in _MUTATE_VERBS)
+    return bool(_MUTATE_TOKENS.intersection(re.split(r"[^\w؀-ۿ]+", text)))
 
 
-def _extract_quoted_or_after(text: str, markers: tuple[str, ...]) -> str:
+def extract_target_name(text: str) -> str:
     raw = text or ""
-    for m in markers:
-        idx = _normalize(raw).find(_normalize(m))
-        if idx >= 0:
-            # use original slice after marker length (approx)
-            # fallback: regex on normalized
-            break
     # Try «name» or "name"
     m = re.search(r"[«\"]([^»\"]{2,80})[»\"]", raw)
     if m:
@@ -505,8 +586,8 @@ def _extract_quoted_or_after(text: str, markers: tuple[str, ...]) -> str:
     return ""
 
 
-def _pick_lead(db: Session, org_id: str, message: str) -> Lead | None:
-    name = _extract_quoted_or_after(message, ("برای", "به"))
+def pick_lead(db: Session, org_id: str, message: str) -> Lead | None:
+    name = extract_target_name(message)
     if name:
         hits = find_org_leads_by_name(db, org_id, name, limit=3)
         if len(hits) == 1:
@@ -521,7 +602,7 @@ def _pick_lead(db: Session, org_id: str, message: str) -> Lead | None:
     return None
 
 
-def _extract_stage(message: str) -> str | None:
+def extract_stage(message: str) -> str | None:
     text = _normalize(message)
     for st in FUNNEL_STAGES:
         if st in text:
@@ -549,116 +630,7 @@ def run_agent_for_message(
     message: str,
     user_id: str | None = None,
 ) -> str:
-    """Detect agent intents and run org-scoped tools. Returns report block or ''."""
-    oid = _require_org_id(org_id)
-    actions = detect_agent_actions(message)
-    if not actions:
-        return ""
+    """Plan and execute org-scoped tools for one chat turn. Returns a report or ''."""
+    from app.services.agent_tools import run
 
-    blocks: list[str] = [
-        "### نتیجه اقدام آقای میوژن (عامل)",
-        f"سازمان فعال: `{oid}` — داده کسب‌وکار دیگر استفاده نشد.",
-    ]
-
-    for action in actions:
-        if action == ACTION_BRIEF:
-            brief = build_morning_brief(db, oid)
-            blocks.append(format_brief_report(brief))
-            continue
-
-        if action == ACTION_REMIND:
-            blocks.append(create_reminder_from_message(db, org_id=oid, message=message, user_id=user_id))
-            continue
-
-        lead = _pick_lead(db, oid, message)
-        if action in (
-            ACTION_CREATE_TASK,
-            ACTION_ASSIGN,
-            ACTION_SET_STAGE,
-            ACTION_DRAFT,
-            ACTION_PAUSE_BOT,
-        ) and not lead:
-            blocks.append(
-                f"- اقدام `{action}`: لید مشخص نشد. نام لید را داخل «» بنویسید یا بگویید برای [نام]."
-            )
-            continue
-
-        assert lead is not None
-
-        if action == ACTION_CREATE_TASK:
-            if not _wants_mutate(message):
-                blocks.append(
-                    f"- پیشنهاد: وظیفه پیگیری برای «{lead.name}» بسازم؟ بنویسید «بله بساز»."
-                )
-                continue
-            res = create_followup_task(
-                db,
-                org_id=oid,
-                lead_id=lead.id,
-                title=f"پیگیری {lead.name}",
-                message="ساخته‌شده توسط آقای میوژن",
-                created_by_id=user_id,
-            )
-            blocks.append(
-                f"- وظیفه: {'ثبت شد' if res.get('ok') else res.get('error')} "
-                f"· لید {res.get('lead_name')} · {res.get('title', '')}"
-            )
-
-        elif action == ACTION_ASSIGN:
-            # "اختصاص بده X به Y" — second name is assignee
-            parts = re.split(r"\s+به\s+", message.strip(), maxsplit=1)
-            assignee_raw = parts[1].strip() if len(parts) > 1 else ""
-            user = resolve_org_member(db, oid, assignee_raw) if assignee_raw else None
-            if not user:
-                blocks.append(
-                    f"- اختصاص: عضو تیم با نام «{assignee_raw or '?'}» در این سازمان پیدا نشد."
-                )
-                continue
-            if not _wants_mutate(message):
-                blocks.append(
-                    f"- پیشنهاد: «{lead.name}» به {user.display_name or user.phone} اختصاص داده شود؟"
-                )
-                continue
-            res = assign_lead(db, org_id=oid, lead_id=lead.id, assignee_user_id=user.id)
-            blocks.append(
-                f"- اختصاص: {'انجام شد' if res.get('ok') else res.get('error')} "
-                f"· {lead.name} → {user.display_name or user.phone}"
-            )
-
-        elif action == ACTION_SET_STAGE:
-            stage = _extract_stage(message)
-            if not stage:
-                blocks.append("- مرحله نامشخص است (مثلاً پیگیری / پیشنهاد / خرید).")
-                continue
-            if not _wants_mutate(message):
-                blocks.append(f"- پیشنهاد: مرحله «{lead.name}» → {stage}؟ بنویسید «انجام بده».")
-                continue
-            res = set_lead_stage(db, org_id=oid, lead_id=lead.id, stage=stage)
-            blocks.append(
-                f"- مرحله: {'به‌روز شد' if res.get('ok') else res.get('error')} "
-                f"· {lead.name} → {res.get('stage', stage)}"
-            )
-
-        elif action == ACTION_PAUSE_BOT:
-            if not _wants_mutate(message):
-                blocks.append(f"- پیشنهاد: ربات برای «{lead.name}» متوقف شود؟")
-                continue
-            res = set_bot_paused(db, org_id=oid, lead_id=lead.id, paused=True)
-            blocks.append(
-                f"- ربات: {'متوقف شد' if res.get('ok') else res.get('error')} · {lead.name}"
-            )
-
-        elif action == ACTION_DRAFT:
-            draft = draft_followup_for_lead(db, org_id=oid, lead_id=lead.id)
-            if not draft.get("ok"):
-                blocks.append(f"- پیش‌نویس: {draft.get('error')}")
-                continue
-            hist = "\n".join(draft.get("history") or []) or "(بدون پیام)"
-            blocks.append(
-                f"- پیش‌نویس برای «{draft['lead_name']}» (مرحله {draft.get('stage')}).\n"
-                f"  تاریخچه اخیر این سازمان:\n{hist}\n"
-                f"  {draft.get('instruction')}\n"
-                "  توجه: پیام را به واتساپ نفرست؛ فقط متن پیشنهاد بده."
-            )
-
-    return "\n".join(blocks)
+    return run(db, org_id=org_id, message=message, user_id=user_id)

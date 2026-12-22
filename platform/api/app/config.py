@@ -187,6 +187,9 @@ class Settings(BaseSettings):
     # Chat reminders are checked in-process (app/services/reminder_loop.py), on both editions.
     reminders_enabled: bool = True
     reminder_tick_seconds: int = 30
+    # Second pass of the agent planner: ask the model which tool a message needs when no
+    # keyword matched. Costs one short completion per unmatched instruction.
+    agent_llm_planner: bool = True
     # sms.ir verify OTP
     # Desktop build notes: the API key must come from SMS_IR_API_KEY, never from this
     # file. A frozen .exe embeds every source default, and EDITION=desktop never sends
