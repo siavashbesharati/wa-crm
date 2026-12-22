@@ -1,0 +1,243 @@
+version: 2.1
+
+# Triggered only by the VPS `bidar release` command (CircleCI API v2) on branch master.
+# Pipeline parameters carry the PR identity and a short-lived HMAC signature generated with
+# BIDAR_TRIGGER_HMAC_KEY. Only authorize_pr receives the trigger context and verifies the
+# signature; later gates re-verify live GitHub state before releasing. Deployment and production
+# verification run locally on the VPS after this workflow succeeds.
+
+parameters:
+  release_requested:
+    type: boolean
+    default: false
+  release_id:
+    type: string
+    default: ""
+  pr_number:
+    type: integer
+    default: 0
+  pr_head_sha:
+    type: string
+    default: ""
+  requested_by:
+    type: string
+    default: ""
+  triggered_at:
+    type: string
+    default: ""
+  trigger_signature:
+    type: string
+    default: ""
+
+executors:
+  linux:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: medium
+  windows:
+    machine:
+      image: windows-server-2022-gui:current
+      shell: powershell.exe -ExecutionPolicy Bypass
+    resource_class: windows.medium
+
+jobs:
+  authorize_pr:
+    executor: linux
+    environment:
+      CI_ARTIFACTS_DIR: ci-artifacts
+      PR_NUMBER: "<< pipeline.parameters.pr_number >>"
+      PR_HEAD_SHA: "<< pipeline.parameters.pr_head_sha >>"
+      RELEASE_ID: "<< pipeline.parameters.release_id >>"
+      REQUESTED_BY: "<< pipeline.parameters.requested_by >>"
+      TRIGGERED_AT: "<< pipeline.parameters.triggered_at >>"
+      TRIGGER_SIGNATURE: "<< pipeline.parameters.trigger_signature >>"
+    steps:
+      - checkout
+      - run:
+          name: Verify signed local release trigger and validate PR structure
+          command: python3 platform/desktop/ci/verify_pr_state.py --mode authorize
+      - persist_to_workspace:
+          root: .
+          paths:
+            - ci-artifacts
+      - store_artifacts:
+          path: ci-artifacts
+          destination: ci-artifacts
+
+  build_windows:
+    executor: windows
+    environment:
+      CI_ARTIFACTS_DIR: ci-artifacts
+      PYTHONUTF8: "1"
+      PR_NUMBER: "<< pipeline.parameters.pr_number >>"
+      PR_HEAD_SHA: "<< pipeline.parameters.pr_head_sha >>"
+      RELEASE_ID: "<< pipeline.parameters.release_id >>"
+      REQUESTED_BY: "<< pipeline.parameters.requested_by >>"
+      TRIGGERED_AT: "<< pipeline.parameters.triggered_at >>"
+    steps:
+      - checkout
+      - run:
+          name: Setup Windows toolchain and build exact PR commit
+          command: |
+            $ErrorActionPreference = "Stop"
+            try {
+              . .\platform\desktop\ci\setup_windows_toolchain.ps1
+              & .\platform\desktop\ci\build_windows.ps1 `
+                -PrNumber ([int]$env:PR_NUMBER) `
+                -PrHeadSha $env:PR_HEAD_SHA `
+                -ReleaseId $env:RELEASE_ID `
+                -RequestedBy $env:REQUESTED_BY `
+                -TriggeredAt $env:TRIGGERED_AT `
+                -PythonExe $env:BIDAR_PYTHON_EXE
+              if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "build_windows.ps1 exited $LASTEXITCODE" }
+            } catch {
+              Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+              exit 1
+            }
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist/desktop
+            - artifacts
+            - ci-artifacts
+      - store_artifacts:
+          path: dist/desktop
+          destination: dist/desktop
+      - store_artifacts:
+          path: artifacts
+          destination: artifacts
+      - store_artifacts:
+          path: ci-artifacts
+          destination: ci-artifacts
+
+  test_windows:
+    executor: windows
+    environment:
+      CI_ARTIFACTS_DIR: ci-artifacts
+      PYTHONUTF8: "1"
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Run packaged Windows executable tests
+          command: |
+            $ErrorActionPreference = "Stop"
+            try {
+              . .\platform\desktop\ci\setup_windows_toolchain.ps1 -PythonOnly
+              & .\platform\desktop\ci\test_windows_exe.ps1 `
+                -MetadataPath artifacts\metadata.json `
+                -PythonExe $env:BIDAR_PYTHON_EXE
+              if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "test_windows_exe.ps1 exited $LASTEXITCODE" }
+            } catch {
+              Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+              exit 1
+            }
+      - persist_to_workspace:
+          root: .
+          paths:
+            - ci-artifacts
+      - store_artifacts:
+          path: ci-artifacts
+          destination: ci-artifacts
+
+  release_gate:
+    executor: linux
+    environment:
+      CI_ARTIFACTS_DIR: ci-artifacts
+      PR_NUMBER: "<< pipeline.parameters.pr_number >>"
+      PR_HEAD_SHA: "<< pipeline.parameters.pr_head_sha >>"
+      RELEASE_ID: "<< pipeline.parameters.release_id >>"
+      REQUESTED_BY: "<< pipeline.parameters.requested_by >>"
+      TRIGGERED_AT: "<< pipeline.parameters.triggered_at >>"
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Require approved and mergeable PR before release
+          command: python3 platform/desktop/ci/verify_pr_state.py --mode release-gate
+      - persist_to_workspace:
+          root: .
+          paths:
+            - ci-artifacts
+      - store_artifacts:
+          path: ci-artifacts
+          destination: ci-artifacts
+
+  release:
+    executor: linux
+    environment:
+      CI_ARTIFACTS_DIR: ci-artifacts
+      PR_NUMBER: "<< pipeline.parameters.pr_number >>"
+      PR_HEAD_SHA: "<< pipeline.parameters.pr_head_sha >>"
+      RELEASE_ID: "<< pipeline.parameters.release_id >>"
+      REQUESTED_BY: "<< pipeline.parameters.requested_by >>"
+      TRIGGERED_AT: "<< pipeline.parameters.triggered_at >>"
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Re-check PR gate immediately before publishing
+          command: python3 platform/desktop/ci/verify_pr_state.py --mode release-gate
+      - run:
+          name: Create or update GitHub Release desktop-Dxxx
+          command: python3 platform/desktop/ci/github_release.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - ci-artifacts
+      - store_artifacts:
+          path: ci-artifacts
+          destination: ci-artifacts
+
+
+workflows:
+  desktop_release:
+    when:
+      equal:
+        - true
+        - << pipeline.parameters.release_requested >>
+    jobs:
+      - authorize_pr:
+          context:
+            - bidar-ci-pr
+            - bidar-ci-trigger
+          filters:
+            branches:
+              only:
+                - master
+      - build_windows:
+          requires:
+            - authorize_pr
+          filters:
+            branches:
+              only:
+                - master
+      - test_windows:
+          requires:
+            - build_windows
+          filters:
+            branches:
+              only:
+                - master
+      - release_gate:
+          requires:
+            - test_windows
+          context:
+            - bidar-ci-pr
+          filters:
+            branches:
+              only:
+                - master
+      - release:
+          requires:
+            - release_gate
+          context:
+            - bidar-ci-release
+          serial-group: bidar-desktop-production
+          filters:
+            branches:
+              only:
+                - master
