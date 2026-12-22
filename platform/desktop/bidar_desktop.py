@@ -314,7 +314,15 @@ def _loader_url(loader: _LoaderServer) -> str:
     return f"http://{host}:{loader_port}/"
 
 
+def _browser_disabled() -> bool:
+    return os.environ.get("BIDAR_NO_BROWSER", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _open_browser(url: str) -> None:
+    if _browser_disabled():
+        print(f"browser launch suppressed (BIDAR_NO_BROWSER); open {url}", file=sys.stderr)
+        return
+
     def _open() -> None:
         try:
             if not webbrowser.open(url):
@@ -409,7 +417,11 @@ def main(argv: list[str]) -> int:
     if mode in ("api", "serve", ""):
         # A second launch is a user asking for the app, not an error: show the running one.
         if not _port_is_free(port):
-            webbrowser.open(f"http://127.0.0.1:{port}/")
+            url = f"http://127.0.0.1:{port}/"
+            if _browser_disabled():
+                print(f"already running: {url}", file=sys.stderr)
+            else:
+                webbrowser.open(url)
             return 0
         return run_api(port)
     if mode in ("worker", "workers"):
