@@ -9547,8 +9547,16 @@ a.btn.wizard-btn.secondary:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.reminder-bell-push {
+  grid-column: 1;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .reminder-bell-due {
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   grid-column: 2;
   align-self: center;
   font-size: var(--text-caption);

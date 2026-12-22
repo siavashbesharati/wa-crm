@@ -12,6 +12,8 @@ type DueItem = {
   due_at: string | null;
   overdue?: boolean;
   lead_name?: string;
+  notified_at?: string | null;
+  push?: { state?: string; detail?: string; job_status?: string; job_error?: string };
 };
 
 const POLL_MS = 60_000;
@@ -29,6 +31,19 @@ function dayHref(iso: string | null) {
   const parts = isoToJalali(iso);
   if (!parts) return "/tasks";
   return `/tasks?due=${encodeURIComponent(jalaliToIso(parts[0], parts[1], parts[2]))}`;
+}
+
+/* A due time that already fired but whose WhatsApp push never left is the case the
+   badge used to be silent about; reminders.push_reminder now says which one it was. */
+function pushNote(item: DueItem) {
+  const push = item.push;
+  if (!push?.state || !item.notified_at) return "";
+  if (push.state === "queued") {
+    const status = push.job_status || "";
+    if (status !== "failed") return "";
+    return `یادآوری ارسال نشد · ${push.job_error || status}`;
+  }
+  return push.detail || "یادآوری به واتساپ نرسید";
 }
 
 /**
@@ -141,20 +156,24 @@ export function ReminderBell({ tone = "plain" }: { tone?: "plain" | "wa" }) {
           </div>
           {due.length ? (
             <ul className="reminder-bell-list">
-              {due.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    href={dayHref(item.due_at)}
-                    onClick={() => setOpen(false)}
-                  >
-                    <span className="reminder-bell-title">{item.title || "بی‌عنوان"}</span>
-                    {item.lead_name ? <span className="reminder-bell-lead">{item.lead_name}</span> : null}
-                    <bdi className={`reminder-bell-due${item.overdue ? " is-late" : ""}`} dir="ltr">
-                      {formatJalaliDue(item.due_at)}
-                    </bdi>
-                  </Link>
-                </li>
-              ))}
+              {due.map((item) => {
+                const note = pushNote(item);
+                return (
+                  <li key={item.id}>
+                    <Link
+                      href={dayHref(item.due_at)}
+                      onClick={() => setOpen(false)}
+                    >
+                      <span className="reminder-bell-title">{item.title || "بی‌عنوان"}</span>
+                      {item.lead_name ? <span className="reminder-bell-lead">{item.lead_name}</span> : null}
+                      {note ? <span className="reminder-bell-push">{note}</span> : null}
+                      <bdi className={`reminder-bell-due${item.overdue ? " is-late" : ""}`} dir="ltr">
+                        {formatJalaliDue(item.due_at)}
+                      </bdi>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="reminder-bell-empty">جزئیات در صفحهٔ وظایف.</p>
