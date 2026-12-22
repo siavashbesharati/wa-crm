@@ -359,40 +359,9 @@ def complete_job(
     acc = db.get(ChannelAccount, job.account_id)
     if not acc or (acc.connector_type or "") != "bale_api":
         raise HTTPException(status_code=400, detail="not a bale_api job")
-    job.status = OutboundStatus.sent if ok else OutboundStatus.failed
-    job.error = error or ""
-    job.updated_at = datetime.utcnow()
-    db.add(job)
-    if job.lead_id:
-        from app.models import Message, MessageDirection
-        from app.services.delivery_status import merge_delivery_status
+    from app.services.outbound_results import apply_job_outcome
 
-        msg = (
-            db.query(Message)
-            .filter(
-                Message.org_id == job.org_id,
-                Message.account_id == job.account_id,
-                Message.lead_id == job.lead_id,
-                Message.direction == MessageDirection.outbound,
-                Message.body == (job.body or ""),
-            )
-            .order_by(Message.created_at.desc())
-            .first()
-        )
-        if msg and ok:
-            msg.delivery_status = merge_delivery_status(
-                getattr(msg, "delivery_status", "") or "",
-                "sent",
-            )
-            db.add(msg)
-    try:
-        from app.services.campaign_send import apply_job_result_to_campaign_send
-
-        apply_job_result_to_campaign_send(
-            db, job_id=job_id, ok=ok, error=error or ""
-        )
-    except Exception:  # noqa: BLE001
-        pass
+    apply_job_outcome(db, job, ok=ok, error=error)
     db.commit()
     trace_event(
         job_trace_id(job_id),

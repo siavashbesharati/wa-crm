@@ -544,18 +544,9 @@ def complete_job(
     job = db.query(OutboundJob).filter(OutboundJob.id == job_id, OutboundJob.org_id == auth.org.id).first()
     if not job:
         raise HTTPException(status_code=404, detail="جاب یافت نشد")
-    job.status = OutboundStatus.sent if ok else OutboundStatus.failed
-    job.error = error or ""
-    job.updated_at = datetime.utcnow()
-    db.add(job)
-    try:
-        from app.services.campaign_send import apply_job_result_to_campaign_send
+    from app.services.outbound_results import apply_job_outcome
 
-        apply_job_result_to_campaign_send(
-            db, job_id=job_id, ok=ok, error=error or ""
-        )
-    except Exception:  # noqa: BLE001
-        pass
+    apply_job_outcome(db, job, ok=ok, error=error)
     db.commit()
     trace_event(
         job_trace_id(job_id),

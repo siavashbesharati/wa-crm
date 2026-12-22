@@ -349,18 +349,10 @@ def complete_job(
     acc = db.get(ChannelAccount, job.account_id)
     if not acc or (acc.connector_type or "") != "divar_api":
         raise HTTPException(status_code=400, detail="not a divar_api job")
-    job.status = OutboundStatus.sent if ok else OutboundStatus.failed
-    job.error = error or ""
-    job.updated_at = datetime.utcnow()
-    db.add(job)
-    try:
-        from app.services.campaign_send import apply_job_result_to_campaign_send
+    from app.services.outbound_results import apply_job_outcome
 
-        apply_job_result_to_campaign_send(
-            db, job_id=job_id, ok=ok, error=error or ""
-        )
-    except Exception:  # noqa: BLE001
-        pass
+    # Divar never touched the Message row at all, so its bubbles stayed pending forever.
+    apply_job_outcome(db, job, ok=ok, error=error)
     db.commit()
     trace_event(
         job_trace_id(job_id),

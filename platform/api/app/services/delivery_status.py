@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-# Ranked ladder — never downgrade
+# Ranked ladder — an ack never downgrades an earlier ack.
 _RANK = {
     "": 0,
     "pending": 1,
@@ -10,11 +10,19 @@ _RANK = {
     "delivered": 3,
     "read": 4,
     "played": 5,
+    # Not a rung: a failure says nothing about delivery, it only says the send was refused.
+    "failed": 1,
 }
+
+# A bubble that no server ever saw. Only these may be flipped to failed.
+_UNACKED = {"", "pending", "failed"}
+
+# Proof of life from the server — the only things that may overwrite a failure.
+_ACKED = {"sent", "delivered", "read", "played"}
 
 # Baileys WAMessageStatus numeric (common)
 _STATUS_NUM = {
-    0: "pending",  # ERROR treated as pending for UI
+    0: "pending",  # composed but not yet accepted by the server
     1: "pending",
     2: "sent",  # SERVER_ACK
     3: "delivered",  # DELIVERY_ACK
@@ -23,7 +31,7 @@ _STATUS_NUM = {
 }
 
 _STATUS_STR = {
-    "error": "pending",
+    "error": "failed",
     "pending": "pending",
     "server_ack": "sent",
     "server": "sent",
@@ -55,6 +63,12 @@ def merge_delivery_status(current: str | None, incoming: str | None) -> str:
     nxt = normalize_delivery_status(incoming or "")
     if not nxt:
         return cur
+    if nxt == "failed":
+        # Never overwrite an ack the server actually sent, and never let a stray pending
+        # ack erase a failure the connector reported.
+        return "failed" if cur in _UNACKED else cur
+    if cur == "failed":
+        return nxt if nxt in _ACKED else cur
     if _RANK.get(nxt, 0) >= _RANK.get(cur, 0):
         return nxt
     return cur

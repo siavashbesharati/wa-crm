@@ -234,6 +234,13 @@ function DeliveryTicks({ status }: { status?: string }) {
       </span>
     );
   }
+  if (s === "failed") {
+    return (
+      <span className="msg-ticks failed" title="ارسال نشد" aria-label="ارسال نشد">
+        ✕
+      </span>
+    );
+  }
   if (s === "sent") {
     return (
       <span className="msg-ticks sent" title="ارسال شد" aria-label="ارسال شد">

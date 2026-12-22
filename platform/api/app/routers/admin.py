@@ -553,6 +553,18 @@ def reindex_knowledge(
     return {"ok": True, **result}
 
 
+@router.post("/jobs/heal-bubbles")
+def heal_bubbles(
+    org_id: str = "",
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Reconcile outbound bubbles with the jobs that were supposed to send them."""
+    from app.services.outbound_results import heal_stuck_bubbles
+
+    return {"ok": True, **heal_stuck_bubbles(db, org_id=org_id.strip())}
+
+
 @router.post("/ai/stamp-knowledge")
 def stamp_knowledge(
     org_id: str = "",

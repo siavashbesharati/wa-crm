@@ -3907,6 +3907,10 @@ a.btn.wizard-btn:hover {
   font-weight: 700;
   vertical-align: middle;
 }
+.msg-ticks.failed {
+  color: var(--danger);
+  font-weight: 700;
+}
 .msg-ticks.pending,
 .msg-ticks.sent {
   opacity: 0.55;

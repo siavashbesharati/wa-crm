@@ -376,8 +376,7 @@ def complete_job(
     _: None = Depends(require_connector_key),
     db: Session = Depends(get_db),
 ):
-    from app.models import Message, MessageDirection
-    from app.services.delivery_status import merge_delivery_status
+    from app.services.outbound_results import apply_job_outcome
 
     job = db.get(OutboundJob, job_id)
     if not job:
@@ -385,44 +384,11 @@ def complete_job(
     acc = db.get(ChannelAccount, job.account_id)
     if not acc or (acc.connector_type or "") != "baileys":
         raise HTTPException(status_code=400, detail="not a baileys job")
-    job.status = OutboundStatus.sent if ok else OutboundStatus.failed
-    job.error = error or ""
-    job.updated_at = datetime.utcnow()
-    db.add(job)
 
     ext = (external_message_id or "").strip()
-    if ok and job.lead_id:
-        # Attach WA id + mark sent on the most recent matching outbound message
-        q = (
-            db.query(Message)
-            .filter(
-                Message.org_id == job.org_id,
-                Message.account_id == job.account_id,
-                Message.lead_id == job.lead_id,
-                Message.direction == MessageDirection.outbound,
-                Message.body == (job.body or ""),
-            )
-            .order_by(Message.created_at.desc())
-        )
-        msg = q.first()
-        if msg:
-            if ext:
-                wa_id = ext if ext.startswith("wa:") else f"wa:{ext}"
-                msg.wa_message_id = wa_id
-            msg.delivery_status = merge_delivery_status(
-                getattr(msg, "delivery_status", "") or "", "sent"
-            )
-            db.add(msg)
-
-    try:
-        from app.services.campaign_send import apply_job_result_to_campaign_send
-
-        apply_job_result_to_campaign_send(
-            db, job_id=job_id, ok=ok, error=error or ""
-        )
-    except Exception:  # noqa: BLE001
-        pass
-
+    marked = apply_job_outcome(
+        db, job, ok=ok, error=error, external_message_id=ext, external_prefix="wa:"
+    )
     db.commit()
     trace_event(
         job_trace_id(job_id),
@@ -433,6 +399,8 @@ def complete_job(
         target=job.target_name,
         connector="baileys",
         external_message_id=ext,
+        message_id=marked["message_id"],
+        delivery_status=marked["delivery_status"],
     )
     return {"ok": True}
 
