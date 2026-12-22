@@ -584,6 +584,32 @@ def _purge_kb_orphans() -> None:
         db.close()
 
 
+def _upgrade_kb_vector() -> None:
+    """Give knowledge_chunks a pgvector column (and, once it is worth it, an ANN index)."""
+    from app.services import kb_vector
+
+    try:
+        logger.info("kb pgvector %s", kb_vector.ensure_schema(engine))
+    except Exception:  # noqa: BLE001 - the JSON scan still answers without this column
+        logger.exception("could not prepare the pgvector column")
+
+
+def _backfill_kb_vector() -> None:
+    """Copy existing embeddings into the vector column, for rows the app hasn't rewritten."""
+    from app.database import SessionLocal
+    from app.services import kb_vector
+
+    db = SessionLocal()
+    try:
+        stats = kb_vector.sync_missing(db)
+        if stats.get("scanned"):
+            logger.info("kb pgvector backfill %s", stats)
+    except Exception:  # noqa: BLE001
+        logger.exception("kb pgvector backfill failed")
+    finally:
+        db.close()
+
+
 # These feature-specific tables are intentionally removed from existing databases.
 def _remove_okr_kpi_tables() -> None:
     from sqlalchemy import text
@@ -600,6 +626,7 @@ _remove_okr_kpi_tables()
 Base.metadata.create_all(bind=engine)
 _ensure_db_columns()
 _ensure_pgvector()
+_upgrade_kb_vector()
 
 from app.schema_migrations import run_schema_migrations, state as schema_state  # noqa: E402
 
@@ -613,6 +640,7 @@ except Exception:  # noqa: BLE001
 
 if not schema_state.get("read_only"):
     _purge_kb_orphans()
+    _backfill_kb_vector()
 
 
 @app.middleware("http")

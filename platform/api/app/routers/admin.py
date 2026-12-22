@@ -578,13 +578,16 @@ def stamp_knowledge(
     384-d local-hash vector from a model vector. This stamps them and, when a model key is
     configured, upgrades them in the same pass. `limit` keeps a big corpus interruptible.
     """
+    from app.services import kb_vector
     from app.services.kb_retrieval import stamp_existing
 
     try:
         stats = stamp_existing(db, org_id=org_id.strip(), limit=max(0, int(limit or 0)))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"خطای embedding: {exc}") from exc
-    return {"ok": True, "org_id": org_id.strip(), **stats}
+    # Same pass, other half of the migration: the pgvector column the server ranks on.
+    vector = kb_vector.sync_missing(db, org_id=org_id.strip())
+    return {"ok": True, "org_id": org_id.strip(), **stats, "vector": vector}
 
 
 @router.post("/ai/reindex-crm")

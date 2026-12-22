@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import KnowledgeChunk, KnowledgeDoc
-from app.services import kb_lexical
+from app.services import kb_lexical, kb_vector
 from app.services.embeddings import (
     chunk_text,
     cosine,
@@ -81,27 +81,29 @@ def index_doc(
             db.delete(chunk)
 
     embedded = 0
+    fresh: list[tuple[Any, list[float]]] = []
     for part in parts:
         digest = content_sha1(part)
         if digest in stored:
             continue
         vector, provider = embed_for_kb(db, org_id, part)
-        db.add(
-            KnowledgeChunk(
-                org_id=org_id,
-                doc_id=doc_id,
-                content=part,
-                embedding=vector,
-                content_hash=digest,
-                dim=len(vector),
-                provider=provider,
-            )
+        chunk = KnowledgeChunk(
+            org_id=org_id,
+            doc_id=doc_id,
+            content=part,
+            embedding=vector,
+            content_hash=digest,
+            dim=len(vector),
+            provider=provider,
         )
+        db.add(chunk)
+        fresh.append((chunk, vector))
         embedded += 1
 
     db.flush()
     if commit:
         db.commit()
+    kb_vector.sync(db, {chunk.id: vector for chunk, vector in fresh})
     logger.info(
         "kb indexed org=%s doc=%s parts=%s embedded=%s reason=%s",
         org_id,
@@ -140,19 +142,21 @@ def append_chunk(db: Session, *, org_id: str, doc_id: str, text: str, commit: bo
     ):
         return
     vector, provider = embed_for_kb(db, org_id, body)
-    db.add(
-        KnowledgeChunk(
-            org_id=org_id,
-            doc_id=doc_id,
-            content=body,
-            embedding=vector,
-            content_hash=content_sha1(body),
-            dim=len(vector),
-            provider=provider,
-        )
+    chunk = KnowledgeChunk(
+        org_id=org_id,
+        doc_id=doc_id,
+        content=body,
+        embedding=vector,
+        content_hash=content_sha1(body),
+        dim=len(vector),
+        provider=provider,
     )
+    db.add(chunk)
     if commit:
         db.commit()
+    else:
+        db.flush()
+    kb_vector.sync(db, {chunk.id: vector})
 
 
 def search(
@@ -194,19 +198,18 @@ def search(
 
     settings = get_settings()
     total = db.query(KnowledgeChunk.id).filter(KnowledgeChunk.org_id == org_id).count()
-    # Newest first: if the cap bites, it bites on the oldest text, not at random.
-    rows = (
-        db.query(KnowledgeChunk)
-        .filter(KnowledgeChunk.org_id == org_id)
-        .order_by(KnowledgeChunk.created_at.desc())
-        .limit(max(1, int(settings.kb_scan_limit)))
-        .all()
-    )
-
     floor = min_score_for(provider, len(qv))
-    hits, mismatched = _rank(rows, qv, floor=floor, k=k)
     model_dim = len(qv)
-    stale = bool(rows) and mismatched == len(rows) and provider != "local_hash"
+
+    # On the server the database does the cosine; on the desktop Python ranks the scan.
+    fast = _ann_hits(db, org_id, qv, floor=floor, k=k)
+    rows = _corpus(db, org_id, settings, vectors=fast is None)
+    scanned = len(rows)
+    if fast is None:
+        hits, mismatched = _rank(rows, qv, floor=floor, k=k)
+    else:
+        hits, mismatched = fast
+    stale = fast is None and bool(rows) and mismatched == scanned and provider != "local_hash"
     if stale:
         # The key arrived after the corpus was built, so nothing is comparable. Ranking on
         # the hash the chunks actually have keeps answers grounded (at old quality) instead
@@ -217,12 +220,12 @@ def search(
     hits, lex = _fuse(rows, query, hits, k=k)
 
     meta = {
-        "engine": "local",
+        "engine": "pgvector" if fast is not None else "local",
         "provider": provider,
         "dim": len(qv),
         "query_dim": model_dim,
         "total": total,
-        "scanned": len(rows),
+        "scanned": scanned,
         "dim_skipped": mismatched,
         "hits": len(hits),
         "top": round(float(hits[0][1]), 4) if hits else 0.0,
@@ -263,6 +266,51 @@ def _rank(rows: list, qv: list[float], *, floor: float, k: int) -> tuple[list, i
         scored.append((chunk, cosine(qv, vector)))
     scored.sort(key=lambda pair: pair[1], reverse=True)
     return [pair for pair in scored[: max(1, int(k))] if pair[1] >= floor], mismatched
+
+
+def _corpus(db: Session, org_id: str, settings: Any, *, vectors: bool = True) -> list:
+    """The bounded scan. Newest first: if the cap bites, it bites on the oldest text.
+
+    ``vectors=False`` leaves the JSON embeddings out of the SELECT — the word pass only
+    reads text, and on the server the vectors came from pgvector already.
+    """
+    from sqlalchemy.orm import defer
+
+    query = db.query(KnowledgeChunk)
+    if not vectors:
+        query = query.options(defer(KnowledgeChunk.embedding))
+    return (
+        query.filter(KnowledgeChunk.org_id == org_id)
+        .order_by(KnowledgeChunk.created_at.desc())
+        .limit(max(1, int(settings.kb_scan_limit)))
+        .all()
+    )
+
+
+def _ann_hits(db: Session, org_id: str, qv: list[float], *, floor: float, k: int):
+    """(hits, dim_skipped) from pgvector, or None when Python has to rank the corpus.
+
+    None is also the answer when the column exists but nothing has been backfilled into it:
+    an empty index must not read as "no chunk matches", which would skip the stale-corpus
+    fallback and return nothing at all.
+    """
+    if not kb_vector.is_postgres(db):
+        return None
+    try:
+        stats = kb_vector.counts(db, org_id, dim=len(qv))
+        if not stats["indexed"] or not stats["eligible"]:
+            return None
+        pairs = kb_vector.search(db, org_id, qv, dim=len(qv), k=max(4, int(k) * 3))
+    except Exception:  # noqa: BLE001 - a missing column or extension is not a search failure
+        logger.exception("kb pgvector search failed org=%s; scanning instead", org_id)
+        return None
+    if not pairs:
+        return None
+    by_id = {cid: score for cid, score in pairs}
+    rows = db.query(KnowledgeChunk).filter(KnowledgeChunk.id.in_(list(by_id))).all()
+    hits = [(row, by_id[row.id]) for row in rows if by_id[row.id] >= floor]
+    hits.sort(key=lambda pair: pair[1], reverse=True)
+    return hits[: max(1, int(k))], stats["total"] - stats["eligible"]
 
 
 def _fuse(rows: list, query: str, vec_hits: list, *, k: int) -> tuple[list, dict[str, int]]:
@@ -325,6 +373,7 @@ def stamp_existing(db: Session, *, org_id: str = "", limit: int = 0, commit: boo
 
     kept = reembedded = 0
     providers: dict[str, int] = {}
+    resync: dict[str, list[float]] = {}
     for row in rows:
         vector = row.embedding or []
         digest = content_sha1(row.content)
@@ -346,12 +395,15 @@ def stamp_existing(db: Session, *, org_id: str = "", limit: int = 0, commit: boo
         row.dim = len(new_vector)
         row.provider = provider
         row.content_hash = digest
+        resync[row.id] = new_vector
         reembedded += 1
         providers[provider] = providers.get(provider, 0) + 1
 
     db.flush()
     if commit:
         db.commit()
+    # Rows that only needed a label are left to sync_missing, which finds them by NULL.
+    kb_vector.sync(db, resync)
     stats = {
         "total": len(rows),
         "kept": kept,
