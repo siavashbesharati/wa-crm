@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getSession } from "@/lib/api";
-import { formatJalaliDue } from "@/lib/jalali";
+import { formatJalaliDue, isoToJalali, jalaliToIso } from "@/lib/jalali";
 import { IconBell } from "@/components/ui/Icons";
 
 type DueItem = {
@@ -21,6 +21,14 @@ const FA_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"] a
 
 function fa(value: number | string) {
   return String(value).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+}
+
+/* /tasks reads ?due= into its Jalali date field, so the link carries a day, not
+   an instant — the same shape the picker writes. */
+function dayHref(iso: string | null) {
+  const parts = isoToJalali(iso);
+  if (!parts) return "/tasks";
+  return `/tasks?due=${encodeURIComponent(jalaliToIso(parts[0], parts[1], parts[2]))}`;
 }
 
 /**
@@ -136,7 +144,7 @@ export function ReminderBell({ tone = "plain" }: { tone?: "plain" | "wa" }) {
               {due.map((item) => (
                 <li key={item.id}>
                   <Link
-                    href={`/tasks?due=${encodeURIComponent(item.due_at || "")}`}
+                    href={dayHref(item.due_at)}
                     onClick={() => setOpen(false)}
                   >
                     <span className="reminder-bell-title">{item.title || "بی‌عنوان"}</span>
