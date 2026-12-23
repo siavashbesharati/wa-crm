@@ -83,6 +83,9 @@ services:
       <<: *app_env
       DATABASE_URL: postgresql+psycopg://crm:crm@db:5432/crm
       REDIS_URL: redis://redis:6379/0
+      # The desktop allowlist is live: /api/router/* refuses AI to a number with no active row in
+      # `licences`. Granting a customer is one POST /admin/licences {"phone": …}.
+      LICENCE_ENFORCED: "true"
     volumes:
       - ./platform/desktop/releases:/var/lib/bidar/releases:ro
       - api_secrets:/app/.local
