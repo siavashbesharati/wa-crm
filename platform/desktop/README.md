@@ -14,6 +14,7 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `publish.ps1` | Windows | one-shot release: build, push the branch, ship the exe to this server, deploy |
 | `ingest-release.sh` | this Linux server (via ssh) | the server half of `publish.ps1`: `pre` pulls and opens the staging dir, `post` verifies, installs, deploys |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
+| `inspect-exe.py` | either (stdlib only) | reads the version literal back out of an exe's bundled UI, so a wrong label cannot be published |
 
 ## Publishing (manual — no CI of any kind)
 
@@ -50,6 +51,15 @@ Server code (web/API) is the separate step — `bash platform/desktop/deploy-ser
 the same value to `platform/web/VERSION` (generated and gitignored; the web image builds without
 `.git`, so that file is its fallback), then builds api+web and recreates **api, web and worker** with
 `--no-deps`. Check `curl -sS https://bidar-app.ir/api/health` afterwards.
+
+A deploy cannot change an exe: `deploy-server.sh` rebuilds the containers and re-publishes what
+`/api/desktop/releases` advertises, while the number the desktop footer shows was inlined into the
+JavaScript by `next build` and frozen into the archive on Windows. `ingest-release.sh post` therefore
+reads that literal back out of the uploaded binary (`inspect-exe.py`) before installing it — a file
+named `bidar-app.D342.exe` whose UI says anything else is rejected instead of served. If a running
+exe displays a number older than its own file name, the process answering on `127.0.0.1:8765` is not
+that exe: the second launch opens whatever instance already holds the port, so close the older
+process (or the Start Menu copy under `%LOCALAPPDATA%\Bidar`) and start the new file again.
 
 `build.ps1` reads `platform/web/VERSION` only as a fallback when the commit count is unavailable and
 never writes it; a missing file (fresh clone) shows as `dev` rather than failing the build. The

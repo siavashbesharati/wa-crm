@@ -42,6 +42,14 @@ post)
         exit 1
     }
     cd "$repo"
+    # The UI version string is compiled into the archive on Windows, so the file name is only a
+    # claim: an exe exported without NEXT_PUBLIC_APP_VERSION shows an old number forever and keeps
+    # telling its customers an update exists. Read the claim back out of the binary before it lands.
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$repo/platform/desktop/inspect-exe.py" "$stage/$exe"
+    else
+        printf 'python3 is not installed here, the bundled UI version was NOT verified\n' >&2
+    fi
     mv -f "$stage/$exe" "$releases/$exe"
     mv -f "$stage/$sidecar" "$releases/$sidecar"
     rmdir "$stage"
