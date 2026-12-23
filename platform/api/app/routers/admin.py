@@ -1517,39 +1517,30 @@ def admin_reply_ticket(
     return {"ok": True}
 
 
-# ── Desktop licences ─────────────────────────────────────────────
+# ── Desktop allowlist ────────────────────────────────────────────
+# A row here IS the entitlement: /api/router/session/check answers for a number because this
+# table holds it. Nothing is typed into the exe, and nothing is signed.
 
 
-def _licence_phone(raw: str) -> str:
-    """Normalize an operator-typed number, refusing one that would silently grant nobody."""
-    typed = (raw or "").strip()
-    if not typed:
-        return ""
-    stored = normalize_phone_for_storage(typed)
-    if not stored or len(stored) < 10:
-        raise HTTPException(status_code=400, detail="شماره موبایل معتبر نیست (مثال: 09120674032)")
-    return stored
+def _who(row: Licence) -> str:
+    return row.phone or f"ردیف {row.id[:8]}"
 
 
 class LicenceIn(BaseModel):
+    # The allowlist is keyed on the number: set it here and the desktop is entitled at once.
+    phone: str = Field(default="", max_length=32)
     holder: str = Field(default="", max_length=120)
     plan: str = Field(default="scale", min_length=2, max_length=40)
     months: int | None = Field(default=None, ge=1, le=120)
-    max_activations: int = Field(default=3, ge=1, le=20)
     note: str = Field(default="", max_length=400)
-    # Left empty the server generates one; only set it to import a key you already sold.
-    key: str = Field(default="", max_length=40)
-    # The allowlist is keyed on the number: set it here and the desktop is entitled at once.
-    phone: str = Field(default="", max_length=32)
 
 
 class LicencePatchIn(BaseModel):
-    holder: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=32)
+    holder: str | None = Field(default=None, max_length=120)
     plan: str | None = Field(default=None, min_length=2, max_length=40)
     status: str | None = Field(default=None, pattern="^(active|revoked)$")
     note: str | None = Field(default=None, max_length=400)
-    max_activations: int | None = Field(default=None, ge=1, le=20)
     extend_days: int | None = Field(default=None, ge=1, le=3650)
     reset_device: bool | None = None
 
@@ -1559,16 +1550,16 @@ def admin_list_licences(
     db: Session = Depends(get_db),
     _auth: SuperAuthContext = Depends(get_super_auth),
 ):
-    from app.services.licensing import row_out
+    from app.services.entitlements import row_out
 
     rows = db.query(Licence).order_by(Licence.created_at.desc()).limit(500).all()
-    active = sum(1 for r in rows if r.status == "active")
     return {
         "ok": True,
         "count": len(rows),
-        "active": active,
+        "active": sum(1 for r in rows if r.status == "active"),
         "revoked": sum(1 for r in rows if r.status == "revoked"),
-        "activated": sum(1 for r in rows if r.install_id),
+        # Which of these numbers have a copy of the app actually reporting in.
+        "seen": sum(1 for r in rows if r.last_seen_at),
         "licences": [row_out(r, db) for r in rows],
     }
 
@@ -1579,30 +1570,28 @@ def admin_create_licence(
     db: Session = Depends(get_db),
     auth: SuperAuthContext = Depends(get_super_auth),
 ):
-    from app.services.licensing import issue, row_out
+    from app.services import entitlements
+    from app.services.entitlements import row_out
 
-    row = issue(
+    # grant() normalizes and refuses a number that would entitle nobody
+    row = entitlements.grant(
         db,
+        phone=body.phone,
         holder=body.holder,
-        phone=_licence_phone(body.phone),
         plan=body.plan,
         months=body.months,
-        perpetual=body.months is None,
-        max_activations=body.max_activations,
         note=body.note,
-        key=body.key,
     )
     audit.record(
         db,
         "licence.issue",
         user_id=auth.user.id,
-        message="صدور کلید " + _mask_key(row.key) + f" برای «{row.holder or 'بدون نام'}»",
+        message=f"اجازهٔ استفاده برای {_who(row)}" + (f" — «{row.holder}»" if row.holder else ""),
         meta={
             "licence_id": row.id,
-            "key": _mask_key(row.key),
+            "phone": row.phone,
             "plan": row.plan,
             "expires_at": row.expires_at.isoformat(timespec="minutes") if row.expires_at else None,
-            "max_activations": row.max_activations,
         },
         commit=True,
     )
@@ -1617,41 +1606,36 @@ def admin_patch_licence(
     auth: SuperAuthContext = Depends(get_super_auth),
 ):
     from app.plans import plan_exists
-    from app.services.licensing import row_out
+    from app.services import entitlements
+    from app.services.entitlements import row_out
 
     row = db.get(Licence, licence_id)
     if not row:
-        raise HTTPException(status_code=404, detail="کلید پیدا نشد")
+        raise HTTPException(status_code=404, detail="مجوز پیدا نشد")
     data = body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
-    tracked = ("holder", "phone", "plan", "status", "note", "max_activations", "expires_at", "install_id", "activations")
+    tracked = ("holder", "phone", "plan", "status", "note", "expires_at", "install_id")
     before = {name: getattr(row, name) for name in tracked}
 
     if data.get("holder") is not None:
         row.holder = str(data["holder"]).strip()[:120]
     if data.get("phone") is not None:
-        row.phone = _licence_phone(data["phone"])
+        row.phone = entitlements.stored_phone(data["phone"])
     if data.get("note") is not None:
         row.note = str(data["note"]).strip()[:400]
-    if data.get("max_activations") is not None:
-        row.max_activations = int(data["max_activations"])
     if data.get("plan"):
         slug = str(data["plan"]).strip().lower()
         if not plan_exists(slug, db=db):
             raise HTTPException(status_code=400, detail=f"پلن «{slug}» تعریف نشده است")
         row.plan = slug
     if data.get("extend_days"):
-        # Extending a perpetual key is a no-op on purpose — perpetual keys never expire.
-        base = row.expires_at or datetime.utcnow()
+        # Extending a perpetual grant is a no-op on purpose — a sold desktop app never expires.
         if row.expires_at:
-            row.expires_at = max(base, datetime.utcnow()) + timedelta(days=int(data["extend_days"]))
+            row.expires_at = max(row.expires_at, datetime.utcnow()) + timedelta(days=int(data["extend_days"]))
     if data.get("status"):
         row.status = str(data["status"])
     if data.get("reset_device"):
-        # The old machine keeps working until its ticket ages out. Only a human can
-        # rewind the move budget — a client-side deactivate deliberately cannot.
-        if row.install_id:
-            row.install_id = ""
-        row.activations = 0
+        # The app re-binds it on its next check, so this only forgets which laptop it saw.
+        row.install_id = ""
     row.updated_at = datetime.utcnow()
     db.add(row)
     changes = audit.diff(before, {name: getattr(row, name) for name in tracked})
@@ -1660,8 +1644,8 @@ def admin_patch_licence(
             db,
             "licence.update",
             user_id=auth.user.id,
-            message=("لغو کلید " if row.status == "revoked" else "ویرایش کلید ") + _mask_key(row.key),
-            meta={"licence_id": row.id, "holder": row.holder, "phone": row.phone, "changes": changes},
+            message=("لغو دسترسی " if row.status == "revoked" else "ویرایش دسترسی ") + _who(row),
+            meta={"licence_id": row.id, "holder": row.holder, "changes": changes},
         )
     db.commit()
     db.refresh(row)

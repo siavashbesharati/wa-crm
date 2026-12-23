@@ -7,14 +7,15 @@ most recently seen one. `guard_llm` is the enforcement side and `check` is what 
 every 30 minutes; both read the same rows, so a phone cannot be valid to the banner and
 invalid to the AI.
 
-`app/services/licensing.py` still holds the key/ticket machinery, which nothing in the desktop
-app calls any more; that module is deleted with its columns, not here.
+`grant` is the other half: the operator typing a number into /super IS the act of selling, so
+nothing has to be activated on the customer machine for this table to answer. The key/ticket
+machinery that used to sit next to it (`app/services/licensing.py`) is gone with its columns.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Licence
+from app.plans import plan_exists
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 
 logger = logging.getLogger("entitlements")
@@ -112,3 +114,76 @@ def guard_llm(db: Session, phone: str) -> Licence | None:
     db.add(row)
     db.commit()
     return row
+
+
+def stored_phone(raw: str) -> str:
+    """Normalize an operator-typed number, refusing one that would silently grant nobody.
+
+    The rule lives here rather than in the route because `grant` is the only writer of a row:
+    a Persian-digit or spaced number that reaches the table matches no alias in `_candidates`.
+    """
+    typed = (raw or "").strip()
+    if not typed:
+        return ""
+    stored = normalize_phone_for_storage(typed)
+    if not stored or len(stored) < 10:
+        raise HTTPException(status_code=400, detail="شماره موبایل معتبر نیست (مثال: 09120674032)")
+    return stored
+
+
+def grant(
+    db: Session,
+    *,
+    phone: str = "",
+    holder: str = "",
+    plan: str = "scale",
+    months: int | None = None,
+    note: str = "",
+) -> Licence:
+    """Allow a number. `months` empty means perpetual, because a sold desktop app is not rented."""
+    slug = (plan or "").strip().lower()
+    if not plan_exists(slug, db=db):
+        raise HTTPException(status_code=400, detail=f"پلن «{slug}» تعریف نشده است")
+    if months is not None and int(months) < 1:
+        raise HTTPException(status_code=400, detail="مدت مجوز باید حداقل یک ماه باشد")
+    row = Licence(
+        phone=stored_phone(phone),
+        holder=(holder or "").strip()[:120],
+        plan=slug,
+        status="active",
+        expires_at=None if months is None else datetime.utcnow() + timedelta(days=30 * int(months)),
+        note=(note or "").strip()[:400],
+        llm_calls=0,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    logger.info("allowlist granted phone=%s plan=%s holder=%s", row.phone, row.plan, row.holder)
+    return row
+
+
+def seats(plan: str, db: Session | None = None) -> int:
+    from app.plans import plan_limits
+
+    try:
+        return int(plan_limits(plan, db=db).get("max_seats") or 1)
+    except Exception:  # noqa: BLE001 - a row must still be listable when its plan vanished
+        return 1
+
+
+def row_out(row: Licence, db: Session | None = None) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "phone": row.phone or "",
+        "holder": row.holder or "",
+        "plan": row.plan,
+        "seats": seats(row.plan, db),
+        "status": row.status,
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        "perpetual": row.expires_at is None,
+        "install_id": row.install_id or "",
+        "llm_calls": int(row.llm_calls or 0),
+        "note": row.note or "",
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
+    }

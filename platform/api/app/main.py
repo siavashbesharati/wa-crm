@@ -519,11 +519,27 @@ def _ensure_db_columns() -> None:
                     "ADD COLUMN onboarding_state JSON DEFAULT '{}'"
                 )
             )
+    if "licences" in tables:
+        # Licence keys are gone (app/services/entitlements.py): a row is a phone number now.
+        cols = {c["name"] for c in insp.get_columns("licences")}
+        with engine.begin() as conn:
+            if "phone" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN phone VARCHAR(32) DEFAULT ''"))
+            if "install_id" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN install_id VARCHAR(64) DEFAULT ''"))
+            if "last_seen_at" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN last_seen_at TIMESTAMP"))
+            for stale in ("key", "max_activations", "activations", "activated_at"):
+                if stale in cols:
+                    try:
+                        conn.execute(text(f"ALTER TABLE licences DROP COLUMN {stale}"))
+                    except Exception:  # noqa: BLE001 - old SQLite cannot drop an indexed column
+                        pass
     _ensure_audit_scope()
 
 
 def _ensure_audit_scope() -> None:
-    """audit_events.org_id must allow NULL: a licence revoke or a /super login belongs
+    """audit_events.org_id must allow NULL: a grant revoke or a /super login belongs
     to no business. Postgres drops the constraint in place; SQLite cannot alter it, so
     the (empty) table is rebuilt from the model instead."""
     from sqlalchemy import inspect as sa_inspect, text

@@ -74,7 +74,7 @@ class TestSuperRoutesWriteAudit(unittest.TestCase):
         ensure_default_plans(self.db)
         self.db.add(User(id="admin-1", phone="09120000000", display_name="مالک"))
         self.auth = SimpleNamespace(user=SimpleNamespace(id="admin-1"))
-        self.licence = Licence(key="BIDAR-AAAA-BBBB-CCCC-DDDD", holder="مریم", plan="growth")
+        self.licence = Licence(phone="09120674032", holder="مریم", plan="growth")
         self.db.add(self.licence)
         self.db.commit()
 
@@ -97,7 +97,7 @@ class TestSuperRoutesWriteAudit(unittest.TestCase):
         self.assertIsNone(row.org_id)
         self.assertEqual(row.user_id, "admin-1")
         self.assertEqual(row.meta["changes"]["status"], {"from": "active", "to": "revoked"})
-        self.assertIn("لغو کلید", row.message)
+        self.assertIn("لغو دسترسی", row.message)
 
     def test_a_patch_that_changes_nothing_writes_no_trail(self):
         # holder="" would be a real change (it clears مریم); note="" is already its value.
@@ -106,16 +106,20 @@ class TestSuperRoutesWriteAudit(unittest.TestCase):
         )
         self.assertEqual(self.events(), [])
 
-    def test_the_key_is_masked_in_the_trail(self):
+    def test_the_trail_names_the_number_it_changed(self):
+        """The number is the subject of the ruling, not a secret: an operator reading the trail
+        later must see which customer lost access. Only keys ever needed masking."""
         admin.admin_patch_licence(
             self.licence.id, admin.LicencePatchIn(status="revoked"), db=self.db, auth=self.auth
         )
-        blob = json.dumps(self.events()[0].meta) + self.events()[0].message
-        self.assertNotIn("BIDAR-AAAA-BBBB-CCCC-DDDD", blob)
+        row = self.events()[0]
+        blob = json.dumps(row.meta) + row.message
+        self.assertIn("09120674032", blob)
+        self.assertEqual(row.meta["changes"]["status"], {"from": "active", "to": "revoked"})
 
     def test_issuing_a_licence_records_it(self):
         admin.admin_create_licence(
-            admin.LicenceIn(holder="رضا", plan="growth", months=6), db=self.db, auth=self.auth
+            admin.LicenceIn(phone="09351112233", holder="رضا", plan="growth", months=6), db=self.db, auth=self.auth
         )
         row = self.events()[0]
         self.assertEqual(row.event_type, "licence.issue")

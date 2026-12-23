@@ -14,7 +14,7 @@ from app.models import AuditEvent, Licence, PlatformSetting, PricingPlan, User
 from app.plans import ensure_default_plans
 from app.routers import admin
 from app.routers.router import RouterSessionCheckIn, router_session_check
-from app.services import entitlements, licensing
+from app.services import entitlements
 from app.services.phone import normalize_phone_for_storage
 
 
@@ -28,12 +28,8 @@ def allow(
     last_seen: datetime | None = None,
     install_id: str = "",
 ) -> Licence:
-    """Write an allowlist row the way /super will once the key columns are gone.
-
-    `key` is still a NOT NULL unique column, so it is filled with a generated one and ignored.
-    """
+    """Write an allowlist row the way /super does it: a number and a plan, nothing else."""
     row = Licence(
-        key=licensing.new_key(),
         holder="",
         plan=plan,
         status=status,
@@ -245,6 +241,46 @@ class TestOperatorGrant(unittest.TestCase):
             admin.admin_create_licence(admin.LicenceIn(phone="سلام"), db=self.db, auth=self.auth)
         self.assertEqual(bad.exception.status_code, 400)
         self.assertEqual(self.db.query(Licence).count(), 0)
+
+
+class TestGrantShape(AllowlistTestCase):
+    """`grant` is the only writer of a new row now, so its two knobs must hold."""
+
+    def test_no_months_means_perpetual_because_a_sold_app_is_not_rented(self):
+        row = entitlements.grant(self.db, phone="09120674032", holder="رضا", plan="growth")
+        self.assertIsNone(row.expires_at)
+        self.assertTrue(entitlements.row_out(row)["perpetual"])
+        self.assertTrue(entitlements.check(self.db, "09120674032")["valid"])
+
+    def test_months_expire_the_row_and_only_the_row(self):
+        row = entitlements.grant(self.db, phone="09120674032", plan="scale", months=6)
+        self.assertIsNotNone(row.expires_at)
+        self.assertFalse(entitlements.row_out(row)["perpetual"])
+
+    def test_a_plan_that_does_not_exist_is_refused(self):
+        with self.assertRaises(HTTPException) as bad:
+            entitlements.grant(self.db, phone="09120674032", plan="diamond")
+        self.assertEqual(bad.exception.status_code, 400)
+
+    def test_a_zero_month_grant_is_refused_rather_than_making_an_instant_expiry(self):
+        with self.assertRaises(HTTPException) as bad:
+            entitlements.grant(self.db, phone="09120674032", months=0)
+        self.assertEqual(bad.exception.status_code, 400)
+
+    def test_a_number_typed_with_persian_digits_still_entitles(self):
+        """`grant` is the only writer now, so it — not the route — has to normalize the number."""
+        row = entitlements.grant(self.db, phone="۰۹۱۲ ۸۸۸ ۷۷۶۶", plan="scale")
+        self.assertEqual(row.phone, "09128887766")
+        self.assertTrue(entitlements.check(self.db, "09128887766")["valid"])
+
+    def test_the_listed_row_carries_the_number_and_never_a_key(self):
+        row = entitlements.grant(self.db, phone="09120674032", holder="رضا", plan="starter")
+        out = entitlements.row_out(row, self.db)
+        self.assertEqual(out["phone"], "09120674032")
+        self.assertEqual(out["holder"], "رضا")
+        self.assertGreaterEqual(out["seats"], 1)
+        self.assertNotIn("key", out)
+        self.assertNotIn("activations", out)
 
 
 if __name__ == "__main__":  # pragma: no cover

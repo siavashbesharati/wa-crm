@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
     # server = hosted deployment (Postgres, Redis, SMS OTP, Zibal).
-    # desktop = packaged Windows app (SQLite, file queue, licence key).
+    # desktop = packaged Windows app (SQLite, file queue, allowlist-checked phone).
     edition: str = "server"
     database_url: str = _default_database_url()
     redis_url: str = "redis://localhost:6379/0"
@@ -178,11 +178,8 @@ class Settings(BaseSettings):
     router_base_url: str = "https://bidar-app.ir/api"
     router_token_days: int = 365
     router_llm_daily_limit: int = 300
-    # How long a signed desktop licence ticket stays acceptable offline. Shorter means
-    # revocation bites faster; longer means a customer without internet keeps AI.
-    licence_ticket_days: int = 30
-    # Hosted AI gate. Off by default so installs made before licences exist keep working;
-    # flip it only after every live phone has been issued a key.
+    # Hosted AI gate. Off by default so an api that predates the allowlist keeps serving;
+    # the desktop asks /router/session/check on its own, so flipping this only cuts hosted AI.
     licence_enforced: bool = False
     # Desktop edition only: how often entitlement_keeper re-asks the hosted router whether this
     # number is still on the allowlist. 0 = ask once, at login, and never again.

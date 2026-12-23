@@ -7,8 +7,9 @@ that installs it.
 
 Public on purpose: the artifact is meant for anyone holding the link, and a desktop build carries
 no server secret (EDITION=desktop gets its JWT/connector keys from %LOCALAPPDATA%\\Bidar on first
-run). Access control, if it is ever needed, belongs in front of this (a licence check at
-activation), not in a directory listing.
+run). Access control, if it is ever needed, belongs in front of this (the allowlist in
+app/services/entitlements.py decides what a number may use, never who may download a file),
+not in a directory listing.
 """
 
 from __future__ import annotations
