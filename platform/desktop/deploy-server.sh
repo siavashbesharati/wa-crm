@@ -16,7 +16,15 @@ if [ "$(cat platform/web/VERSION 2>/dev/null)" != "$VERSION" ]; then
     printf 'platform/web/VERSION -> %s\n' "$VERSION"
 fi
 
-docker compose build api web
+# One service per invocation. Four of the five combined `build api web` runs on the VPS stalled
+# inside BuildKit at "[web internal] load metadata for docker.io/library/node:20-bookworm-slim" —
+# the api half finished, the web half sat at 0% CPU with no open socket until the client was
+# killed; the fifth run passed the same step in twenty seconds. Building web alone clears that
+# step in seconds, and a build that only ever touches one service cannot show that pattern.
+# (The classic engine builder is not an alternative: it refuses this Dockerfile's
+# `COPY --chown=app:app`, because node:20-bookworm-slim has no `app` user.)
+docker compose build api
+docker compose build web
 # The worker runs `python -m app.workers.runner` from the api image, so api code changes
 # only take effect there once it is recreated too.
 docker compose up -d --no-deps api web worker
