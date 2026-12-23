@@ -29,9 +29,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-
 from app.config import desktop_data_dir, get_settings
+from app.database import get_db
 
 logger = logging.getLogger("desktop_releases")
 router = APIRouter(prefix="/desktop", tags=["desktop"])
@@ -408,8 +407,8 @@ def entitlement_state(db: Session = Depends(get_db)) -> dict:
 def entitlement_recheck(db: Session = Depends(get_db)) -> dict:
     """Ask the router again, for the customer who just renewed and will not wait 30 minutes.
 
-    The 10-second floor is for the banner button alone: the revalidation thread ticks on its own
-    schedule, and every click that did reach the router was a click the operator paid for.
+    The 10-second floor is for the banner button alone: two tabs, or a customer pressing it while
+    the panel loads, would otherwise send one hosted request per click.
     """
     _desktop_only()
     from app.services import entitlement_keeper
