@@ -7,6 +7,7 @@ import { api, saveSession } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card, EmptyState } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
+import { Modal } from "@/components/ui/Modal";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { useToast } from "@/components/ui/Toast";
 
@@ -31,6 +32,8 @@ export default function SuperBusinessesPage() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [plan, setPlan] = useState("growth");
+  const [doomed, setDoomed] = useState<Business | null>(null);
+  const [typedName, setTypedName] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -139,8 +142,28 @@ export default function SuperBusinessesPage() {
     }
   }
 
+  async function deleteBusiness() {
+    if (!doomed || typedName.trim() !== doomed.name) return;
+    setBusy(true);
+    try {
+      const out = await api<{ rows: number }>(`/admin/businesses/${doomed.org_id}`, {
+        method: "DELETE",
+        platform: true,
+        body: JSON.stringify({ confirm: doomed.name })
+      });
+      toast.push(`«${doomed.name}» و ${out.rows} ردیف آن حذف شد`, "ok");
+      setDoomed(null);
+      setTypedName("");
+      await load();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <SuperShell title="کسب‌وکارها" sub="ثبت، پلن، تعلیق و ورود پشتیبانی به پنل هر سازمان">
+    <SuperShell title="کسب‌وکارها" sub="ثبت، پلن، تعلیق، ورود پشتیبانی و حذف هر سازمان">
       <div className="stack" style={{ display: "grid", gap: 16 }}>
       
         <Card
@@ -226,6 +249,16 @@ export default function SuperBusinessesPage() {
                                 فعال‌سازی
                               </Button>
                             )}
+                            <Button
+                              variant="danger"
+                              loading={busy}
+                              onClick={() => {
+                                setDoomed(b);
+                                setTypedName("");
+                              }}
+                            >
+                              حذف
+                            </Button>
                           </div>
                         </td>
                       </tr>
@@ -297,6 +330,17 @@ export default function SuperBusinessesPage() {
                             فعال‌سازی
                           </Button>
                         )}
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          loading={busy}
+                          onClick={() => {
+                            setDoomed(b);
+                            setTypedName("");
+                          }}
+                        >
+                          حذف
+                        </Button>
                       </div>
                     </article>
                   ))}
@@ -306,6 +350,42 @@ export default function SuperBusinessesPage() {
           )}
         </Card>
       </div>
+
+      <Modal
+        open={!!doomed}
+        title={`حذف همیشگی «${doomed?.name ?? ""}»`}
+        presentation="dialog"
+        onClose={() => setDoomed(null)}
+        footer={
+          <>
+            <Button
+              variant="danger"
+              loading={busy}
+              disabled={!doomed || typedName.trim() !== doomed.name}
+              onClick={deleteBusiness}
+            >
+              حذف همیشگی
+            </Button>
+            <Button variant="secondary" onClick={() => setDoomed(null)}>
+              انصراف
+            </Button>
+          </>
+        }
+      >
+        <p>
+          پیام‌ها، سرنخ‌ها، کارها، دانش هوش مصنوعی، پرداخت‌ها و تاریخچه همین کسب‌وکار پاک می‌شود و
+          به هیچ وجه برنمی‌گردد. اکانت‌های کاربری، پلن‌ها و فهرست اجازه‌های دسکتاپ دست نمی‌خورند.
+        </p>
+        <label style={{ display: "grid", gap: 6, marginTop: 12 }}>
+          برای تأیید، نام کسب‌وکار را تایپ کنید
+          <input
+            value={typedName}
+            onChange={(e) => setTypedName(e.target.value)}
+            placeholder={doomed?.name}
+            autoFocus
+          />
+        </label>
+      </Modal>
     </SuperShell>
   );
 }

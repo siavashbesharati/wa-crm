@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import get_db
+from app.database import Base, get_db
 from app.deps import SuperAuthContext, get_super_auth
 from app.plans import ensure_default_plans, list_plans_admin, plan_exists, plan_limits, row_to_meta
 from app.schemas import LogoutIn, OtpRequestIn, OtpVerifyIn, TokenOut, TokenRefreshIn
@@ -40,6 +41,7 @@ from app.models import (
     User,
 )
 
+logger = logging.getLogger("admin")
 router = APIRouter(prefix="/admin", tags=["admin"])
 settings = get_settings()
 
@@ -432,6 +434,100 @@ def patch_business(
     db.commit()
     db.refresh(org)
     return _business_out(db, org)
+
+
+# Every org-scoped table, children before parents. All of these carry a real FK to
+# organizations.id, so Postgres refuses to delete the org while one row is left behind; the order
+# only matters for SQLite, where FKs are off unless a connection turns them on.
+def _owned_tables() -> list[tuple[str, str]]:
+    """Every table whose rows belong to one business, as (table, sql-condition) pairs.
+
+    Walked backwards through `sorted_tables` — SQLAlchemy's creation order — so a row is always
+    erased after everything that points at it; a RESTRICT constraint is the only thing standing
+    between a wrong order and half a customer left behind. Most tables carry their own org_id;
+    a device state hangs off the channel account instead, so it is reached through that account.
+    A new table is covered by a deletion without anyone adding its name here.
+    """
+    scoped = {t.name for t in Base.metadata.sorted_tables if "org_id" in t.columns}
+    owned: list[tuple[str, str]] = []
+    for table in reversed(Base.metadata.sorted_tables):
+        if "org_id" in table.columns:
+            owned.append((table.name, "org_id = :org"))
+            continue
+        for fk in table.foreign_keys:
+            if fk.column.table.name in scoped:
+                owned.append(
+                    (
+                        table.name,
+                        f"{fk.parent.name} in (select id from {fk.column.table.name} where org_id = :org)",
+                    )
+                )
+                break
+    return owned
+
+
+class BusinessDeleteIn(BaseModel):
+    """The name has to be typed back: one stray DELETE must not erase a customer's whole year."""
+
+    confirm: str = Field(default="", max_length=200)
+
+
+@router.delete("/businesses/{org_id}")
+def delete_business(
+    org_id: str,
+    body: BusinessDeleteIn | None = None,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Erase a business and everything it produced. Users, plans and licences survive."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    org = db.get(Organization, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="کسب‌وکار یافت نشد")
+    name = org.name
+    if (body.confirm if body else "").strip() != name:
+        raise HTTPException(status_code=400, detail=f"برای حذف، نام «{name}» را دقیقاً تایپ کنید")
+
+    owner = _owner_for_org(db, org_id)
+    snapshot = {"name": name, "plan": org.plan, "status": org.status, "owner_phone": owner.phone if owner else ""}
+
+    # Vectors live outside the database, so they have to go while the rows are still readable.
+    from app.services import pinecone_kb
+
+    doc_ids = db.execute(
+        text("select id from knowledge_docs where org_id = :org"), {"org": org_id}
+    ).scalars().all()
+    for doc_id in doc_ids:
+        pinecone_kb.delete_doc(org_id=org_id, doc_id=doc_id, db=db)
+
+    params = {"org": org_id}
+    counts: dict[str, int] = {}
+    try:
+        for table, where in (*_owned_tables(), ("organizations", "id = :org")):
+            gone = int(db.execute(text(f"delete from {table} where {where}"), params).rowcount)  # noqa: S608
+            if gone > 0:
+                counts[table] = gone
+        # Queued, not committed: the trail and the erasure are one transaction or neither.
+        audit.record(
+            db,
+            "business.delete",
+            user_id=auth.user.id,
+            message=f"حذف کسب‌وکار «{name}»",
+            meta={**snapshot, "counts": counts, "rows": sum(counts.values())},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        # An org_id column with no FK behind it would let half a business survive here; the
+        # rollback means it is all-or-nothing, and the operator gets to keep the row.
+        db.rollback()
+        logger.error("business delete blocked org=%s: %s", org_id, exc)
+        raise HTTPException(status_code=409, detail="چیزی حذف نشد: این کسب‌وکار به داده‌ای وابسته است که این فهرست نمی‌شناسد") from exc
+
+    rows = sum(counts.values())
+    logger.info("business deleted org=%s name=%s rows=%s", org_id, name, rows)
+    return {"ok": True, "name": name, "rows": rows, "counts": counts}
 
 
 @router.post("/enter", response_model=TokenOut)
