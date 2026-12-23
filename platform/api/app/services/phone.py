@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import re
 
+from fastapi import HTTPException
+
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 _IR_LOCAL = re.compile(r"^09\d{9}$")
+
+# Spoken to a customer who typed the number by hand, so it names the shape instead of the failure.
+IR_MOBILE_HINT = "شماره موبایل ایرانی کامل وارد کنید — ۱۱ رقم، مثلاً ۰۹۱۲۱۲۳۴۵۶۷"
 
 
 def ascii_digits(phone: str) -> str:
@@ -36,6 +41,20 @@ def normalize_ir_mobile(phone: str) -> str:
     if not local:
         raise ValueError("شماره موبایل نامعتبر است")
     return local
+
+
+def require_ir_mobile(raw: str) -> str:
+    """Canonical 09XXXXXXXXX for a login form, or a 400 that says what to fix.
+
+    Both OTP doors used to accept any run of eight digits, so a number missing one digit got an
+    OtpChallenge row written, reached sms.ir, and came back as "شماره موبایل نامعتبر است" — a
+    message that never mentions the digit the customer dropped. Refusing here also spends no SMS
+    quota and leaves no half-verified challenge behind.
+    """
+    ir = try_normalize_ir_mobile(raw)
+    if not ir:
+        raise HTTPException(status_code=400, detail=IR_MOBILE_HINT)
+    return ir
 
 
 def normalize_phone_for_storage(phone: str) -> str:

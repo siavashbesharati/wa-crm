@@ -27,7 +27,7 @@ from app.schemas import (
 )
 from app.services import router_client
 from app.services.otp import consume_otp, issue_otp
-from app.services.phone import normalize_phone_for_storage, phone_aliases
+from app.services.phone import phone_aliases, require_ir_mobile
 from app.services.security import (
     create_access_token,
     create_refresh_token,
@@ -49,11 +49,6 @@ AVATAR_MIMES = {
     "image/gif",
 }
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
-
-
-def _normalize_phone(phone: str) -> str:
-    n = normalize_phone_for_storage(phone)
-    return n or "".join(ch for ch in (phone or "") if ch.isdigit() or ch == "+")
 
 
 def _find_user_by_phone(db: Session, phone: str) -> User | None:
@@ -131,9 +126,7 @@ def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
     Desktop edition forwards the request to the hosted router (bidar-app.ir) so the
     SMS.ir key stays on the server; the hosted edition sends it directly.
     """
-    phone = _normalize_phone(body.phone)
-    if len(phone) < 8:
-        raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
+    phone = require_ir_mobile(body.phone)
     if settings.is_desktop:
         router_client.otp_request(phone)
         return {
@@ -154,9 +147,7 @@ def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
 @router.post("/otp/verify", response_model=TokenOut)
 def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
     """If phone exists → login. If not → create draft business + start wizard."""
-    phone = _normalize_phone(body.phone)
-    if len(phone) < 8:
-        raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
+    phone = require_ir_mobile(body.phone)
 
     if settings.is_desktop:
         data = router_client.otp_verify(phone, body.code.strip())

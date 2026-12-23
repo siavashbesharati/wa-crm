@@ -24,7 +24,7 @@ from app.database import get_db
 from app.models import RouterToken
 from app.services import entitlements
 from app.services.otp import consume_otp, issue_otp
-from app.services.phone import normalize_phone_for_storage
+from app.services.phone import require_ir_mobile
 
 router = APIRouter(prefix="/router", tags=["router"])
 
@@ -56,15 +56,6 @@ class RouterSessionCheckIn(BaseModel):
 def _hosted_only() -> None:
     if get_settings().is_desktop:
         raise HTTPException(status_code=404, detail="در دسترس نیست")
-
-
-def _normalize_phone(raw: str) -> str:
-    phone = normalize_phone_for_storage(raw)
-    if not phone:
-        phone = "".join(ch for ch in (raw or "") if ch.isdigit() or ch == "+")
-    if len(phone) < 8:
-        raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
-    return phone
 
 
 def _client_ip(request: Request) -> str:
@@ -124,7 +115,7 @@ def get_router_auth(
 def router_otp_request(body: RouterOtpRequestIn, request: Request, db: Session = Depends(get_db)):
     _hosted_only()
     _rate_limit_ip(request)
-    phone = _normalize_phone(body.phone)
+    phone = require_ir_mobile(body.phone)
     issue_otp(db, phone)
     return {"ok": True, "message": "کد تأیید پیامک شد"}
 
@@ -133,7 +124,7 @@ def router_otp_request(body: RouterOtpRequestIn, request: Request, db: Session =
 def router_otp_verify(body: RouterOtpVerifyIn, request: Request, db: Session = Depends(get_db)):
     _hosted_only()
     _rate_limit_ip(request)
-    phone = _normalize_phone(body.phone)
+    phone = require_ir_mobile(body.phone)
     consume_otp(db, phone, body.code)
     raw = secrets.token_urlsafe(32)
     days = max(1, int(get_settings().router_token_days or 365))
