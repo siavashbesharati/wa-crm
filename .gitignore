@@ -51,3 +51,6 @@ platform/desktop/releases/
 
 # incremental tsc cache: rewritten by any typecheck or build, never a source change
 platform/web/tsconfig.tsbuildinfo
+
+# deploy stamp, rewritten by platform/desktop/deploy-server.sh on every deploy
+platform/web/VERSION

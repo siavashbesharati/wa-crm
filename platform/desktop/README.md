@@ -28,13 +28,13 @@ PyInstaller cannot cross-compile, and the operator's own Windows machine is the 
 
 `publish.ps1` resolves the branch and version itself: it builds, verifies the exe against its
 `.sha256`, pushes the branch, then asks the server for two things through `ingest-release.sh` —
-`pre` (clean tree, else it prints the offending files and stops; `platform/web/VERSION` is exempt
-because `deploy-server.sh` rewrites it) `pull --ff-only` and open a `/tmp` staging dir, then `post`
-(re-check the checksum on the server, move both files into `platform/desktop/releases`, run
-`fetch-release.sh` and `deploy-server.sh`). `-SkipBuild`, `-SkipWeb` and `-SkipServer` do one half at
-a time. The remote work sits in a shell file on purpose: Windows PowerShell 5.1 strips double quotes
-from native arguments, which used to turn `test -z "$(git status --porcelain)"` into
-`test -z M <path>` on the server.
+`pre` (clean tree, else it prints the offending files and stops) `pull --ff-only` and open a `/tmp`
+staging dir, then `post` (re-check the checksum on the server, move both files into
+`platform/desktop/releases`, run `fetch-release.sh`, then `deploy-server.sh` **detached** behind
+`/tmp/bidar-deploy.lock` so a reset connection cannot abort a build halfway). `-SkipBuild`,
+`-SkipWeb` and `-SkipServer` do one half at a time. The remote work sits in a shell file on purpose:
+Windows PowerShell 5.1 strips double quotes from native arguments, which used to turn
+`test -z "$(git status --porcelain)"` into `test -z M <path>` on the server.
 
 Uploading an exe by hand needs no rebuild: `platform/desktop/releases` is bind-mounted read-only
 into the API as `/var/lib/bidar/releases`, and `/api/desktop/releases` selects the newest
@@ -47,13 +47,14 @@ scp bidar-app.D<ver>.exe bidar-app.D<ver>.exe.sha256 \
 
 Server code (web/API) is the separate step — `bash platform/desktop/deploy-server.sh` takes
 `D<commit-count>` from `git rev-list --count HEAD`, exports it as `NEXT_PUBLIC_APP_VERSION`, writes
-the same value to `platform/web/VERSION` (the web image builds without `.git`, so that file is its
-fallback), then builds api+web and recreates **api, web and worker** with `--no-deps`. Check
-`curl -sS https://bidar-app.ir/api/health` afterwards.
+the same value to `platform/web/VERSION` (generated and gitignored; the web image builds without
+`.git`, so that file is its fallback), then builds api+web and recreates **api, web and worker** with
+`--no-deps`. Check `curl -sS https://bidar-app.ir/api/health` afterwards.
 
-`build.ps1` reads `platform/web/VERSION` only as a fallback when the commit count is unavailable; it
-never writes it. The version is monotonic because `D<commit-count>` counts commits — never reissue a
-version production already serves.
+`build.ps1` reads `platform/web/VERSION` only as a fallback when the commit count is unavailable and
+never writes it; a missing file (fresh clone) shows as `dev` rather than failing the build. The
+version is monotonic because `D<commit-count>` counts commits — never reissue a version production
+already serves.
 
 `build-payload.sh` is the no-Windows fallback: it assembles an embeddable CPython plus win_amd64
 wheels into a **zip**, not an exe, so it is for verification only.

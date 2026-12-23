@@ -18,6 +18,9 @@ function Run($exe, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$exe failed with exit code $LASTEXITCODE" }
 }
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# The link to this server resets during long transfers, so every ssh call asks for a probe every
+# 20s instead of assuming an idle connection is dead.
+$SshOpts = @('-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=8', '-o', 'TCPKeepAlive=yes')
 if ($Server -notmatch '^[A-Za-z0-9@._-]+$' -or $Server.StartsWith('-')) { throw "Invalid SSH host" }
 if ($ServerRepo -notmatch '^/[A-Za-z0-9/._-]+$') { throw "Invalid server repository path" }
 if (-not $RemoteDir) { $RemoteDir = "$ServerRepo/platform/desktop/releases" }
@@ -61,9 +64,16 @@ try {
         $remoteStage = "/tmp/bidar-release-$($exe.BaseName)-$(Get-Date -Format 'yyyyMMddHHmmssfff')"
         # Both remote steps call a repo script: nothing between the outer quotes contains a
         # double quote, so PowerShell cannot rewrite the payload on its way to ssh.
-        Run ssh @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' pre '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir'")
-        Run scp @($exe.FullName, $sidecar, "$($Server):$remoteStage/")
-        Run ssh @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' post '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir' '$exeName' '$sidecarName'")
+        Run ssh @($SshOpts + @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' pre '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir'"))
+        # scp cannot resume, so a reset starts the 41MB again - three attempts, then give up.
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & scp @($exe.FullName, $sidecar, "$($Server):$remoteStage/")
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw "scp failed with exit code $LASTEXITCODE" }
+            Write-Host "!!  upload dropped (attempt $attempt) - restarting the transfer" -ForegroundColor Yellow
+            Start-Sleep -Seconds 5
+        }
+        Run ssh @($SshOpts + @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' post '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir' '$exeName' '$sidecarName'"))
     }
     Write-Host "Published $($exe.Name)" -ForegroundColor Green
     Write-Host 'Download: https://bidar-app.ir/api/desktop/download/latest'

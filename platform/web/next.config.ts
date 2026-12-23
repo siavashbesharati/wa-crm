@@ -28,10 +28,13 @@ function detectVersion(): string {
       }).trim();
       if (/^[0-9]+$/.test(count)) return `D${count}`;
     } catch {
-      /* fall back to the tracked VERSION file when git is unavailable */
+      /* fall back to the generated VERSION file when git is unavailable */
     }
   }
-  return fs.readFileSync(path.join(appRoot, "VERSION"), "utf8").trim();
+  // deploy-server.sh writes VERSION next to every server build; a fresh clone has none, and
+  // failing the build over a footer label would be worse than showing "dev".
+  const stamp = path.join(appRoot, "VERSION");
+  return fs.existsSync(stamp) ? fs.readFileSync(stamp, "utf8").trim() : "dev";
 }
 const defaultVersion = detectVersion();
 const nextConfig: NextConfig = {

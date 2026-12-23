@@ -18,8 +18,6 @@ case "$phase" in
 pre)
     [ -d "$repo/.git" ] || { printf 'No git repository at %s\n' "$repo" >&2; exit 1; }
     cd "$repo"
-    # deploy-server.sh rewrites the stamp on every run, so a modified VERSION is normal here.
-    git checkout -- platform/web/VERSION 2>/dev/null || true
     dirty="$(git status --porcelain)"
     if [ -n "$dirty" ]; then
         printf 'Server tree is not clean, refusing to pull:\n%s\n' "$dirty" >&2
@@ -27,6 +25,8 @@ pre)
         exit 1
     fi
     git pull --ff-only origin "$branch"
+    # A dropped upload leaves the 41MB partial behind, and each run stages under a new timestamp.
+    find /tmp -maxdepth 1 -name 'bidar-release-*' -mtime +1 -exec rm -rf {} + 2>/dev/null || true
     mkdir -p "$releases" "$stage"
     printf 'Server at %s, staging in %s\n' "$(git rev-parse --short HEAD)" "$stage"
     ;;
@@ -47,7 +47,22 @@ post)
     rmdir "$stage"
     printf 'Installed %s (sha256 %s)\n' "$exe" "$actual"
     bash platform/desktop/fetch-release.sh
-    bash platform/desktop/deploy-server.sh
+    # The build runs detached behind a lock: deploy-server.sh needs minutes, and a Windows ssh
+    # session that drops mid-build used to leave the deploy half-done with nothing to read back.
+    lock=/tmp/bidar-deploy.lock
+    exec 9>"$lock"
+    flock -n 9 || { printf 'Another deploy is already running (lock: %s)\n' "$lock" >&2; exit 1; }
+    log=/tmp/bidar-deploy.log
+    : >"$log"
+    nohup bash platform/desktop/deploy-server.sh >"$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+    while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+    rc=0
+    wait "$pid" || rc=$?
+    if [ "$rc" -eq 0 ]; then printf 'Deploy ok:\n'; else printf 'Deploy failed (exit %s):\n' "$rc" >&2; fi
+    tail -n 15 "$log"
+    [ "$rc" -eq 0 ] || exit 1
     ;;
 *)
     printf 'Usage: ingest-release.sh pre|post <repo> <branch> <stage> <releases> [exe] [sidecar]\n' >&2
