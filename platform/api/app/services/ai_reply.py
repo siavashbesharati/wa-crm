@@ -217,7 +217,7 @@ def generate_llm_text(
     temp = float(temperature if temperature is not None else platform.get("temperature") or 0.4)
 
     if get_settings().is_desktop:
-        from app.services import router_client
+        from app.services import entitlement_keeper, router_client
 
         session = router_client.current_router_session()
         if not session:
@@ -225,6 +225,9 @@ def generate_llm_text(
                 status_code=401,
                 detail="برای استفاده از هوش مصنوعی ابتدا با شماره موبایل وارد شوید",
             )
+        # The cached answer, not a live probe: entitlement_keeper.tick() refreshes it and the
+        # server refuses on its own if this copy has gone stale in the meantime.
+        entitlement_keeper.guard_local()
         out = router_client.llm_chat(
             token=session["token"],
             system_prompt=system_prompt,

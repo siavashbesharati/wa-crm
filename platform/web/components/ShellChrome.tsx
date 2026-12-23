@@ -20,6 +20,7 @@ import { BottomNav } from "@/components/ui/BottomNav";
 import { LiveClock } from "@/components/ui/LiveClock";
 import { ReminderBell } from "@/components/ui/ReminderBell";
 import VersionFooter from "@/components/ui/VersionFooter";
+import EntitlementBanner from "@/components/ui/EntitlementBanner";
 import {
   IconBilling,
   IconCampaigns,
@@ -408,6 +409,7 @@ export default function ShellChrome({
       </aside>
 
       <div className="main-wrap">
+        <EntitlementBanner />
         {getSession()?.is_demo && !demoBannerDismissed ? (
           <div className="demo-banner" role="status">
             <span className="demo-banner-dot" aria-hidden />

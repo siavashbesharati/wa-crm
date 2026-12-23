@@ -170,6 +170,11 @@ def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
         user, org, mship = ensure_local_owner(db, phone=phone)
         if getattr(org, "status", "active") == "suspended":
             raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
+        # Ask the router about this number now, on its own thread, instead of waiting for the
+        # half-hour tick. A login must never fail because the answer is slow.
+        from app.services import entitlement_keeper
+
+        entitlement_keeper.kick()
         return _token_out(db, user, org, mship, is_new=False)
 
     consume_otp(db, phone, body.code)

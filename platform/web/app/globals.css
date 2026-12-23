@@ -696,6 +696,56 @@ button, input, select, textarea {
   50%      { box-shadow: 0 0 0 8px rgba(255, 255, 255, 0); }
 }
 
+/* ——— Desktop entitlement banner ——— */
+.entitlement-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 24px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+.entitlement-banner.is-banned {
+  background: linear-gradient(90deg, #e5484d 0%, #b5202b 100%);
+  box-shadow: 0 2px 8px rgba(229, 72, 77, 0.22);
+}
+.entitlement-banner.is-soft {
+  background: linear-gradient(90deg, #5b6472 0%, #3f4652 100%);
+  box-shadow: 0 2px 8px rgba(63, 70, 82, 0.18);
+}
+.entitlement-banner-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  flex-shrink: 0;
+  animation: demo-pulse 1.6s ease-in-out infinite;
+}
+.entitlement-banner-label {
+  background: rgba(0, 0, 0, 0.18);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.entitlement-banner-text {
+  flex: 1;
+  font-weight: 500;
+  line-height: 1.55;
+}
+.entitlement-banner-btn {
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+.entitlement-banner-btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+}
+
 /* ——— Primitives ——— */
 .card {
   background: var(--surface-solid);

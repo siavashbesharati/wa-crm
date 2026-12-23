@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     # Hosted AI gate. Off by default so installs made before licences exist keep working;
     # flip it only after every live phone has been issued a key.
     licence_enforced: bool = False
+    # Desktop edition only: how often entitlement_keeper re-asks the hosted router whether this
+    # number is still on the allowlist. 0 = ask once, at login, and never again.
+    entitlement_check_seconds: int = 1800
     # Chat reminders are checked in-process (app/services/reminder_loop.py), on both editions.
     reminders_enabled: bool = True
     reminder_tick_seconds: int = 30

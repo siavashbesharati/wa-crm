@@ -24,9 +24,12 @@ import time
 from pathlib import Path
 
 import requests
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.database import get_db
 
 from app.config import desktop_data_dir, get_settings
 
@@ -384,6 +387,37 @@ def update_status() -> dict:
     state.pop("path", None)
     state["progress"] = round(received * 100 / total) if total else None
     return {"ok": True, **state}
+
+
+def _desktop_only() -> None:
+    """The cached entitlement is a property of one customer's laptop, not of the hosted panel."""
+    if not get_settings().is_desktop:
+        raise HTTPException(status_code=404, detail="در دسترس نیست")
+
+
+@router.get("/entitlement")
+def entitlement_state(db: Session = Depends(get_db)) -> dict:
+    """What the last router check said about this number — the banner's only source."""
+    _desktop_only()
+    from app.services import entitlement_keeper
+
+    return {"ok": True, **entitlement_keeper.state(db)}
+
+
+@router.post("/entitlement/check")
+def entitlement_recheck(db: Session = Depends(get_db)) -> dict:
+    """Ask the router again, for the customer who just renewed and will not wait 30 minutes.
+
+    The 10-second floor is for the banner button alone: the revalidation thread ticks on its own
+    schedule, and every click that did reach the router was a click the operator paid for.
+    """
+    _desktop_only()
+    from app.services import entitlement_keeper
+
+    held = entitlement_keeper.state(db)
+    if int(held.get("checked_at") or 0) > time.time() - 10:
+        return {"ok": True, **held}
+    return {"ok": True, **entitlement_keeper.tick(db=db, force=True)}
 
 
 def _spawn_replacement(new_path: Path) -> None:

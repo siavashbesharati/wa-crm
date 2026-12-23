@@ -17,9 +17,10 @@ OWNER_PHONE = "00000000000"
 OWNER_NAME = "مدیر"
 DEFAULT_ORG_NAME = "کسب‌وکار من"
 ORG_NAME_KEY = "local_org_name"
-# "scale" is the top tier that already exists in app/plans.py. A perpetual licence
-# must not be limited by a subscription plan, so it gets the widest seat count.
-DESKTOP_PLAN = "scale"
+# The tier a customer actually bought is the router's answer, not a build-time constant:
+# entitlement_keeper.apply_plan() moves the org to it on the first check. Until then a fresh
+# install gets the entry tier — starter rather than a gift the buyer never paid for.
+FIRST_RUN_PLAN = "starter"
 
 
 def ensure_local_owner(
@@ -79,7 +80,7 @@ def ensure_local_owner(
 
     org = Organization(
         name=org_name,
-        plan=DESKTOP_PLAN,
+        plan=FIRST_RUN_PLAN,
         onboarding_step="done",
         status="active",
     )

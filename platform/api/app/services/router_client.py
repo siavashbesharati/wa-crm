@@ -147,6 +147,11 @@ def llm_chat(
     return _post("/router/llm/chat", payload, token=token, timeout=120.0)
 
 
+def session_check(*, token: str, install_id: str) -> dict:
+    """Ask the router whether this number is still on the allowlist (see entitlement_keeper)."""
+    return _post("/router/session/check", {"install_id": install_id[:64]}, token=token, timeout=15.0)
+
+
 def logout(token: str) -> None:
     try:
         _post("/router/logout", {}, token=token, timeout=10.0)

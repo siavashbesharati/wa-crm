@@ -97,6 +97,19 @@ Same artifact without the script: unzip, double-click `bidar\bidar.cmd`.
   router at `https://bidar-app.ir/api/router/*` (never directly with sms.ir); the business owner is
   bound to the verified mobile number. After login the local JWT keeps the panel usable offline,
   while AI calls need the hosted router session.
+- Authorization is the phone number, and it is re-checked rather than remembered: the
+  `entitlement_keeper` thread posts the bearer token to `POST /api/router/session/check` shortly
+  after launch, again after every login, and then every `ENTITLEMENT_CHECK_SECONDS` (1800 = 30
+  min). The answer is cached in the local DB, and the UI reads it from the local
+  `GET /api/desktop/entitlement` (plus `POST …/entitlement/check` for the banner's retry button).
+  Three outcomes, on purpose: **allowed** → nothing changes; **refused** (`unknown_number`,
+  `revoked`, `expired`) → `app.services.ai_reply` stops AI on this machine without another round
+  trip and the red banner in the shell shows the server's own sentence; **router unreachable** →
+  the previous answer is kept and the outage is recorded as `last_error`, because a laptop on a
+  train is not a revoked customer.
+- The subscription tier arrives with that same answer. A fresh install starts on `starter` and moves
+  to whatever the operator granted in `/super`; the build-time `DESKTOP_PLAN = "scale"` is gone, so
+  the exe can no longer hand out the top tier by itself.
 - Port 8765 on 127.0.0.1. Override with `BIDAR_PORT`. Starting a second copy opens the browser on
   the running one instead of failing.
 
@@ -112,7 +125,7 @@ first real run is a one-command test on any Windows 10/11 machine.
 | missing | why | where it is tracked |
 | --- | --- | --- |
 | WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error). The connector *routes* (`wa_connector.py`, `divar_connector.py`, `bale_connector.py`) are in the exe, so a desktop install queues jobs that nothing dequeues — the outbound stays `pending` rather than failing loudly | server-brain `architecture/desktop-distribution.md` §5, §6 |
-| licence keys / activation | dropped by the operator's ruling — no key, no activation screen; the phone number is validated against the server (T1) | §7 |
+| licence keys / activation | dropped by the operator's ruling — no key, no activation screen; the phone number is validated against the server (T1). The revalidation timer (`app/services/entitlement_keeper.py`) is in this payload and reaches a customer only with the next Windows build; the unused `key`/`max_activations` columns and `/router/licence/*` routes are still published (T1-P3) | §7 |
 | AI / SMS provider keys | never ship in the exe: OTP and LLM calls go through `https://bidar-app.ir/api/router/*` (override with `ROUTER_BASE_URL`) and need internet | §8 |
 | worker process | `bidar.cmd` starts the API only; `bidar_desktop.py worker` exists but nothing launches it | §6 |
 | code signing | needs a certificate | §D2 |
