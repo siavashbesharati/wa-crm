@@ -70,17 +70,20 @@ def _org_step(org: Organization) -> str:
     return getattr(org, "onboarding_step", None) or "done"
 
 
-def _create_draft_business(db: Session, phone: str) -> tuple[User, Organization, Membership]:
-    """Phone-only signup: draft org; profile completed in wizard."""
+def _create_business_for_user(db: Session, user: User) -> tuple[Organization, Membership]:
+    """The business half of signup, for a phone the OTP has already proven.
+
+    Rows are written parent-first because the link between them is a hand-set id, not a
+    relationship: with no dependency edge, SQLAlchemy orders a single flush by set iteration,
+    which silently inserts a membership before its organization on Postgres.
+    """
     defaults = _ai_defaults(db)
-    user = User(phone=phone, display_name="")
     org = Organization(
         name="کسب‌وکار جدید",
         plan="starter",
         status="active",
         onboarding_step="profile",
     )
-    db.add(user)
     db.add(org)
     db.flush()
     membership = Membership(org_id=org.id, user_id=user.id, role=MemberRole.owner)
@@ -93,6 +96,15 @@ def _create_draft_business(db: Session, phone: str) -> tuple[User, Organization,
         )
     )
     # Channel accounts are created explicitly from the Channels page, so new orgs start empty.
+    return org, membership
+
+
+def _create_draft_business(db: Session, phone: str) -> tuple[User, Organization, Membership]:
+    """Phone-only signup: draft org; profile completed in wizard."""
+    user = User(phone=phone, display_name="")
+    db.add(user)
+    db.flush()
+    org, membership = _create_business_for_user(db, user)
     return user, org, membership
 
 
@@ -171,38 +183,41 @@ def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
     consume_otp(db, phone, body.code)
 
     user = _find_user_by_phone(db, phone)
-    is_new = False
 
     if user:
         if user.phone != phone:
             user.phone = phone
             db.add(user)
-        membership = (
+        # Oldest first: a phone that was migrated between businesses keeps the one it started in.
+        for membership in (
             db.query(Membership)
             .filter(Membership.user_id == user.id)
             .order_by(Membership.created_at.asc())
-            .first()
-        )
-        if not membership:
-            # Orphan user (e.g. platform admin phone) — not allowed as business
-            if getattr(user, "is_platform_admin", False):
-                raise HTTPException(
-                    status_code=400,
-                    detail="این شماره برای سوپر ادمین است. از /super وارد شوید.",
-                )
-            raise HTTPException(status_code=404, detail="برای این شماره کسب‌وکاری تعریف نشده است")
-        org = db.get(Organization, membership.org_id)
-        if not org:
-            raise HTTPException(status_code=404, detail="سازمان یافت نشد")
-        if getattr(org, "status", "active") == "suspended":
-            raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
-        db.commit()
-        return _token_out(db, user, org, membership, is_new=False)
+            .all()
+        ):
+            org = db.get(Organization, membership.org_id)
+            if not org:
+                continue
+            if getattr(org, "status", "active") == "suspended":
+                raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
+            db.commit()
+            return _token_out(db, user, org, membership, is_new=False)
 
-    user, org, membership = _create_draft_business(db, phone)
-    is_new = True
+    # Upsert: no user at all, or a user with no live business. A row in `users` without a membership
+    # is what a signup interrupted between the OTP and the wizard leaves behind — and refusing it
+    # with 404 "برای این شماره کسب‌وکاری تعریف نشده است" strands a number that has already proven
+    # itself with an SMS code, which is the one thing login must never do.
+    if user is not None and getattr(user, "is_platform_admin", False):
+        raise HTTPException(
+            status_code=400,
+            detail="این شماره برای سوپر ادمین است. از /super وارد شوید.",
+        )
+    if user is None:
+        user, org, membership = _create_draft_business(db, phone)
+    else:
+        org, membership = _create_business_for_user(db, user)
     db.commit()
-    return _token_out(db, user, org, membership, is_new=is_new)
+    return _token_out(db, user, org, membership, is_new=True)
 
 
 @router.post("/demo/login", response_model=TokenOut)
