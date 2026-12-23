@@ -93,8 +93,8 @@ first real run is a one-command test on any Windows 10/11 machine.
 
 | missing | why | where it is tracked |
 | --- | --- | --- |
-| WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error) | server-brain `architecture/desktop-distribution.md` §5, §6 |
-| licence keys / activation | not implemented | §7 |
+| WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error). The connector *routes* (`wa_connector.py`, `divar_connector.py`, `bale_connector.py`) are in the exe, so a desktop install queues jobs that nothing dequeues — the outbound stays `pending` rather than failing loudly | server-brain `architecture/desktop-distribution.md` §5, §6 |
+| licence keys / activation | dropped by the operator's ruling — no key, no activation screen; the phone number is validated against the server (T1) | §7 |
 | AI / SMS provider keys | never ship in the exe: OTP and LLM calls go through `https://bidar-app.ir/api/router/*` (override with `ROUTER_BASE_URL`) and need internet | §8 |
 | worker process | `bidar.cmd` starts the API only; `bidar_desktop.py worker` exists but nothing launches it | §6 |
 | code signing | needs a certificate | §D2 |

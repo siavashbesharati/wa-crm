@@ -7,7 +7,7 @@ PyInstaller cannot cross-compile, so nothing here works from Linux/macOS.
   .\platform\desktop\build.ps1 -RecreateVenv -SkipWeb
   .\platform\desktop\build.ps1 -OutDir D:\out
 
-Output: <OutDir>\bidar-app.<Version>.exe (default bidar-app.v1.exe) plus its SHA-256 sidecar.
+Output: <OutDir>\bidar-app.<Version>.exe (default bidar-app.D<commit-count>.exe) plus its SHA-256 sidecar.
 One file the user double-clicks - no zip, no unpack step. Data goes to %LOCALAPPDATA%\Bidar, never next to the
 exe, so replacing the file is an update. See platform/desktop/README.md.
 #>
@@ -76,6 +76,19 @@ if (-not $Version) {
 if ($Version -notmatch '^[vD][0-9]+(\.[0-9]+)*$') { Fail "-Version must look like D271, v1 or v1.2 (got '$Version')" }
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 Step "Version $Version (stamp $Stamp)"
+
+# D<n> is only a commit count: two different checkouts can print the same number, and a
+# shallow clone prints its depth. Print the SHA and shout when this checkout is stale.
+$Head = (& git rev-parse --short HEAD 2>$null | Out-String).Trim()
+$Shallow = ((& git rev-parse --is-shallow-repository 2>$null | Out-String).Trim()) -eq 'true'
+$Behind = 0
+if ($Head) {
+    Step "commit $Head"
+    $behindText = (& git rev-list --count 'HEAD..origin/master' 2>$null | Out-String).Trim()
+    if ($behindText -match '^[0-9]+$') { $Behind = [int]$behindText }
+    if ($Shallow) { Write-Host "!!  shallow clone - 'git rev-list --count' under-reports the history" -ForegroundColor Yellow }
+    if ($Behind -gt 0) { Write-Host "!!  $Behind commits behind origin/master: git fetch && git pull before building anything you will publish" -ForegroundColor Yellow }
+}
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "node is not on PATH (install Node 20+ LTS)" }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
 if ($nodeMajor -lt 20) { Fail "node 20+ required for next build (found $(node -v))" }
@@ -154,8 +167,11 @@ Write-Host ""
 Write-Host "built   : $exePath" -ForegroundColor Green
 Write-Host "size    : $([math]::Round((Get-Item $exePath).Length / 1MB, 1)) MB" -ForegroundColor Green
 Write-Host "sha256  : $hash" -ForegroundColor Green
+if ($Head) { Write-Host "commit  : $Head" -ForegroundColor Green }
 Write-Host ""
 Write-Host "Double-click the exe: it starts a local server and opens http://127.0.0.1:8765/."
 Write-Host "Data: %LOCALAPPDATA%\Bidar (never next to the exe). Logs: %LOCALAPPDATA%\Bidar\logs."
-Write-Host "Not in this build: WhatsApp/Bale/Divar connectors, code signing, licence activation."
+Write-Host "In it: the API and the exported UI on SQLite. Not in it: the WhatsApp/Bale/Divar connector"
+Write-Host "processes (their routes are there, nothing dequeues the jobs), the worker, code signing."
+Write-Host "No licence activation by design - the phone number is checked against the server."
 Write-Host "Publish: copy the .exe AND its .sha256 into BIDAR_RELEASES_DIR on the server."
