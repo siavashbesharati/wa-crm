@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models import RouterToken
-from app.services import licensing
+from app.services import entitlements, licensing
 from app.services.otp import consume_otp, issue_otp
 from app.services.phone import normalize_phone_for_storage
 
@@ -47,6 +47,10 @@ class RouterLlmChatIn(BaseModel):
     system_prompt: str = Field(default="", max_length=12000)
     user_prompt: str = Field(min_length=1, max_length=30000)
     temperature: float | None = Field(default=None, ge=0.0, le=1.5)
+
+
+class RouterSessionCheckIn(BaseModel):
+    install_id: str = Field(default="", max_length=64)
 
 
 def _hosted_only() -> None:
@@ -161,6 +165,24 @@ def router_logout(auth: RouterToken = Depends(get_router_auth), db: Session = De
     return {"ok": True}
 
 
+@router.post("/session/check")
+def router_session_check(
+    body: RouterSessionCheckIn,
+    auth: RouterToken = Depends(get_router_auth),
+    db: Session = Depends(get_db),
+):
+    """Ask the hosted router, on the exe's 30-minute timer, whether this number is still allowed.
+
+    The phone comes from the bearer token the OTP issued, never from the body — an unauthenticated
+    `{phone}` oracle would answer "is this number a Bidar customer?". That is also why there is no
+    per-IP limiter here: several installs behind one office NAT poll this every 30 minutes, and
+    `get_router_auth` has already rejected anyone without a verified session. A revoked number is a
+    200 with `valid:false`; only a dead session is a 401, which is the desktop's signal to log in.
+    """
+    _hosted_only()
+    return entitlements.check(db, auth.phone, body.install_id)
+
+
 @router.post("/llm/chat")
 def router_llm_chat(
     body: RouterLlmChatIn,
@@ -170,7 +192,7 @@ def router_llm_chat(
     from app.services.ai_reply import generate_llm_text, get_platform_ai_settings, llm_is_configured
 
     settings = get_settings()
-    licensing.guard_llm(db, auth.phone)
+    entitlements.guard_llm(db, auth.phone)
     today = datetime.now().strftime("%Y-%m-%d")
     if auth.usage_day != today:
         auth.usage_day = today

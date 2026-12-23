@@ -1520,6 +1520,17 @@ def admin_reply_ticket(
 # ── Desktop licences ─────────────────────────────────────────────
 
 
+def _licence_phone(raw: str) -> str:
+    """Normalize an operator-typed number, refusing one that would silently grant nobody."""
+    typed = (raw or "").strip()
+    if not typed:
+        return ""
+    stored = normalize_phone_for_storage(typed)
+    if not stored or len(stored) < 10:
+        raise HTTPException(status_code=400, detail="شماره موبایل معتبر نیست (مثال: 09120674032)")
+    return stored
+
+
 class LicenceIn(BaseModel):
     holder: str = Field(default="", max_length=120)
     plan: str = Field(default="scale", min_length=2, max_length=40)
@@ -1528,10 +1539,13 @@ class LicenceIn(BaseModel):
     note: str = Field(default="", max_length=400)
     # Left empty the server generates one; only set it to import a key you already sold.
     key: str = Field(default="", max_length=40)
+    # The allowlist is keyed on the number: set it here and the desktop is entitled at once.
+    phone: str = Field(default="", max_length=32)
 
 
 class LicencePatchIn(BaseModel):
     holder: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=32)
     plan: str | None = Field(default=None, min_length=2, max_length=40)
     status: str | None = Field(default=None, pattern="^(active|revoked)$")
     note: str | None = Field(default=None, max_length=400)
@@ -1570,6 +1584,7 @@ def admin_create_licence(
     row = issue(
         db,
         holder=body.holder,
+        phone=_licence_phone(body.phone),
         plan=body.plan,
         months=body.months,
         perpetual=body.months is None,
@@ -1608,11 +1623,13 @@ def admin_patch_licence(
     if not row:
         raise HTTPException(status_code=404, detail="کلید پیدا نشد")
     data = body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
-    tracked = ("holder", "plan", "status", "note", "max_activations", "expires_at", "install_id", "activations")
+    tracked = ("holder", "phone", "plan", "status", "note", "max_activations", "expires_at", "install_id", "activations")
     before = {name: getattr(row, name) for name in tracked}
 
     if data.get("holder") is not None:
         row.holder = str(data["holder"]).strip()[:120]
+    if data.get("phone") is not None:
+        row.phone = _licence_phone(data["phone"])
     if data.get("note") is not None:
         row.note = str(data["note"]).strip()[:400]
     if data.get("max_activations") is not None:

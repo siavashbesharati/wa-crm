@@ -217,6 +217,7 @@ def issue(
     max_activations: int = 3,
     note: str = "",
     key: str = "",
+    phone: str = "",
 ) -> Licence:
     slug = (plan or "").strip().lower()
     if not plan_exists(slug, db=db):
@@ -236,6 +237,9 @@ def issue(
         expires_at=None if perpetual else datetime.utcnow() + timedelta(days=30 * int(months or 1)),
         max_activations=max(1, min(int(max_activations or 1), 20)),
         note=(note or "").strip()[:400],
+        # An operator typing the number into /super IS the grant: nothing has to be activated
+        # on the customer's machine for the allowlist to answer.
+        phone=normalize_phone_for_storage(phone or "") or "",
     )
     db.add(row)
     db.commit()
@@ -327,35 +331,6 @@ def deactivate(db: Session, *, key: str = "", ticket: str = "", phone: str = "")
     db.add(row)
     db.commit()
     return {"ok": True, "key_tail": tail(row.key), "activations": int(row.activations or 0)}
-
-
-def guard_llm(db: Session, phone: str) -> Licence | None:
-    """Hosted-AI gate: the phone the OTP proved must own a live licence.
-
-    Deliberately keyed on the phone, not the ticket — /router/llm/chat carries a router
-    bearer token and no install id, and the device binding is already enforced at
-    activation. Returns None (no bookkeeping) while licences are not enforced yet.
-    """
-    if not get_settings().licence_enforced:
-        return None
-    raw = normalize_phone_for_storage(phone or "") or (phone or "").strip()
-    row = (
-        db.query(Licence)
-        .filter(Licence.phone.in_(phone_aliases(raw) or [raw]))
-        .order_by(Licence.last_seen_at.desc())
-        .first()
-    )
-    if not row:
-        raise HTTPException(
-            status_code=403,
-            detail="هوش مصنوعی نیاز به کلید لایسنس دارد — آن را در تنظیمات نسخه ویندوز وارد کنید",
-        )
-    _reject_expired(row)
-    row.llm_calls = int(row.llm_calls or 0) + 1
-    row.last_seen_at = datetime.utcnow()
-    db.add(row)
-    db.commit()
-    return row
 
 
 def row_out(row: Licence, db: Session | None = None) -> dict[str, Any]:
