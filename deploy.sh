@@ -103,6 +103,15 @@ COUNT="$(git rev-list --count HEAD)"
 SHA="$(git rev-parse --short HEAD)"
 IDENT="$COUNT-$SHA"
 printf '\033[33mthis deploy is %s (next Windows build label: D%s)\033[0m\n' "$IDENT" "$COUNT"
+
+# What the panel prints right now, before anything is rebuilt. A commit that only touches docs or
+# this file moves HEAD without moving the served number, so the gap is normal — but it should be
+# stated at the start of a run rather than discovered in a screenshot an hour later.
+serving="$(docker exec iranexpedia-web sh -c \
+    "grep -rhoE '[^0-9a-z][0-9]{3}-[0-9a-f]{7}[^0-9a-z]' /app/.next/static/chunks/ 2>/dev/null | sed 's/^.//;s/.\$//' | sort | uniq -c | sort -rn | head -1 | awk '{print \$2}'" \
+    2>/dev/null)"
+printf '  currently served: %s\n' "${serving:-(nothing running, or no number stamped in it yet)}"
+
 run bash platform/desktop/deploy-server.sh
 
 if [ "$DRY" = 1 ]; then
@@ -120,8 +129,16 @@ served="$(docker exec iranexpedia-web sh -c "grep -rl '$IDENT' /app/.next/static
 [ -n "$served" ] || die "the served web bundle does not contain $IDENT — web was not rebuilt, so the panel still prints an older version"
 printf '  web bundle carries %s\n' "$IDENT"
 
-health="$(curl -sS --max-time 20 https://bidar-app.ir/api/health || true)"
+# The api entrypoint runs the bootstrap migrations before uvicorn binds, so the first request after
+# `up -d` answers 502 from nginx. Polling, not retrying on failure: a container that is crash-looping
+# still runs out of attempts here.
+health=""
+for _ in $(seq 1 24); do
+    health="$(curl -sS --max-time 15 https://bidar-app.ir/api/health 2>/dev/null || true)"
+    case "$health" in *'"ok":true'*) break ;; esac
+    sleep 5
+done
 printf '  health: %s\n' "$health"
-case "$health" in *'"ok":true'*) ;; *) die "api did not answer /api/health" ;; esac
+case "$health" in *'"ok":true'*) ;; *) die "api did not answer /api/health within 2 minutes" ;; esac
 
 printf '\033[32mdeployed %s\033[0m\n' "$IDENT"
