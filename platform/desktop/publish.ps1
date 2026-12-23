@@ -3,7 +3,9 @@
 param(
     [string]$Branch = "",
     [string]$Server = "exsora",
-    [string]$ServerRepo = "/var/www/wa-crm",
+    # /var/www/wa-crm is only a symlink to this checkout; naming the real path keeps the deploy
+    # output pointing at the directory the running containers were actually built from.
+    [string]$ServerRepo = "/var/www/bidar",
     [string]$RemoteDir = "",
     [switch]$SkipBuild,
     [switch]$SkipWeb,
@@ -46,15 +48,22 @@ try {
     if (-not (Test-Path -LiteralPath $sidecar)) { throw "Missing checksum file: $sidecar" }
     $expected = (Get-Content -LiteralPath $sidecar -Raw).Trim().Split()[0]
     if ((Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Executable checksum mismatch' }
+    # D<n> is a commit count, so a binary built before the pull above carries a different number
+    # than the one deploy-server.sh stamps. A stale download link is the D274/D276 confusion.
+    $Head = [int](git rev-list --count HEAD)
+    if ($exe.Name -match '^bidar-app\.[vD](\d+)\.exe$' -and [int]$Matches[1] -ne $Head) {
+        Write-Host "!!  $($exe.Name) is not D$Head - the server will serve it as a build from another commit" -ForegroundColor Yellow
+    }
     Run git @('push', 'origin', $Branch)
     if (-not $SkipServer) {
         $exeName = $exe.Name
         $sidecarName = "$exeName.sha256"
         $remoteStage = "/tmp/bidar-release-$($exe.BaseName)-$(Get-Date -Format 'yyyyMMddHHmmssfff')"
-        Run ssh @($Server, "set -eu; cd '$ServerRepo'; test -z `"`$(git status --porcelain)`"; git pull --ff-only origin '$Branch'; mkdir -p '$RemoteDir' '$remoteStage'")
+        # Both remote steps call a repo script: nothing between the outer quotes contains a
+        # double quote, so PowerShell cannot rewrite the payload on its way to ssh.
+        Run ssh @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' pre '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir'")
         Run scp @($exe.FullName, $sidecar, "$($Server):$remoteStage/")
-        $remoteCommand = "set -eu; cd '$ServerRepo'; expected=`$(cut -d ' ' -f 1 '$remoteStage/$sidecarName' | tr 'A-F' 'a-f' | tr -d '\r\n'); actual=`$(sha256sum '$remoteStage/$exeName' | cut -d ' ' -f 1); test `"`$expected`" = `"`$actual`"; mv -f '$remoteStage/$exeName' '$RemoteDir/$exeName'; mv -f '$remoteStage/$sidecarName' '$RemoteDir/$sidecarName'; rmdir '$remoteStage'; bash platform/desktop/fetch-release.sh; bash platform/desktop/deploy-server.sh"
-        Run ssh @($Server, $remoteCommand)
+        Run ssh @($Server, "bash '$ServerRepo/platform/desktop/ingest-release.sh' post '$ServerRepo' '$Branch' '$remoteStage' '$RemoteDir' '$exeName' '$sidecarName'")
     }
     Write-Host "Published $($exe.Name)" -ForegroundColor Green
     Write-Host 'Download: https://bidar-app.ir/api/desktop/download/latest'

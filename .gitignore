@@ -48,3 +48,6 @@ dist/desktop/
 
 # Desktop release binaries are uploaded directly to the server, not committed to git
 platform/desktop/releases/
+
+# incremental tsc cache: rewritten by any typecheck or build, never a source change
+platform/web/tsconfig.tsbuildinfo

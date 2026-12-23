@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Server half of platform/desktop/publish.ps1. Lives in a file so the Windows side only ever
+# sends ssh a command with no double quotes in it: Windows PowerShell 5.1 eats embedded quotes
+# when it builds the argv for a native program, which silently rewrites `test -z "$(git ...)"`
+# into `test -z M path` on the server.
+#
+#   pre   prepare the checkout and the staging directory (runs before the scp)
+#   post  verify the upload, install it, deploy (runs after the scp)
+set -euo pipefail
+
+phase="${1:-}"
+repo="${2:-}"
+branch="${3:-}"
+stage="${4:-}"
+releases="${5:-}"
+
+case "$phase" in
+pre)
+    [ -d "$repo/.git" ] || { printf 'No git repository at %s\n' "$repo" >&2; exit 1; }
+    cd "$repo"
+    # deploy-server.sh rewrites the stamp on every run, so a modified VERSION is normal here.
+    git checkout -- platform/web/VERSION 2>/dev/null || true
+    dirty="$(git status --porcelain)"
+    if [ -n "$dirty" ]; then
+        printf 'Server tree is not clean, refusing to pull:\n%s\n' "$dirty" >&2
+        printf 'Fix it on the server (git checkout -- <file>), then publish again.\n' >&2
+        exit 1
+    fi
+    git pull --ff-only origin "$branch"
+    mkdir -p "$releases" "$stage"
+    printf 'Server at %s, staging in %s\n' "$(git rev-parse --short HEAD)" "$stage"
+    ;;
+post)
+    exe="${6:-}"
+    sidecar="${7:-}"
+    [ -f "$stage/$exe" ] || { printf 'Upload missing: %s/%s\n' "$stage" "$exe" >&2; exit 1; }
+    [ -f "$stage/$sidecar" ] || { printf 'Upload missing: %s/%s\n' "$stage" "$sidecar" >&2; exit 1; }
+    expected="$(cut -d ' ' -f 1 "$stage/$sidecar" | tr 'A-F' 'a-f' | tr -d '\r\n')"
+    actual="$(sha256sum "$stage/$exe" | cut -d ' ' -f 1)"
+    [ "$expected" = "$actual" ] || {
+        printf 'Checksum mismatch for %s\nexpected %s\nactual   %s\n' "$exe" "$expected" "$actual" >&2
+        exit 1
+    }
+    cd "$repo"
+    mv -f "$stage/$exe" "$releases/$exe"
+    mv -f "$stage/$sidecar" "$releases/$sidecar"
+    rmdir "$stage"
+    printf 'Installed %s (sha256 %s)\n' "$exe" "$actual"
+    bash platform/desktop/fetch-release.sh
+    bash platform/desktop/deploy-server.sh
+    ;;
+*)
+    printf 'Usage: ingest-release.sh pre|post <repo> <branch> <stage> <releases> [exe] [sidecar]\n' >&2
+    exit 2
+    ;;
+esac

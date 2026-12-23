@@ -12,6 +12,7 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
 | `publish.ps1` | Windows | one-shot release: build, push the branch, ship the exe to this server, deploy |
+| `ingest-release.sh` | this Linux server (via ssh) | the server half of `publish.ps1`: `pre` pulls and opens the staging dir, `post` verifies, installs, deploys |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
 
 ## Publishing (manual — no CI of any kind)
@@ -26,10 +27,14 @@ PyInstaller cannot cross-compile, and the operator's own Windows machine is the 
 ```
 
 `publish.ps1` resolves the branch and version itself: it builds, verifies the exe against its
-`.sha256`, pushes the branch, requires a clean server tree, pulls `--ff-only`, stages the upload in
-`/tmp`, re-checks the checksum remotely, moves both files into `platform/desktop/releases`, then
-runs `fetch-release.sh` and `deploy-server.sh`. `-SkipBuild`, `-SkipWeb` and `-SkipServer` do one
-half at a time.
+`.sha256`, pushes the branch, then asks the server for two things through `ingest-release.sh` —
+`pre` (clean tree, else it prints the offending files and stops; `platform/web/VERSION` is exempt
+because `deploy-server.sh` rewrites it) `pull --ff-only` and open a `/tmp` staging dir, then `post`
+(re-check the checksum on the server, move both files into `platform/desktop/releases`, run
+`fetch-release.sh` and `deploy-server.sh`). `-SkipBuild`, `-SkipWeb` and `-SkipServer` do one half at
+a time. The remote work sits in a shell file on purpose: Windows PowerShell 5.1 strips double quotes
+from native arguments, which used to turn `test -z "$(git status --porcelain)"` into
+`test -z M <path>` on the server.
 
 Uploading an exe by hand needs no rebuild: `platform/desktop/releases` is bind-mounted read-only
 into the API as `/var/lib/bidar/releases`, and `/api/desktop/releases` selects the newest
@@ -37,15 +42,17 @@ into the API as `/var/lib/bidar/releases`, and `/api/desktop/releases` selects t
 
 ```bash
 scp bidar-app.D<ver>.exe bidar-app.D<ver>.exe.sha256 \
-    root@87.107.110.202:/var/www/wa-crm/platform/desktop/releases/
+    root@87.107.110.202:/var/www/bidar/platform/desktop/releases/
 ```
 
-Server code (web/API) is the separate step — `bash platform/desktop/deploy-server.sh` stamps
-`NEXT_PUBLIC_APP_VERSION=D<commit-count>` and rebuilds only api+web with `--no-deps`. Check
+Server code (web/API) is the separate step — `bash platform/desktop/deploy-server.sh` takes
+`D<commit-count>` from `git rev-list --count HEAD`, exports it as `NEXT_PUBLIC_APP_VERSION`, writes
+the same value to `platform/web/VERSION` (the web image builds without `.git`, so that file is its
+fallback), then builds api+web and recreates **api, web and worker** with `--no-deps`. Check
 `curl -sS https://bidar-app.ir/api/health` afterwards.
 
-The version is monotonic by construction: `D<commit-count>` comes from `git rev-list --count HEAD`
-and `build.ps1` writes it to `platform/web/VERSION`. Never hand-edit that file, and never reissue a
+`build.ps1` reads `platform/web/VERSION` only as a fallback when the commit count is unavailable; it
+never writes it. The version is monotonic because `D<commit-count>` counts commits — never reissue a
 version production already serves.
 
 `build-payload.sh` is the no-Windows fallback: it assembles an embeddable CPython plus win_amd64
