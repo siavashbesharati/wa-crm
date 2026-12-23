@@ -15,31 +15,49 @@ const staticExport = (process.env.BIDAR_WEB_TARGET || "").trim().toLowerCase() =
 // Version shown in the UI footer and used by the desktop updater. build.ps1 injects the
 // exe's own version via NEXT_PUBLIC_APP_VERSION; hosted builds default to the latest git
 // commit count, with VERSION only as a fallback when .git is outside the build context.
+function gitInfo(): { count: string; sha: string } | null {
+  const repoRoot = path.resolve(appRoot, "..", "..");
+  if (!fs.existsSync(path.join(repoRoot, ".git"))) return null;
+  const run = (args: string[]) => {
+    try {
+      return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const count = run(["rev-list", "--count", "HEAD"]);
+  return /^[0-9]+$/.test(count) ? { count, sha: run(["rev-parse", "--short", "HEAD"]) } : null;
+}
+
 function detectVersion(): string {
   const explicit = (process.env.NEXT_PUBLIC_APP_VERSION || "").trim();
   if (explicit) return explicit;
-  const repoRoot = path.resolve(appRoot, "..", "..");
-  if (fs.existsSync(path.join(repoRoot, ".git"))) {
-    try {
-      const count = execFileSync("git", ["rev-list", "--count", "HEAD"], {
-        cwd: repoRoot,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"]
-      }).trim();
-      if (/^[0-9]+$/.test(count)) return `D${count}`;
-    } catch {
-      /* fall back to the generated VERSION file when git is unavailable */
-    }
-  }
-  // deploy-server.sh writes VERSION next to every server build; a fresh clone has none, and
-  // failing the build over a footer label would be worse than showing "dev".
+  const git = gitInfo();
+  if (git) return `D${git.count}`;
+  // Only the desktop payload may inherit the generated VERSION file. On the hosted build that
+  // number is a deploy counter, and reading it here once stamped the live site with a "D343"
+  // that no desktop artifact ever had.
+  if (!staticExport) return "dev";
   const stamp = path.join(appRoot, "VERSION");
   return fs.existsSync(stamp) ? fs.readFileSync(stamp, "utf8").trim() : "dev";
 }
+
+/** Which deployment is live, in its own namespace: never a `D###`, because that is a build a
+ *  customer can download, and the panel is not one. */
+function detectServerIdentity(): string {
+  const explicit = (process.env.NEXT_PUBLIC_SERVER_IDENTITY || "").trim();
+  if (explicit) return explicit;
+  const git = gitInfo();
+  if (git) return git.sha ? `${git.count}-${git.sha}` : git.count;
+  return "";
+}
+
 const defaultVersion = detectVersion();
+const serverIdentity = detectServerIdentity();
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: defaultVersion,
+    NEXT_PUBLIC_SERVER_IDENTITY: serverIdentity,
     NEXT_PUBLIC_BUILD_STAMP: (process.env.NEXT_PUBLIC_BUILD_STAMP || "").trim()
   },
   reactStrictMode: true,

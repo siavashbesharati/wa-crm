@@ -179,6 +179,9 @@ services:
       args:
         NEXT_PUBLIC_GTM_ID: ${NEXT_PUBLIC_GTM_ID:-GTM-55PWGX3R}
         NEXT_PUBLIC_APP_VERSION: ${NEXT_PUBLIC_APP_VERSION:-}
+        # What the hosted footer prints. Compose cannot run git, so this arrives from
+        # deploy-server.sh; an empty value shows "نسخهٔ سرور" rather than a stale number.
+        NEXT_PUBLIC_SERVER_IDENTITY: ${NEXT_PUBLIC_SERVER_IDENTITY:-}
     image: iranexpedia-web:latest
     container_name: iranexpedia-web
     restart: unless-stopped

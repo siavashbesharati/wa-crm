@@ -9,6 +9,7 @@ import {
   BUILD_STAMP,
   UPDATE_SERVER,
   isUpdateAvailable,
+  versionLabel,
   type ReleasesOut
 } from "@/lib/version";
 
@@ -144,8 +145,8 @@ export default function VersionFooter() {
           </button>
         ) : null}
         <div className="version-line">
-          نسخه {APP_VERSION}
-          {BUILD_STAMP ? ` · ${BUILD_STAMP}` : ""}
+          {versionLabel(IS_DESKTOP)}
+          {IS_DESKTOP && BUILD_STAMP ? ` · ${BUILD_STAMP}` : ""}
         </div>
       </div>
       {IS_DESKTOP && updateVersion && !bannerDismissed ? (

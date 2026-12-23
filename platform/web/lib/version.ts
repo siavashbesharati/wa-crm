@@ -7,6 +7,19 @@ export const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || "").trim() ||
 export const BUILD_STAMP = (process.env.NEXT_PUBLIC_BUILD_STAMP || "").trim();
 
 /** The release server the desktop exe checks for newer builds. Offline exe fails closed. */
+/** The hosted panel's own identity, e.g. "349-a9f5a5b". Empty when the build knew nothing. */
+export const SERVER_IDENTITY = (process.env.NEXT_PUBLIC_SERVER_IDENTITY || "").trim();
+
+/**
+ * What a footer may honestly call this build. A `D###` is the label of a desktop artifact a
+ * customer downloads; the hosted panel is a deployment, so it says so in its own words instead
+ * of borrowing a number from a release that may not exist.
+ */
+export function versionLabel(isDesktop: boolean): string {
+  if (isDesktop) return `نسخه ${APP_VERSION}`;
+  return SERVER_IDENTITY ? `نسخهٔ سرور ${SERVER_IDENTITY}` : "نسخهٔ سرور";
+}
+
 export const UPDATE_SERVER = (process.env.NEXT_PUBLIC_UPDATE_URL || "https://bidar-app.ir").replace(/\/$/, "");
 
 export type ReleaseInfo = {
