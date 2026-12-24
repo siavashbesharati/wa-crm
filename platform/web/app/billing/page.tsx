@@ -421,7 +421,7 @@ function BillingPageInner() {
   const checkoutMode = !isOwner
     ? "none"
     : needSoftware
-      ? includeClub
+      ? includeClub && !membershipActive
         ? "bundle"
         : "software"
       : includeClub

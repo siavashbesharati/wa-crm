@@ -200,6 +200,11 @@ def start_payment(
         current = membership_billing.billing_status(db, phone=phone, org_id=auth.org.id)
         if (current.get("license") or {}).get("active"):
             raise HTTPException(status_code=400, detail="مجوز مادام‌العمر نرم‌افزار شما از قبل فعال است")
+        if product_type == "bundle" and (current.get("membership") or {}).get("active"):
+            raise HTTPException(
+                status_code=400,
+                detail="باشگاه مشتریان شما فعال است؛ فقط نرم‌افزار را خریداری کنید",
+            )
 
     amount = int(meta.get("price_irr") or 0)
     provider = _provider()
