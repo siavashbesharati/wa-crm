@@ -116,6 +116,8 @@ type OutboundButtonDraft = {
 
 type ChannelFilter = "all" | "whatsapp" | "divar" | "bale";
 
+const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
 type SuggestDraft = {
   reply: string;
   confidence: number;
@@ -262,6 +264,13 @@ function DeliveryTicks({ status }: { status?: string }) {
       </span>
     );
   }
+  if (s === "revoked") {
+    return (
+      <span className="msg-ticks revoked" title="حذف شد" aria-label="حذف شد">
+        حذف شد
+      </span>
+    );
+  }
   if (s === "delivered") {
     return (
       <span className="msg-ticks delivered" title="تحویل شد" aria-label="تحویل شد">
@@ -321,6 +330,8 @@ function InboxPageInner() {
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [buttons, setButtons] = useState<OutboundButtonDraft[]>([]);
   const [btnEditorOpen, setBtnEditorOpen] = useState(false);
+  // Message id whose emoji/action strip is open (WhatsApp-style bubble actions)
+  const [actionBarFor, setActionBarFor] = useState<string | null>(null);
   const [btnType, setBtnType] = useState<OutboundButtonDraft["type"]>("url");
   const [btnLabel, setBtnLabel] = useState("");
   const [btnValue, setBtnValue] = useState("");
@@ -458,6 +469,7 @@ function InboxPageInner() {
   async function openThread(t: Thread, opts?: { quiet?: boolean }) {
     setActive(t);
     setDraft(null);
+    setActionBarFor(null);
     if (!opts?.quiet) {
       setOpening(true);
       setTyping(false);
@@ -718,6 +730,51 @@ function InboxPageInner() {
     setButtons((prev) => [...prev, { type: btnType, label, value }]);
     setBtnLabel("");
     setBtnValue("");
+  }
+
+  async function reactToMessage(m: Message, emoji: string) {
+    if (!active) return;
+    setActionBarFor(null);
+    try {
+      await api(`/messages/${encodeURIComponent(m.id)}/react`, {
+        method: "POST",
+        body: JSON.stringify({ emoji })
+      });
+      await openThread(active, { quiet: true });
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در ثبت واکنش", "err");
+    }
+  }
+
+  async function editMessage(m: Message) {
+    if (!active) return;
+    const current = (m.body || "").trim();
+    const next = window.prompt("ویرایش پیام", current);
+    if (next == null) return;
+    const body = next.trim();
+    if (!body || body === current) return;
+    try {
+      await api(`/messages/${encodeURIComponent(m.id)}/edit`, {
+        method: "POST",
+        body: JSON.stringify({ body })
+      });
+      toast.push("پیام ویرایش شد");
+      await openThread(active, { quiet: true });
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در ویرایش پیام", "err");
+    }
+  }
+
+  async function revokeMessage(m: Message) {
+    if (!active) return;
+    if (!window.confirm("این پیام برای همه حذف شود؟")) return;
+    try {
+      await api(`/messages/${encodeURIComponent(m.id)}/revoke`, { method: "POST" });
+      toast.push("پیام حذف شد");
+      await openThread(active, { quiet: true });
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در حذف پیام", "err");
+    }
   }
 
   async function requestSuggest() {
@@ -1014,12 +1071,31 @@ function InboxPageInner() {
                         m.body && !isPlaceholderBody(m.body, m.media_type)
                           ? displayMessageBody(m.body, m.media_type)
                           : "";
+                      const isReaction = (m.media_type || "").toLowerCase() === "reaction";
+                      const isRevoked = (m.delivery_status || "").toLowerCase() === "revoked";
+                      // WhatsApp actions only for connector-backed messages
+                      const actionable =
+                        !!m.wa_message_id && isWaThread && !isReaction && !isRevoked;
                       return (
                         <div key={m.id} className="chat-block">
                           {showDay ? <div className="chat-day">{dayLabel(m.created_at)}</div> : null}
                           <div className={`bubble-row ${outbound ? "out" : "in"}`}>
-                            <div className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) && !inlineMedia ? " media-log" : ""}`}>
-                              {inlineImage ? (
+                            <div
+                              className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) && !inlineMedia && !isReaction ? " media-log" : ""}${actionable ? " bubble-actionable" : ""}`}
+                              onClick={(e) => {
+                                if ((e.target as HTMLElement).closest("a,button,video,audio,img")) return;
+                                if (!actionable) {
+                                  setActionBarFor(null);
+                                  return;
+                                }
+                                setActionBarFor((cur) => (cur === m.id ? null : m.id));
+                              }}
+                            >
+                              {isReaction ? (
+                                <span className="bubble-reaction-emoji" dir="ltr">
+                                  {displayMessageBody(m.body, m.media_type)}
+                                </span>
+                              ) : inlineImage ? (
                                 <img className="bubble-media-img" src={mediaUrl} alt="" />
                               ) : inlineVideo ? (
                                 <video className="bubble-media-img" src={mediaUrl} controls preload="metadata" />
@@ -1043,11 +1119,17 @@ function InboxPageInner() {
                               ) : (
                                 <p
                                   dir="auto"
-                                  className={isPlaceholderBody(m.body, m.media_type) ? "bubble-placeholder" : undefined}
+                                  className={
+                                    isRevoked || isPlaceholderBody(m.body, m.media_type)
+                                      ? "bubble-placeholder"
+                                      : undefined
+                                  }
                                 >
-                                  {isPlaceholderBody(m.body, m.media_type)
-                                    ? displayMessageBody(m.body, m.media_type)
-                                    : linkifyMessageText(displayMessageBody(m.body, m.media_type))}
+                                  {isRevoked
+                                    ? "این پیام حذف شد"
+                                    : isPlaceholderBody(m.body, m.media_type)
+                                      ? displayMessageBody(m.body, m.media_type)
+                                      : linkifyMessageText(displayMessageBody(m.body, m.media_type))}
                                 </p>
                               )}
                               {inlineMedia && caption ? (
@@ -1071,6 +1153,41 @@ function InboxPageInner() {
                                 ) : null}
                               </span>
                             </div>
+                            {actionBarFor === m.id ? (
+                              <div className={`bubble-actions ${outbound ? "out" : "in"}`}>
+                                {REACTION_EMOJIS.map((em) => (
+                                  <button
+                                    key={em}
+                                    type="button"
+                                    className="bubble-action-emoji"
+                                    title="واکنش"
+                                    onClick={() => void reactToMessage(m, em)}
+                                  >
+                                    {em}
+                                  </button>
+                                ))}
+                                {outbound ? (
+                                  <>
+                                    {!m.media_type ? (
+                                      <button
+                                        type="button"
+                                        className="bubble-action-btn"
+                                        onClick={() => void editMessage(m)}
+                                      >
+                                        ویرایش
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      className="bubble-action-btn danger"
+                                      onClick={() => void revokeMessage(m)}
+                                    >
+                                      حذف
+                                    </button>
+                                  </>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </div>
                         </div>
                       );

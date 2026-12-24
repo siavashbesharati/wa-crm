@@ -365,6 +365,72 @@ def process_message_ingest(
     lead = _upsert_lead_from_ingest(db, org_id, body, acc)
     ext_msg_id = (body.external_message_id or body.wa_message_id or "").strip()
     body_text = (body.body or "").strip()
+
+    # Baileys protocol envelopes (revoke / edit) mutate an existing row instead
+    # of creating one — handle before echo / dedup logic.
+    proto_type = (getattr(body, "media_type", "") or "").strip().lower()
+    if proto_type in ("revoke", "edit") and ext_msg_id:
+        target = (
+            db.query(Message)
+            .filter(
+                Message.org_id == org_id,
+                Message.account_id == body.account_id,
+                Message.wa_message_id == ext_msg_id,
+            )
+            .first()
+        )
+        if proto_type == "revoke":
+            if target:
+                target.body = ""
+                target.media_type = ""
+                target.media_url = ""
+                target.delivery_status = "revoked"
+                trace_event(trace_id, "ingest_revoked", message_id=target.id)
+                db.commit()
+                return _to_ingest_out(target, trace_id=trace_id, bot_paused=lead.bot_paused)
+            # Target never ingested (history gap) — tombstone the event so the
+            # thread shows it. Keep wa_message_id empty so a late sync of the
+            # real message is not shadowed by dedup.
+            tomb = Message(
+                org_id=org_id,
+                account_id=body.account_id,
+                lead_id=lead.id,
+                direction=MessageDirection(body.direction),
+                sender_type=SenderType(body.sender_type),
+                body="[این پیام حذف شد]",
+                wa_message_id="",
+                delivery_status="sent" if body.direction == "outbound" else "",
+                source=(
+                    Message.SOURCE_PHONE if body.direction == "outbound" else Message.SOURCE_CHANNEL
+                ),
+            )
+            db.add(tomb)
+            db.commit()
+            trace_event(trace_id, "ingest_revoked_tombstone", ext_message_id=ext_msg_id)
+            return _to_ingest_out(tomb, trace_id=trace_id, bot_paused=lead.bot_paused)
+        if target and body_text:
+            target.body = body_text
+            trace_event(trace_id, "ingest_edited", message_id=target.id)
+            db.commit()
+            return _to_ingest_out(target, trace_id=trace_id, bot_paused=lead.bot_paused)
+        # Unknown edit target (or empty text) — drop the envelope.
+        trace_event(trace_id, "ingest_edit_unknown", ext_message_id=ext_msg_id)
+        fallback = (
+            _to_out(target)
+            if target
+            else MessageOut(
+                id="",
+                account_id=body.account_id,
+                lead_id=lead.id,
+                direction=body.direction,
+                sender_type=body.sender_type,
+                body="",
+                agent_id=None,
+                created_at=datetime.utcnow(),
+            )
+        )
+        return MessageIngestOut(**fallback.model_dump(), trace_id=trace_id)
+
     suppress_auto_reply = (
         body.direction == "inbound" and body.suppress_auto_reply
     )
@@ -1372,6 +1438,45 @@ def _connector_presence(account_id: str, *, action: str, jid: str = "") -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _connector_send(account_id: str, payload: dict) -> dict:
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.post(
+            f"{wa_connector_base_url()}/send/{account_id}",
+            json=payload,
+            timeout=15.0,
+        )
+        if r.status_code >= 400:
+            return {"ok": False, "error": r.text}
+        return r.json() if r.content else {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _wa_message_for_action(
+    message_id: str,
+    auth: AuthContext,
+    db: Session,
+) -> Message:
+    """Load an org-scoped WhatsApp message for react/edit/revoke actions."""
+    m = (
+        db.query(Message)
+        .filter(
+            Message.id == message_id,
+            Message.org_id == auth.org.id,
+        )
+        .first()
+    )
+    if not m:
+        raise HTTPException(status_code=404, detail="پیام یافت نشد")
+    if not (m.wa_message_id or "").strip():
+        raise HTTPException(status_code=400, detail="این پیام واتساپی نیست")
+    return m
+
+
 @router.post("/presence/subscribe")
 def subscribe_chat_presence(
     body: dict,
@@ -1409,6 +1514,113 @@ def broadcast_typing(
     )
     result = _connector_presence(acc.id, action=state, jid=jid)
     return {"ok": bool(result.get("ok", True)), "state": state, "jid": jid, "connector": result}
+
+
+@router.post("/{message_id}/react")
+def react_to_message(
+    message_id: str,
+    body: dict,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """React to a WhatsApp message with an emoji (1:1 chats only)."""
+    emoji = str(body.get("emoji") or "").strip()
+    if not emoji or len(emoji) > 16:
+        raise HTTPException(status_code=400, detail="ایموجی نامعتبر است")
+    m = _wa_message_for_action(message_id, auth, db)
+    _, acc, _, jid = _wa_link_and_jid(
+        db=db, org_id=auth.org.id, lead_id=m.lead_id, account_id=m.account_id or None
+    )
+    if (jid or "").endswith("@g.us"):
+        raise HTTPException(status_code=400, detail="واکنش در گروه‌ها پشتیبانی نمی‌شود")
+    wa_id = (m.wa_message_id or "").strip().removeprefix("wa:")
+    from_me = (m.direction or "") == "outbound"
+    result = _connector_send(
+        acc.id,
+        {
+            "action": "react",
+            "jid": jid,
+            "message_id": wa_id,
+            "from_me": from_me,
+            "emoji": emoji,
+        },
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error") or "خطای کانکتور")
+    return {"ok": True, "message_id": m.id, "emoji": emoji}
+
+
+@router.post("/{message_id}/edit")
+def edit_message_text(
+    message_id: str,
+    body: dict,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Edit the text of an outbound WhatsApp message (delete-for-me not needed)."""
+    new_text = str(body.get("body") or "").strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="متن پیام لازم است")
+    if len(new_text) > 8000:
+        raise HTTPException(status_code=400, detail="متن پیام بیش از حد بلند است")
+    m = _wa_message_for_action(message_id, auth, db)
+    if (m.direction or "") != "outbound":
+        raise HTTPException(status_code=400, detail="فقط پیام‌های خروجی قابل ویرایش هستند")
+    if (m.media_type or "").strip():
+        raise HTTPException(status_code=400, detail="ویرایش پیام رسانه‌ای پشتیبانی نمی‌شود")
+    _, acc, _, jid = _wa_link_and_jid(
+        db=db, org_id=auth.org.id, lead_id=m.lead_id, account_id=m.account_id or None
+    )
+    wa_id = (m.wa_message_id or "").strip().removeprefix("wa:")
+    result = _connector_send(
+        acc.id,
+        {
+            "action": "edit",
+            "jid": jid,
+            "message_id": wa_id,
+            "from_me": True,
+            "body": new_text,
+        },
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error") or "خطای کانکتور")
+    # Optimistic update — the Baileys echo re-confirms via the protocol handler.
+    m.body = new_text
+    db.commit()
+    return _to_out(m)
+
+
+@router.post("/{message_id}/revoke")
+def revoke_message(
+    message_id: str,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Delete-for-everyone on an outbound WhatsApp message."""
+    m = _wa_message_for_action(message_id, auth, db)
+    if (m.direction or "") != "outbound":
+        raise HTTPException(status_code=400, detail="فقط پیام‌های خروجی قابل حذف هستند")
+    _, acc, _, jid = _wa_link_and_jid(
+        db=db, org_id=auth.org.id, lead_id=m.lead_id, account_id=m.account_id or None
+    )
+    wa_id = (m.wa_message_id or "").strip().removeprefix("wa:")
+    result = _connector_send(
+        acc.id,
+        {
+            "action": "revoke",
+            "jid": jid,
+            "message_id": wa_id,
+            "from_me": True,
+        },
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error") or "خطای کانکتور")
+    m.body = ""
+    m.media_type = ""
+    m.media_url = ""
+    m.delivery_status = "revoked"
+    db.commit()
+    return _to_out(m)
 
 
 @router.get("/inbox", response_model=list[MessageOut])

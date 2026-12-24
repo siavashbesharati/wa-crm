@@ -193,6 +193,50 @@ function startHealthServer() {
       })();
       return;
     }
+    // POST /send/:accountId  { action: react|edit|revoke, jid, message_id, from_me?, emoji?, body? }
+    if (req.url?.startsWith("/send/") && req.method === "POST") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const body = await readJsonBody(req);
+          const action = String(body.action || "").trim().toLowerCase();
+          const jid = String(body.jid || "").trim();
+          const messageId = String(body.message_id || "").trim();
+          const fromMe = !!body.from_me;
+          if (!jid || !messageId) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "jid and message_id required" }));
+            return;
+          }
+          let waId = "";
+          if (action === "react") {
+            waId = await session.sendReaction(jid, messageId, String(body.emoji || ""), fromMe);
+          } else if (action === "edit") {
+            waId = await session.sendEdit(jid, messageId, String(body.body || ""), fromMe);
+          } else if (action === "revoke") {
+            waId = await session.sendRevoke(jid, messageId, fromMe);
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: `unsupported action: ${action}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, action, message_id: waId }));
+        } catch (err) {
+          log.warn({ err }, "send action failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
     if (req.url?.startsWith("/groups/") && req.method === "GET") {
       void (async () => {
         try {

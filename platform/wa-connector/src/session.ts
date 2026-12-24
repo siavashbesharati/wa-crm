@@ -15,7 +15,7 @@ import QRCode from "qrcode";
 import pino from "pino";
 import { api, type OutboundButton } from "./api-client.js";
 import { loadAuthState } from "./auth-state.js";
-import { mapBaileysMessage } from "./inbound-mapper.js";
+import { mapBaileysMessage, mapBaileysProtocolMessage } from "./inbound-mapper.js";
 import { maybeTranscribeAudio } from "./media.js";
 import { phoneFromConnectedUser, phoneFromJid, preferPnJid, isLidJid, isPnJid, stripDevice } from "./jid.js";
 
@@ -36,6 +36,12 @@ export type SessionHandle = {
   ) => Promise<string>;
   /** Send text with native-flow buttons (cta_url / cta_copy / quick_reply). */
   sendButtons: (jid: string, text: string, buttons: OutboundButton[]) => Promise<string>;
+  /** React to a message with an emoji (1:1 chats only). */
+  sendReaction: (jid: string, messageId: string, emoji: string, fromMe?: boolean) => Promise<string>;
+  /** Edit an existing message's text (outbound only). */
+  sendEdit: (jid: string, messageId: string, newText: string, fromMe?: boolean) => Promise<string>;
+  /** Revoke (delete-for-everyone) a message. */
+  sendRevoke: (jid: string, messageId: string, fromMe?: boolean) => Promise<string>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -406,6 +412,15 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         if (!jid || isJidBroadcast(jid)) return;
         const fromMe = !!msg.key?.fromMe;
 
+        // Edits/revokes arrive as bare protocolMessage envelopes — they mutate
+        // an existing row instead of creating one, so short-circuit before the
+        // normal media/message pipeline.
+        const protocolPayload = mapBaileysProtocolMessage(accountId, msg);
+        if (protocolPayload) {
+          await api.ingest(accountId, protocolPayload);
+          return;
+        }
+
         let mediaUrl = "";
         let transcribed = "";
         const m = msg.message;
@@ -662,6 +677,55 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       const mid = sent?.key?.id || "";
       log.info({ accountId, jid, buttons: nativeButtons.length }, "buttons sent");
       return mid;
+    },
+    sendReaction: async (jid, messageId, emoji, fromMe) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const emojiTrim = (emoji || "").trim();
+      const key: WAMessageKey = { remoteJid: jid, id: messageId, fromMe: !!fromMe };
+      await ensurePresenceSub(jid);
+      // Empty text clears an existing reaction — both are valid
+      const sent = await sock.sendMessage(jid, {
+        react: { text: emojiTrim, key },
+      });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, messageId, emoji: emojiTrim }, "reaction sent");
+      return sent?.key?.id || "";
+    },
+    sendEdit: async (jid, messageId, newText, fromMe) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const text = (newText || "").trim();
+      if (!text) throw new Error("edit text required");
+      const key: WAMessageKey = { remoteJid: jid, id: messageId, fromMe: !!fromMe };
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, { text, edit: key });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, messageId }, "message edited");
+      return sent?.key?.id || "";
+    },
+    sendRevoke: async (jid, messageId, fromMe) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const key: WAMessageKey = { remoteJid: jid, id: messageId, fromMe: !!fromMe };
+      await ensurePresenceSub(jid);
+      const sent = await sock.sendMessage(jid, { delete: key });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, messageId }, "message revoked");
+      return sent?.key?.id || "";
     },
     subscribePresence: async (jid: string) => {
       await ensurePresenceSub(jid);

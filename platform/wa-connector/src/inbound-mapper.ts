@@ -119,7 +119,6 @@ export function mapBaileysMessage(
   if (!key?.remoteJid || !key.id) return null;
   // Ignore status / broadcast
   if (key.remoteJid === "status@broadcast") return null;
-
   const remoteJid = key.remoteJid;
   const isGroup = remoteJid.endsWith("@g.us");
   const fromMe = !!key.fromMe;
@@ -166,5 +165,77 @@ export function mapBaileysMessage(
     media_type: !mType || mType === "text" ? "" : mType,
     media_url: opts?.mediaUrl || "",
     trace_id: "",
+  };
+}
+
+const REVOKE_TYPE = 0;
+const MESSAGE_EDIT_TYPE = 14;
+const REVOKED_PLACEHOLDER = "[این پیام حذف شد]";
+
+/**
+ * Inbound edits/revocations arrive as bare protocolMessage envelopes
+ * (REVOKE=0 / MESSAGE_EDIT=14). mapBaileysMessage returns null for these —
+ * this mapper turns them into ingest payloads that mutate the target row.
+ */
+export function mapBaileysProtocolMessage(
+  accountId: string,
+  waMsg: WAMessage
+): IngestPayload | null {
+  const key = waMsg.key as typeof waMsg.key & {
+    senderPn?: string;
+    senderLid?: string;
+    participantPn?: string;
+    participantLid?: string;
+    remoteJidAlt?: string;
+    participantAlt?: string;
+  };
+  if (!key?.remoteJid || !key.id) return null;
+  if (key.remoteJid === "status@broadcast") return null;
+  const protocol = waMsg.message?.protocolMessage;
+  if (!protocol) return null;
+  const isRevoke = protocol.type === REVOKE_TYPE;
+  const isEdit = protocol.type === MESSAGE_EDIT_TYPE;
+  if (!isRevoke && !isEdit) return null;
+  const targetId = protocol.key?.id;
+  if (!targetId) return null;
+
+  const remoteJid = key.remoteJid;
+  const isGroup = remoteJid.endsWith("@g.us");
+  const fromMe = !!key.fromMe;
+  const identity = resolveChatIdentity(key, isGroup);
+  const pushName = (waMsg.pushName || "").trim();
+
+  let chatName: string;
+  let bodyText: string;
+  if (isRevoke) {
+    bodyText = REVOKED_PLACEHOLDER;
+    chatName = isGroup
+      ? identity.externalChatId || remoteJid
+      : pushName || identity.phone || phoneFromJid(identity.externalChatId) || identity.lid || remoteJid;
+  } else {
+    const newText = extractText(protocol.editedMessage).trim();
+    if (!newText) return null;
+    bodyText = newText;
+    chatName = isGroup
+      ? identity.externalChatId || remoteJid
+      : pushName || identity.phone || phoneFromJid(identity.externalChatId) || identity.lid || remoteJid;
+  }
+
+  return {
+    account_id: accountId,
+    chat_name: chatName || remoteJid,
+    body: bodyText,
+    direction: fromMe ? "outbound" : "inbound",
+    phone: isGroup ? "" : identity.phone,
+    group_id: identity.groupId,
+    external_chat_id: identity.externalChatId,
+    wa_lid: isGroup ? "" : identity.lid || "",
+    chat_type: isGroup ? "group" : "pv",
+    external_message_id: `wa:${targetId}`,
+    sender_type: fromMe ? "agent" : "customer",
+    media_type: isRevoke ? "revoke" : "edit",
+    media_url: "",
+    trace_id: "",
+    suppress_auto_reply: true,
   };
 }

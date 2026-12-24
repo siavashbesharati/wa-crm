@@ -4086,6 +4086,11 @@ a.btn.wizard-btn:hover {
   color: var(--danger);
   font-weight: 700;
 }
+.msg-ticks.revoked {
+  color: var(--wa-meta, #667781);
+  font-weight: 600;
+  letter-spacing: 0;
+}
 .msg-ticks.pending,
 .msg-ticks.sent {
   opacity: 0.55;
@@ -4145,6 +4150,57 @@ a.btn.wizard-btn:hover {
 }
 .bubble-meta-sep {
   margin: 0 4px;
+}
+.bubble-actionable {
+  cursor: pointer;
+}
+.bubble-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: 6px;
+  align-self: center;
+  background: #fff;
+  border: 1px solid var(--wa-meta, #667781);
+  border-radius: 999px;
+  padding: 3px 6px;
+  box-shadow: 0 1px 4px rgba(11, 20, 26, 0.16);
+}
+.bubble-action-emoji {
+  border: 0;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  padding: 3px 4px;
+  cursor: pointer;
+  border-radius: 50%;
+  transition: transform 120ms var(--ease);
+}
+.bubble-action-emoji:hover {
+  background: rgba(11, 20, 26, 0.06);
+  transform: scale(1.15);
+}
+.bubble-action-btn {
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-family: inherit;
+  padding: 3px 7px;
+  cursor: pointer;
+  color: #0f766e;
+  border-radius: 999px;
+}
+.bubble-action-btn.danger {
+  color: #dc2626;
+}
+.bubble-action-btn:hover {
+  background: rgba(11, 20, 26, 0.06);
+}
+.bubble-reaction-emoji {
+  font-size: 24px;
+  line-height: 1.3;
+  padding: 1px 4px;
+  display: inline-block;
 }
 .msg-sender-badge {
   display: inline-block;
