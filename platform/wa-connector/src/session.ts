@@ -2,8 +2,10 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  getAggregateVotesInPollMessage,
   isJidBroadcast,
   makeCacheableSignalKeyStore,
+  updateMessageWithPollUpdate,
   type CacheStore,
   type NativeFlowButton,
   type proto,
@@ -17,7 +19,8 @@ import { api, type CatalogProduct, type OutboundButton } from "./api-client.js";
 import { loadAuthState } from "./auth-state.js";
 import { mapBaileysMessage, mapBaileysProtocolMessage } from "./inbound-mapper.js";
 import { maybeTranscribeAudio } from "./media.js";
-import { phoneFromConnectedUser, phoneFromJid, preferPnJid, isLidJid, isPnJid, stripDevice } from "./jid.js";
+import { phoneFromConnectedUser, phoneFromJid, preferPnJid, resolveChatIdentity, isLidJid, isPnJid, stripDevice } from "./jid.js";
+import { getPollCreation, unwrapMessage } from "./inbound-mapper.js";
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
 
@@ -46,6 +49,20 @@ export type SessionHandle = {
   listCatalog: () => Promise<CatalogProduct[]>;
   /** Send a catalog product card to a chat. */
   sendProduct: (jid: string, product: CatalogProduct, body: string) => Promise<string>;
+  /** Send a map pin. */
+  sendLocation: (
+    jid: string,
+    lat: number,
+    lng: number,
+    name?: string,
+    address?: string
+  ) => Promise<string>;
+  /** Ask the customer to share their location. */
+  requestLocation: (jid: string) => Promise<string>;
+  /** Send a poll. selectableCount = how many options a voter may pick. */
+  sendPoll: (jid: string, name: string, values: string[], selectableCount?: number) => Promise<string>;
+  /** Schedule a text message — WhatsApp posts it at the given unix time. */
+  sendScheduledText: (jid: string, text: string, scheduledAtSec: number) => Promise<string>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -245,6 +262,22 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     return entries[0][1];
   };
 
+  // Poll messages by id — votes arrive encrypted against the parent poll's
+  // secret; Baileys decrypts them onto messages.update and we aggregate here.
+  const pollCache = new Map<string, WAMessage>();
+  const POLL_CACHE_MAX = 64;
+  const rememberPoll = (msg: WAMessage) => {
+    const id = msg.key?.id;
+    if (!id || !getPollCreation(msg.message)) return;
+    pollCache.delete(id);
+    pollCache.set(id, msg);
+    if (pollCache.size > POLL_CACHE_MAX) {
+      const oldest = pollCache.keys().next().value;
+      if (oldest) pollCache.delete(oldest);
+    }
+  };
+  const lastPollResults = new Map<string, string>();
+
   const createSocket = async () => {
     if (stopped) return;
     pairingCodeRequested = false;
@@ -414,6 +447,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
       if (type !== "notify" && type !== "append") return;
       for (const msg of messages) {
+        rememberPoll(msg);
         await processInbound(msg, type === "append");
       }
     });
@@ -513,6 +547,56 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
             // Still process fromMe receipts; inbound read of our msgs has fromMe true
           }
           if (!id) continue;
+          // Decrypted poll votes land on the poll's key — aggregate and push
+          // results to the API as an "edit" that rewrites the poll bubble.
+          const pollUpdates = (u.update as { pollUpdates?: proto.IPollUpdate[] } | undefined)
+            ?.pollUpdates;
+          if (pollUpdates?.length) {
+            const poll = pollCache.get(id);
+            if (poll && sock) {
+              for (const pu of pollUpdates) {
+                updateMessageWithPollUpdate(poll as Pick<WAMessage, "pollUpdates">, pu);
+              }
+              const agg = getAggregateVotesInPollMessage(
+                { message: poll.message, pollUpdates: poll.pollUpdates },
+                sock.user?.id
+              );
+              const sig = JSON.stringify(agg.map((v) => [v.name, v.voters?.length || 0]));
+              if (agg.length && sig !== lastPollResults.get(id)) {
+                lastPollResults.set(id, sig);
+                const info = getPollCreation(poll.message);
+                const jid = u.key.remoteJid || "";
+                if (info && jid) {
+                  const isGroup = jid.endsWith("@g.us");
+                  const identity = resolveChatIdentity(u.key, isGroup);
+                  const lines = info.options.map((opt) => {
+                    const row = agg.find((a) => a.name === opt);
+                    const n = row?.voters?.length || 0;
+                    const faCount = n.toLocaleString("fa-IR");
+                    return `• ${opt}${row ? ` (${faCount} رأی)` : ""}`;
+                  });
+                  await api.ingest(accountId, {
+                    account_id: accountId,
+                    chat_name: identity.externalChatId || jid,
+                    body: `📊 ${info.name}\n${lines.join("\n")}`,
+                    direction: "outbound",
+                    phone: isGroup ? "" : identity.phone,
+                    group_id: identity.groupId,
+                    external_chat_id: identity.externalChatId,
+                    wa_lid: "",
+                    chat_type: isGroup ? "group" : "pv",
+                    external_message_id: `wa:${id}`,
+                    sender_type: "agent",
+                    media_type: "edit",
+                    media_url: "",
+                    trace_id: "",
+                    suppress_auto_reply: true,
+                  } as Record<string, unknown>);
+                }
+              }
+            }
+            continue;
+          }
           // Only care about status on our outbound messages
           if (u.key?.fromMe === false) continue;
           const status = (u.update as { status?: number | string } | undefined)?.status;
@@ -802,6 +886,88 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       const mid = sent?.key?.id || "";
       log.info({ accountId, jid, productId: product.id }, "product sent");
       return mid;
+    },
+    sendLocation: async (jid, lat, lng, name, address) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        throw new Error("invalid coordinates");
+      }
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, {
+        location: {
+          degreesLatitude: lat,
+          degreesLongitude: lng,
+          ...(name ? { name: name.slice(0, 200) } : {}),
+          ...(address ? { address: address.slice(0, 300) } : {}),
+        },
+      });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, lat, lng }, "location sent");
+      return sent?.key?.id || "";
+    },
+    requestLocation: async (jid) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, { requestLocation: true });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid }, "location request sent");
+      return sent?.key?.id || "";
+    },
+    sendPoll: async (jid, name, values, selectableCount) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const clean = (values || []).map((v) => (v || "").trim()).filter(Boolean);
+      if (!name.trim() || clean.length < 2) {
+        throw new Error("poll needs a name and at least two options");
+      }
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, {
+        poll: {
+          name: name.trim().slice(0, 255),
+          values: clean.slice(0, 12),
+          selectableCount: Math.max(1, Math.min(12, selectableCount || 1)),
+        },
+      });
+      rememberMessage(sent?.key, sent?.message);
+      if (sent) rememberPoll(sent);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, options: clean.length }, "poll sent");
+      return sent?.key?.id || "";
+    },
+    sendScheduledText: async (jid, text, scheduledAtSec) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const t = (text || "").trim();
+      if (!t) throw new Error("text required");
+      if (!(scheduledAtSec > Date.now() / 1000 + 60)) {
+        throw new Error("scheduled time must be in the future");
+      }
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, { text: t }, { scheduledTimestamp: scheduledAtSec });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      log.info({ accountId, jid, scheduledAt: scheduledAtSec }, "message scheduled");
+      return sent?.key?.id || "";
     },
     subscribePresence: async (jid: string) => {
       await ensurePresenceSub(jid);

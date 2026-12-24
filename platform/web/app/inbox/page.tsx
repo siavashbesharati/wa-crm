@@ -114,6 +114,18 @@ type OutboundButtonDraft = {
   value: string;
 };
 
+type LocationDraft = {
+  lat: number;
+  lng: number;
+  name: string;
+  request: boolean;
+};
+
+type PollDraft = {
+  name: string;
+  options: string[];
+};
+
 type CatalogProduct = {
   id: string;
   name: string;
@@ -145,6 +157,35 @@ function threadChannels(t: Thread): string[] {
 
 function channelOf(t: Thread) {
   return threadChannels(t)[0] || "";
+}
+
+/** Extract coords from a Google Maps link or a "lat,lng" pair. */
+function parseCoords(input: string): { lat: number; lng: number } | null {
+  const s = input.trim();
+  if (!s) return null;
+  const patterns = [
+    /@(-?\d{1,3}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)/,
+    /[?&]q=(-?\d{1,3}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)/,
+    /!3d(-?\d{1,3}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/,
+    /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/,
+  ];
+  for (const p of patterns) {
+    const m = p.exec(s);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 &&
+        Math.abs(lng) <= 180 &&
+        (lat !== 0 || lng !== 0)
+      ) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
 }
 
 function formatProductPrice(p: Pick<CatalogProduct, "price" | "currency">) {
@@ -287,6 +328,13 @@ function DeliveryTicks({ status }: { status?: string }) {
       </span>
     );
   }
+  if (s === "scheduled") {
+    return (
+      <span className="msg-ticks scheduled" title="زمان‌بندی‌شده" aria-label="زمان‌بندی‌شده">
+        ⏰
+      </span>
+    );
+  }
   if (s === "delivered") {
     return (
       <span className="msg-ticks delivered" title="تحویل شد" aria-label="تحویل شد">
@@ -353,6 +401,21 @@ function InboxPageInner() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
+  // Location editor (map pin / request customer's location)
+  const [locEditorOpen, setLocEditorOpen] = useState(false);
+  const [locMode, setLocMode] = useState<"pin" | "request">("pin");
+  const [locInput, setLocInput] = useState("");
+  const [locName, setLocName] = useState("");
+  const [locationDraft, setLocationDraft] = useState<LocationDraft | null>(null);
+  // Poll editor
+  const [pollEditorOpen, setPollEditorOpen] = useState(false);
+  const [pollName, setPollName] = useState("");
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
+  const [pollDraft, setPollDraft] = useState<PollDraft | null>(null);
+  // Schedule editor (WhatsApp native scheduled text)
+  const [schedEditorOpen, setSchedEditorOpen] = useState(false);
+  const [schedAt, setSchedAt] = useState("");
+  const [scheduledFor, setScheduledFor] = useState<string>("");
   const [btnType, setBtnType] = useState<OutboundButtonDraft["type"]>("url");
   const [btnLabel, setBtnLabel] = useState("");
   const [btnValue, setBtnValue] = useState("");
@@ -493,6 +556,12 @@ function InboxPageInner() {
     setActionBarFor(null);
     setSelectedProduct(null);
     setCatalogOpen(false);
+    setLocEditorOpen(false);
+    setLocationDraft(null);
+    setPollEditorOpen(false);
+    setPollDraft(null);
+    setSchedEditorOpen(false);
+    setScheduledFor("");
     if (!opts?.quiet) {
       setOpening(true);
       setTyping(false);
@@ -654,9 +723,28 @@ function InboxPageInner() {
 
   async function send() {
     if (!active) return;
-    if (!text.trim() && !attachment && !selectedProduct) return;
+    if (!text.trim() && !attachment && !selectedProduct && !pollDraft && !locationDraft) return;
     if (!activeAccountId) {
       toast.push("اکانت کانال برای این گفتگو موجود نیست", "err");
+      return;
+    }
+    const kinds = [
+      !!attachment,
+      !!selectedProduct,
+      buttons.length > 0,
+      !!pollDraft,
+      !!locationDraft,
+    ].filter(Boolean).length;
+    if (kinds > 1) {
+      toast.push("هر بار فقط یک نوع پیام قابل ارسال است", "err");
+      return;
+    }
+    if (scheduledFor && kinds > 0) {
+      toast.push("زمان‌بندی فقط برای پیام متنی ساده امکان‌پذیر است", "err");
+      return;
+    }
+    if (scheduledFor && !text.trim()) {
+      toast.push("متن پیام زمان‌بندی‌شده را بنویسید", "err");
       return;
     }
     clearTypingTimer();
@@ -693,10 +781,19 @@ function InboxPageInner() {
                     url: selectedProduct.url || ""
                   }
                 }
-              : {})
+              : {}),
+            ...(pollDraft ? { poll: { name: pollDraft.name, options: pollDraft.options, selectable_count: 1 } } : {}),
+            ...(locationDraft
+              ? {
+                  location: locationDraft.request
+                    ? { request: true }
+                    : { lat: locationDraft.lat, lng: locationDraft.lng, name: locationDraft.name, address: "" }
+                }
+              : {}),
+            ...(scheduledFor ? { scheduled_at: scheduledFor } : {})
           })
         }),
-      { success: "در صف ارسال قرار گرفت" }
+      { success: scheduledFor ? "پیام زمان‌بندی شد" : "در صف ارسال قرار گرفت" }
     );
     if (ok) {
       setText("");
@@ -704,7 +801,13 @@ function InboxPageInner() {
       setAttachment(null);
       setButtons([]);
       setSelectedProduct(null);
+      setLocationDraft(null);
+      setPollDraft(null);
+      setScheduledFor("");
       setBtnEditorOpen(false);
+      setLocEditorOpen(false);
+      setPollEditorOpen(false);
+      setSchedEditorOpen(false);
       setBtnType("url");
       setBtnLabel("");
       setBtnValue("");
@@ -741,6 +844,9 @@ function InboxPageInner() {
         return;
       }
       setSelectedProduct(null);
+      setLocationDraft(null);
+      setPollDraft(null);
+      setScheduledFor("");
       setAttachment({ media_type: mediaType, media_name: file.name, media_url: dataUrl });
     };
     reader.readAsDataURL(file);
@@ -767,8 +873,82 @@ function InboxPageInner() {
       return;
     }
     setButtons((prev) => [...prev, { type: btnType, label, value }]);
+    setLocationDraft(null);
+    setPollDraft(null);
+    setScheduledFor("");
     setBtnLabel("");
     setBtnValue("");
+  }
+
+  function applyLocation() {
+    if (locMode === "request") {
+      setLocationDraft({ lat: 0, lng: 0, name: "", request: true });
+    } else {
+      const coords = parseCoords(locInput);
+      if (!coords) {
+        toast.push("لینک نقشه یا مختصات نامعتبر است", "err");
+        return;
+      }
+      setLocationDraft({ lat: coords.lat, lng: coords.lng, name: locName.trim(), request: false });
+    }
+    setAttachment(null);
+    setButtons([]);
+    setSelectedProduct(null);
+    setPollDraft(null);
+    setScheduledFor("");
+    setLocEditorOpen(false);
+    setLocInput("");
+    setLocName("");
+  }
+
+  function applyPoll() {
+    const name = pollName.trim();
+    const options = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!name) {
+      toast.push("متن نظرسنجی را وارد کنید", "err");
+      return;
+    }
+    if (options.length < 2) {
+      toast.push("حداقل دو گزینه لازم است", "err");
+      return;
+    }
+    setPollDraft({ name: name.slice(0, 255), options: options.slice(0, 12) });
+    setAttachment(null);
+    setButtons([]);
+    setSelectedProduct(null);
+    setLocationDraft(null);
+    setScheduledFor("");
+    setPollEditorOpen(false);
+    setPollName("");
+    setPollOptions(["", ""]);
+  }
+
+  function applySchedule() {
+    if (!schedAt) {
+      toast.push("زمان را انتخاب کنید", "err");
+      return;
+    }
+    const when = new Date(schedAt).getTime();
+    if (!Number.isFinite(when) || when < Date.now() + 60_000) {
+      toast.push("زمان باید در آینده باشد", "err");
+      return;
+    }
+    if (when > Date.now() + 30 * 24 * 3600 * 1000) {
+      toast.push("حداکثر ۳۰ روز در آینده", "err");
+      return;
+    }
+    if (attachment || selectedProduct || buttons.length || pollDraft || locationDraft) {
+      toast.push("زمان‌بندی فقط برای پیام متنی ساده امکان‌پذیر است", "err");
+      return;
+    }
+    // datetime-local is interpreted in the viewer's local timezone
+    setScheduledFor(new Date(schedAt).toISOString());
+    setAttachment(null);
+    setButtons([]);
+    setSelectedProduct(null);
+    setPollDraft(null);
+    setLocationDraft(null);
+    setSchedEditorOpen(false);
   }
 
   async function reactToMessage(m: Message, emoji: string) {
@@ -842,6 +1022,9 @@ function InboxPageInner() {
     setSelectedProduct(p);
     setAttachment(null);
     setButtons([]);
+    setLocationDraft(null);
+    setPollDraft(null);
+    setScheduledFor("");
     setBtnEditorOpen(false);
     setCatalogOpen(false);
   }
@@ -1295,8 +1478,59 @@ function InboxPageInner() {
                     void send();
                   }}
                 >
-                  {attachment || buttons.length || selectedProduct ? (
+                  {attachment ||
+                  buttons.length ||
+                  selectedProduct ||
+                  pollDraft ||
+                  locationDraft ||
+                  scheduledFor ? (
                     <div className="chat-composer-extras">
+                      {scheduledFor ? (
+                        <div className="chat-attach-chip">
+                          <span>
+                            ⏰{" "}
+                            {new Date(scheduledFor).toLocaleString("fa-IR", {
+                              dateStyle: "short",
+                              timeStyle: "short"
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="حذف زمان‌بندی"
+                            onClick={() => setScheduledFor("")}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : null}
+                      {pollDraft ? (
+                        <div className="chat-attach-chip">
+                          <span>📊 {pollDraft.name}</span>
+                          <button
+                            type="button"
+                            aria-label="حذف نظرسنجی"
+                            onClick={() => setPollDraft(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : null}
+                      {locationDraft ? (
+                        <div className="chat-attach-chip">
+                          <span>
+                            {locationDraft.request
+                              ? "📍 درخواست ارسال موقعیت"
+                              : `📍 ${locationDraft.name || `${locationDraft.lat}, ${locationDraft.lng}`}`}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="حذف موقعیت"
+                            onClick={() => setLocationDraft(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : null}
                       {selectedProduct ? (
                         <div className="chat-attach-chip">
                           <span>
@@ -1383,6 +1617,113 @@ function InboxPageInner() {
                       </Button>
                     </div>
                   ) : null}
+                  {locEditorOpen ? (
+                    <div className="chat-inline-editor">
+                      <div className="chat-inline-editor-row">
+                        <button
+                          type="button"
+                          className={`chat-inline-mode${locMode === "pin" ? " active" : ""}`}
+                          onClick={() => setLocMode("pin")}
+                        >
+                          ارسال پین
+                        </button>
+                        <button
+                          type="button"
+                          className={`chat-inline-mode${locMode === "request" ? " active" : ""}`}
+                          onClick={() => setLocMode("request")}
+                        >
+                          درخواست موقعیت مشتری
+                        </button>
+                      </div>
+                      {locMode === "pin" ? (
+                        <>
+                          <input
+                            value={locInput}
+                            onChange={(e) => setLocInput(e.target.value)}
+                            placeholder="لینک نقشه یا lat,lng"
+                            maxLength={500}
+                            dir="ltr"
+                          />
+                          <input
+                            value={locName}
+                            onChange={(e) => setLocName(e.target.value)}
+                            placeholder="نام محل (اختیاری)"
+                            maxLength={200}
+                            dir="auto"
+                          />
+                        </>
+                      ) : null}
+                      <Button type="button" size="sm" onClick={applyLocation}>
+                        افزودن
+                      </Button>
+                    </div>
+                  ) : null}
+                  {pollEditorOpen ? (
+                    <div className="chat-inline-editor">
+                      <input
+                        value={pollName}
+                        onChange={(e) => setPollName(e.target.value)}
+                        placeholder="متن نظرسنجی"
+                        maxLength={255}
+                        dir="auto"
+                      />
+                      {pollOptions.map((opt, i) => (
+                        <div key={`poll-opt-${i}`} className="chat-inline-editor-row">
+                          <input
+                            value={opt}
+                            onChange={(e) =>
+                              setPollOptions((prev) =>
+                                prev.map((o, j) => (j === i ? e.target.value : o))
+                              )
+                            }
+                            placeholder={`گزینه ${i + 1}`}
+                            maxLength={100}
+                            dir="auto"
+                          />
+                          {pollOptions.length > 2 ? (
+                            <button
+                              type="button"
+                              className="chat-inline-remove"
+                              aria-label="حذف گزینه"
+                              onClick={() =>
+                                setPollOptions((prev) => prev.filter((_, j) => j !== i))
+                              }
+                            >
+                              ✕
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                      {pollOptions.length < 12 ? (
+                        <button
+                          type="button"
+                          className="chat-inline-add-option"
+                          onClick={() => setPollOptions((prev) => [...prev, ""])}
+                        >
+                          + گزینه
+                        </button>
+                      ) : null}
+                      <Button type="button" size="sm" onClick={applyPoll}>
+                        افزودن
+                      </Button>
+                    </div>
+                  ) : null}
+                  {schedEditorOpen ? (
+                    <div className="chat-inline-editor">
+                      <input
+                        type="datetime-local"
+                        value={schedAt}
+                        onChange={(e) => setSchedAt(e.target.value)}
+                        aria-label="زمان ارسال"
+                      />
+                      <span className="chat-inline-hint">
+                        پیام متنی در واتساپ رزرو می‌شود — حداکثر ۳۰ روز آینده
+                      </span>
+                      <Button type="button" size="sm" onClick={applySchedule}>
+                        افزودن
+                      </Button>
+                    </div>
+                  ) : null}
                   {isWaThread ? (
                     <>
                       <button
@@ -1399,7 +1740,12 @@ function InboxPageInner() {
                         className={`chat-tool-btn${btnEditorOpen ? " active" : ""}`}
                         title="دکمه تعاملی"
                         aria-label="دکمه تعاملی"
-                        onClick={() => setBtnEditorOpen((v) => !v)}
+                        onClick={() => {
+                          setBtnEditorOpen((v) => !v);
+                          setLocEditorOpen(false);
+                          setPollEditorOpen(false);
+                          setSchedEditorOpen(false);
+                        }}
                       >
                         دکمه
                       </button>
@@ -1411,6 +1757,48 @@ function InboxPageInner() {
                         onClick={() => void openCatalog()}
                       >
                         کاتالوگ
+                      </button>
+                      <button
+                        type="button"
+                        className={`chat-tool-btn${locEditorOpen ? " active" : ""}`}
+                        title="موقعیت"
+                        aria-label="موقعیت"
+                        onClick={() => {
+                          setLocEditorOpen((v) => !v);
+                          setPollEditorOpen(false);
+                          setSchedEditorOpen(false);
+                          setBtnEditorOpen(false);
+                        }}
+                      >
+                        📍
+                      </button>
+                      <button
+                        type="button"
+                        className={`chat-tool-btn${pollEditorOpen ? " active" : ""}`}
+                        title="نظرسنجی"
+                        aria-label="نظرسنجی"
+                        onClick={() => {
+                          setPollEditorOpen((v) => !v);
+                          setLocEditorOpen(false);
+                          setSchedEditorOpen(false);
+                          setBtnEditorOpen(false);
+                        }}
+                      >
+                        📊
+                      </button>
+                      <button
+                        type="button"
+                        className={`chat-tool-btn${schedEditorOpen ? " active" : ""}`}
+                        title="زمان‌بندی ارسال"
+                        aria-label="زمان‌بندی ارسال"
+                        onClick={() => {
+                          setSchedEditorOpen((v) => !v);
+                          setLocEditorOpen(false);
+                          setPollEditorOpen(false);
+                          setBtnEditorOpen(false);
+                        }}
+                      >
+                        ⏰
                       </button>
                     </>
                   ) : null}
@@ -1460,7 +1848,13 @@ function InboxPageInner() {
                   <Button
                     type="submit"
                     loading={busy}
-                    disabled={!text.trim() && !attachment && !selectedProduct}
+                    disabled={
+                      !text.trim() &&
+                      !attachment &&
+                      !selectedProduct &&
+                      !pollDraft &&
+                      !locationDraft
+                    }
                   >
                     ارسال
                   </Button>

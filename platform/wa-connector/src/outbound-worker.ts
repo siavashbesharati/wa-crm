@@ -60,6 +60,8 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
       if (!jid) throw new Error(`no jid for job ${job.id} target=${job.target_name}`);
       const buttons = Array.isArray(job.buttons) ? job.buttons : [];
       const product = job.product && job.product.id ? job.product : null;
+      const poll = job.poll && job.poll.name && (job.poll.values || []).length >= 2 ? job.poll : null;
+      const location = job.location || null;
       let waId: string;
       if (job.media_type && job.media_url) {
         waId = await session.sendMedia(jid, job.media_type, job.media_url, {
@@ -68,6 +70,14 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
         });
       } else if (product) {
         waId = await session.sendProduct(jid, product, job.body || "");
+      } else if (poll) {
+        waId = await session.sendPoll(jid, poll.name, poll.values, poll.selectable_count);
+      } else if (location?.request) {
+        waId = await session.requestLocation(jid);
+      } else if (location) {
+        waId = await session.sendLocation(jid, location.lat, location.lng, location.name || "", location.address || "");
+      } else if (job.scheduled_at) {
+        waId = await session.sendScheduledText(jid, job.body || "", job.scheduled_at);
       } else if (buttons.length) {
         waId = await session.sendButtons(jid, job.body || "", buttons);
       } else {
@@ -75,8 +85,23 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
       }
       await api.completeJob(job.id, true, "", waId || "");
       lastOutboundAt.set(session.accountId, Date.now());
+      const kind = job.media_type
+        ? job.media_type
+        : product
+          ? "product"
+          : poll
+            ? "poll"
+            : location
+              ? location.request
+                ? "location_request"
+                : "location"
+              : job.scheduled_at
+                ? "scheduled"
+                : buttons.length
+                  ? "buttons"
+                  : "text";
       log.info(
-        { accountId: session.accountId, jobId: job.id, jid, waId, kind: job.media_type ? job.media_type : product ? "product" : buttons.length ? "buttons" : "text" },
+        { accountId: session.accountId, jobId: job.id, jid, waId, kind },
         "sent"
       );
       sent += 1;

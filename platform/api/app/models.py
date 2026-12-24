@@ -6,6 +6,7 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Date,
@@ -666,6 +667,12 @@ class OutboundJob(Base):
     buttons_json: Mapped[str] = mapped_column(Text, default="")
     # JSON product card {product_id, name, description, currency, price, image_url, url}
     product_json: Mapped[str] = mapped_column(Text, default="")
+    # JSON poll {name, options: [...], selectable_count}
+    poll_json: Mapped[str] = mapped_column(Text, default="")
+    # JSON location {lat, lng, name, address, request}
+    location_json: Mapped[str] = mapped_column(Text, default="")
+    # Unix seconds — WhatsApp posts the text itself at that time
+    scheduled_at: Mapped[int] = mapped_column(BigInteger, default=0)
     sender_type: Mapped[SenderType] = mapped_column(Enum(SenderType), default=SenderType.agent)
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[OutboundStatus] = mapped_column(Enum(OutboundStatus), default=OutboundStatus.queued)

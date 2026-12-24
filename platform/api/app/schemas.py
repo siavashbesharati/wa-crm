@@ -571,6 +571,22 @@ class ProductOutboundIn(BaseModel):
     url: str = ""
 
 
+class PollOutboundIn(BaseModel):
+    """A WhatsApp poll: one question, 2-12 options."""
+    name: str
+    options: list[str]
+    selectable_count: int = 1
+
+
+class LocationOutboundIn(BaseModel):
+    """A map pin — or request=True to ask the customer to share theirs."""
+    lat: float = 0.0
+    lng: float = 0.0
+    name: str = ""
+    address: str = ""
+    request: bool = False
+
+
 class SendMessageIn(BaseModel):
     account_id: str
     lead_id: str | None = None
@@ -582,6 +598,10 @@ class SendMessageIn(BaseModel):
     media_name: str = ""
     buttons: list[OutboundButtonIn] | None = None
     product: ProductOutboundIn | None = None
+    poll: PollOutboundIn | None = None
+    location: LocationOutboundIn | None = None
+    # ISO datetime or unix seconds — schedule the text via WhatsApp itself
+    scheduled_at: str = ""
 
 
 class OutboundJobOut(BaseModel):

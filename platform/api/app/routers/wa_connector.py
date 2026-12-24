@@ -14,6 +14,7 @@ from app.models import (
     ChannelType,
     ConnectorRole,
     ConnectorSession,
+    Message,
     OutboundJob,
     OutboundStatus,
     WaAuthState,
@@ -54,6 +55,56 @@ def _parse_job_product(raw: str) -> dict | None:
     except (ValueError, TypeError):
         return None
     return data if isinstance(data, dict) and data.get("product_id") else None
+
+
+def _parse_job_poll(raw: str) -> dict | None:
+    import json
+
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or not (data.get("name") or "").strip():
+        return None
+    values = [str(v).strip() for v in (data.get("values") or []) if str(v).strip()]
+    if len(values) < 2:
+        return None
+    return {
+        "name": str(data["name"]).strip()[:255],
+        "values": values[:12],
+        "selectable_count": min(12, max(1, int(data.get("selectable_count") or 1))),
+    }
+
+
+def _parse_job_location(raw: str) -> dict | None:
+    import json
+
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("request"):
+        return {"request": True, "lat": 0.0, "lng": 0.0, "name": "", "address": ""}
+    try:
+        lat = float(data.get("lat") or 0.0)
+        lng = float(data.get("lng") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90) or not (-180 <= lng <= 180) or (lat == 0 and lng == 0):
+        return None
+    return {
+        "request": False,
+        "lat": lat,
+        "lng": lng,
+        "name": str(data.get("name") or "")[:200],
+        "address": str(data.get("address") or "")[:300],
+    }
 
 
 def require_connector_key(x_connector_key: str | None = Header(default=None, alias="X-Connector-Key")) -> None:
@@ -387,6 +438,9 @@ def claim_jobs(
                 "media_name": getattr(job, "media_name", "") or "",
                 "buttons": _parse_job_buttons(getattr(job, "buttons_json", "") or ""),
                 "product": _parse_job_product(getattr(job, "product_json", "") or ""),
+                "poll": _parse_job_poll(getattr(job, "poll_json", "") or ""),
+                "location": _parse_job_location(getattr(job, "location_json", "") or ""),
+                "scheduled_at": int(getattr(job, "scheduled_at", 0) or 0),
                 "sender_type": job.sender_type.value,
                 "status": job.status.value,
                 "trace_id": job_trace_id(job.id),
@@ -418,6 +472,13 @@ def complete_job(
     marked = apply_job_outcome(
         db, job, ok=ok, error=error, external_message_id=ext, external_prefix="wa:"
     )
+    # WhatsApp posts scheduled texts itself, later — mark it now so the panel
+    # shows the ⏰ chip instead of a sent tick
+    if ok and int(getattr(job, "scheduled_at", 0) or 0) and marked.get("message_id"):
+        msg = db.get(Message, marked["message_id"])
+        if msg is not None and msg.delivery_status in ("", "pending", "sent"):
+            msg.delivery_status = "scheduled"
+            db.add(msg)
     db.commit()
     trace_event(
         job_trace_id(job_id),
@@ -442,7 +503,6 @@ def message_status(
     db: Session = Depends(get_db),
 ):
     """Baileys messages.update → delivery_status ladder."""
-    from app.models import Message
     from app.services.delivery_status import merge_delivery_status, normalize_delivery_status
     from app.services.sse_hub import publish_org_event
 

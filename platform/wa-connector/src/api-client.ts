@@ -51,6 +51,16 @@ export type ClaimedJob = {
   media_name?: string;
   buttons?: OutboundButton[] | null;
   product?: CatalogProduct | null;
+  poll?: { name: string; values: string[]; selectable_count?: number } | null;
+  location?: {
+    lat: number;
+    lng: number;
+    name?: string;
+    address?: string;
+    request?: boolean;
+  } | null;
+  /** Unix seconds — when set, WhatsApp posts the text at that time. */
+  scheduled_at?: number;
 };
 
 async function request<T>(

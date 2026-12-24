@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -128,6 +129,113 @@ def _sanitize_product_outbound(acc: ChannelAccount, body: SendMessageIn) -> tupl
     if (body.body or "").strip():
         display = f"{body.body.strip()}\n\n{display}"
     return json.dumps(product, ensure_ascii=False), display
+
+
+def _sanitize_poll_outbound(acc: ChannelAccount, body: SendMessageIn) -> tuple[str, str]:
+    """Validate a poll. Returns (poll_json, poll_display_body)."""
+    p = body.poll
+    if not p:
+        return "", ""
+    if (acc.connector_type or "") != "baileys":
+        raise HTTPException(status_code=400, detail="نظرسنجی در این کانال فعال نیست")
+    name = (p.name or "").strip()[:255]
+    if not name:
+        raise HTTPException(status_code=400, detail="متن نظرسنجی الزامی است")
+    options = [(o or "").strip()[:100] for o in (p.options or [])]
+    options = [o for o in options if o]
+    if len(options) < 2:
+        raise HTTPException(status_code=400, detail="حداقل دو گزینه لازم است")
+    if len(options) > 12:
+        raise HTTPException(status_code=400, detail="حداکثر ۱۲ گزینه مجاز است")
+    selectable = min(12, max(1, int(p.selectable_count or 1)))
+    selectable = min(selectable, len(options))
+    poll = {"name": name, "values": options, "selectable_count": selectable}
+    display = f"📊 {name}\n" + "\n".join(f"• {o}" for o in options)
+    return json.dumps(poll, ensure_ascii=False), display
+
+
+_MAPS_COORD_RE = re.compile(
+    r"[@q=!3d4d/&?]+(-?\d{1,3}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)"
+)
+
+
+def _coords_from_maps_link(link: str) -> tuple[float, float] | None:
+    m = _MAPS_COORD_RE.search(link)
+    if not m:
+        return None
+    try:
+        return float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None
+
+
+def _sanitize_location_outbound(acc: ChannelAccount, body: SendMessageIn) -> tuple[str, str]:
+    """Validate a map pin (or a location request). Returns (location_json, display_body)."""
+    loc = body.location
+    if not loc:
+        return "", ""
+    if (acc.connector_type or "") != "baileys":
+        raise HTTPException(status_code=400, detail="موقعیت در این کانال فعال نیست")
+    if loc.request:
+        out = {"lat": 0.0, "lng": 0.0, "name": "", "address": "", "request": True}
+        return json.dumps(out, ensure_ascii=False), "📍 درخواست ارسال موقعیت"
+    lat, lng = loc.lat, loc.lng
+    # Accept a pasted Google Maps link in the lat/lng fields too
+    for probe in (body.body or "", loc.name or "", loc.address or ""):
+        if abs(lat) < 0.01 and abs(lng) < 0.01:
+            parsed = _coords_from_maps_link(probe)
+            if parsed:
+                lat, lng = parsed
+    if not (-90 <= lat <= 90) or not (-180 <= lng <= 180) or (lat == 0 and lng == 0):
+        raise HTTPException(status_code=400, detail="مختصات موقعیت نامعتبر است")
+    name = (loc.name or "").strip()[:200]
+    address = (loc.address or "").strip()[:300]
+    out = {"lat": lat, "lng": lng, "name": name, "address": address, "request": False}
+    label = name or address
+    display = f"📍 {label}\nhttps://maps.google.com/?q={lat},{lng}" if label else (
+        f"📍 https://maps.google.com/?q={lat},{lng}"
+    )
+    return json.dumps(out, ensure_ascii=False), display
+
+
+_SCHED_MAX_SECONDS = 30 * 24 * 3600
+
+
+def _sanitize_scheduled_outbound(body: SendMessageIn) -> int:
+    """Parse scheduled_at (ISO datetime or unix seconds) — text-only scheduling.
+
+    Returns 0 when absent; raises 400 on malformed/past/too-far values or when
+    combined with media/buttons/product/poll/location (WhatsApp schedules plain
+    text only).
+    """
+    raw = (body.scheduled_at or "").strip()
+    if not raw:
+        return 0
+    if (body.media_url or body.buttons or body.product or body.poll or body.location):
+        raise HTTPException(
+            status_code=400,
+            detail="زمان‌بندی فقط برای پیام متنی ساده امکان‌پذیر است",
+        )
+    when: float | None = None
+    try:
+        when = float(raw)
+    except ValueError:
+        try:
+            iso = raw.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            when = dt.timestamp()
+        except ValueError:
+            when = None
+    if when is None:
+        raise HTTPException(status_code=400, detail="زمان نامعتبر است")
+    now = time.time()
+    if when < now + 60:
+        raise HTTPException(status_code=400, detail="زمان‌بندی باید در آینده باشد")
+    if when > now + _SCHED_MAX_SECONDS:
+        raise HTTPException(status_code=400, detail="حداکثر ۳۰ روز در آینده")
+    return int(when)
 
 
 def _looks_like_phone(value: str | None) -> bool:
@@ -1890,9 +1998,13 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
     media_type, media_url, media_name = _sanitize_media_outbound(acc, body)
     buttons_json = _sanitize_buttons_outbound(acc, body)
     product_json = ""
+    poll_json = ""
+    location_json = ""
+    scheduled_at = _sanitize_scheduled_outbound(body)
     message_body = body.body
     message_media_type = media_type
     message_media_url = media_url
+    message_delivery = "pending"
     if body.product:
         product_json, product_display = _sanitize_product_outbound(acc, body)
         # Product cards render from product_json on the panel; the Message row
@@ -1900,6 +2012,17 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         message_body = product_display
         message_media_type = "product"
         message_media_url = (body.product.image_url or "").strip()
+    if body.poll:
+        poll_json, poll_display = _sanitize_poll_outbound(acc, body)
+        # Polls render as plain text (📊-prefixed) so links/lines stay readable
+        message_body = poll_display
+        message_media_type = ""
+    if body.location:
+        location_json, location_display = _sanitize_location_outbound(acc, body)
+        message_body = location_display
+        message_media_type = ""
+    if scheduled_at:
+        message_delivery = "scheduled"
     job = OutboundJob(
         org_id=auth.org.id,
         account_id=body.account_id,
@@ -1912,6 +2035,9 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         media_name=media_name,
         buttons_json=buttons_json,
         product_json=product_json,
+        poll_json=poll_json,
+        location_json=location_json,
+        scheduled_at=scheduled_at,
         sender_type=SenderType(body.sender_type),
         created_by_id=auth.user.id,
         status=OutboundStatus.queued,
@@ -1931,7 +2057,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
                 media_type=message_media_type,
                 media_url=message_media_url,
                 agent_id=auth.user.id if body.sender_type == "agent" else None,
-                delivery_status="pending",
+                delivery_status=message_delivery,
                 source=Message.SOURCE_APP,
             )
         )

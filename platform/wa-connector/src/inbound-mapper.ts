@@ -2,7 +2,7 @@ import type { proto, WAMessage } from "@whiskeysockets/baileys";
 import { phoneFromJid, resolveChatIdentity } from "./jid.js";
 
 /** Unwrap ephemeral / view-once wrappers Baileys nests around real content. */
-function unwrapMessage(msg: proto.IMessage | null | undefined): proto.IMessage | null | undefined {
+export function unwrapMessage(msg: proto.IMessage | null | undefined): proto.IMessage | null | undefined {
   if (!msg) return msg;
   const anyMsg = msg as Record<string, { message?: proto.IMessage } | undefined>;
   for (const key of [
@@ -65,6 +65,7 @@ function mediaTypeOf(msg: proto.IMessage | null | undefined): string {
   if (m.reactionMessage) return "reaction";
   if (m.contactMessage || m.contactsArrayMessage) return "contact";
   if (m.locationMessage || m.liveLocationMessage) return "location";
+  if (getPollCreation(m)) return "poll";
   // Real text-bearing types
   if (
     m.conversation ||
@@ -77,6 +78,38 @@ function mediaTypeOf(msg: proto.IMessage | null | undefined): string {
   }
   // Protocol / empty envelopes — not useful chat content
   return "";
+}
+
+const POLL_FIELDS = [
+  "pollCreationMessage",
+  "pollCreationMessageV2",
+  "pollCreationMessageV3",
+  "pollCreationMessageV4",
+  "pollCreationMessageV5",
+] as const;
+
+/** Poll name + option names, from whichever pollCreation variant arrived. */
+export function getPollCreation(
+  msg: proto.IMessage | null | undefined
+): { name: string; options: string[] } | null {
+  const m = unwrapMessage(msg);
+  if (!m) return null;
+  const anyM = m as Record<
+    string,
+    { name?: string; options?: Array<{ optionName?: string }> | null } | undefined
+  >;
+  for (const field of POLL_FIELDS) {
+    const poll = anyM[field];
+    if (poll?.name) {
+      return {
+        name: poll.name,
+        options: (poll.options || [])
+          .map((o) => o.optionName || "")
+          .filter(Boolean),
+      };
+    }
+  }
+  return null;
 }
 
 function placeholderFor(mType: string): string {
@@ -134,6 +167,21 @@ export function mapBaileysMessage(
   // (that would merge the private contact chat with the group).
   let chatName: string;
   let bodyText = text || (mType && mType !== "text" ? placeholderFor(mType) : "");
+  // Locations and polls carry their content outside the text field — build a
+  // readable plain-text body (maps link / option list) and ship them as text
+  // so the panel renders them with clickable links.
+  const unwrapped = unwrapMessage(waMsg.message);
+  if (mType === "location") {
+    const loc = unwrapped?.locationMessage || unwrapped?.liveLocationMessage || null;
+    const lat = loc?.degreesLatitude ?? 0;
+    const lng = loc?.degreesLongitude ?? 0;
+    const label = (unwrapped?.locationMessage?.name || unwrapped?.locationMessage?.address || "").trim();
+    bodyText = `${label ? `📍 ${label}\n` : "📍 "}` + `https://maps.google.com/?q=${lat},${lng}`;
+  } else if (mType === "poll") {
+    const poll = getPollCreation(waMsg.message);
+    if (!poll) return null;
+    bodyText = `📊 ${poll.name}\n${poll.options.map((o) => `• ${o}`).join("\n")}`;
+  }
   if (!bodyText || bodyText === "[]") return null;
 
   if (isGroup) {
@@ -162,7 +210,8 @@ export function mapBaileysMessage(
     chat_type: isGroup ? "group" : "pv",
     external_message_id: `wa:${key.id}`,
     sender_type: fromMe ? "agent" : "customer",
-    media_type: !mType || mType === "text" ? "" : mType,
+    media_type:
+      !mType || mType === "text" || mType === "location" || mType === "poll" ? "" : mType,
     media_url: opts?.mediaUrl || "",
     trace_id: "",
   };
