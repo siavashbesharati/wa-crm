@@ -12,6 +12,7 @@ export type WidgetPlan = {
   price_irr: number;
   max_seats: number;
   features: string[];
+  badge?: string;
 };
 export type WidgetItem = { id: string; label: string; state: string };
 
@@ -281,7 +282,8 @@ export default function ChatWidget({ widget, busy, live = true, onSend, onAction
     return (
       <div className="chat-widget chat-widget-plans">
         {(widget.plans || []).map((p) => (
-          <div key={p.id} className="chat-widget-plan">
+          <div key={p.id} className={`chat-widget-plan${p.badge ? " recommended" : ""}`}>
+            {p.badge ? <span className="chat-widget-plan-badge">{p.badge}</span> : null}
             <div className="chat-widget-plan-head">
               <strong>{p.label}</strong>
               <span>{p.price_label || toman(p.price_irr)}</span>

@@ -11683,6 +11683,19 @@ a.chat-widget-btn {
   margin-inline-end: 6px;
   color: var(--wa-green);
 }
+.chat-widget-plan.recommended {
+  border-color: var(--wa-green);
+  box-shadow: 0 0 0 1px var(--wa-green) inset;
+}
+.chat-widget-plan-badge {
+  justify-self: start;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wa-green);
+  background: rgba(0, 168, 132, 0.12);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
 .chat-widget-receipt p {
   margin: 0 0 2px;
   font-size: 13px;
@@ -12389,6 +12402,16 @@ a.chat-widget-btn {
 
 .onb-shell .chat-widget-plan li::before {
   color: var(--onb-teal);
+}
+
+.onb-shell .chat-widget-plan.recommended {
+  border-color: var(--onb-teal);
+  box-shadow: 0 0 0 1px var(--onb-teal) inset;
+}
+
+.onb-shell .chat-widget-plan-badge {
+  color: var(--onb-teal);
+  background: rgba(15, 118, 110, 0.12);
 }
 
 .onb-shell .chat-widget-receipt p {
