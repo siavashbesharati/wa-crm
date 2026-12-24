@@ -13,7 +13,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import QRCode from "qrcode";
 import pino from "pino";
-import { api, type OutboundButton } from "./api-client.js";
+import { api, type CatalogProduct, type OutboundButton } from "./api-client.js";
 import { loadAuthState } from "./auth-state.js";
 import { mapBaileysMessage, mapBaileysProtocolMessage } from "./inbound-mapper.js";
 import { maybeTranscribeAudio } from "./media.js";
@@ -42,6 +42,10 @@ export type SessionHandle = {
   sendEdit: (jid: string, messageId: string, newText: string, fromMe?: boolean) => Promise<string>;
   /** Revoke (delete-for-everyone) a message. */
   sendRevoke: (jid: string, messageId: string, fromMe?: boolean) => Promise<string>;
+  /** Read the linked business account's product catalog (own catalog). */
+  listCatalog: () => Promise<CatalogProduct[]>;
+  /** Send a catalog product card to a chat. */
+  sendProduct: (jid: string, product: CatalogProduct, body: string) => Promise<string>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -230,6 +234,15 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       }
       return { type: "cta_url", text: b.label.trim().slice(0, 60), url: (b.value || "").trim() };
     });
+  };
+
+  /** imageUrls keys are resolutions like "312x312" — prefer the largest. */
+  const pickProductImage = (imageUrls: Record<string, string> | undefined): string => {
+    if (!imageUrls) return "";
+    const entries = Object.entries(imageUrls).filter(([, v]) => !!v);
+    if (!entries.length) return "";
+    entries.sort((a, b) => (parseInt(b[0], 10) || 0) - (parseInt(a[0], 10) || 0));
+    return entries[0][1];
   };
 
   const createSocket = async () => {
@@ -726,6 +739,69 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       }
       log.info({ accountId, jid, messageId }, "message revoked");
       return sent?.key?.id || "";
+    },
+    listCatalog: async () => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const products: CatalogProduct[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 5 && (page === 0 || cursor); page++) {
+        const res = await sock.getCatalog({ limit: 50, cursor });
+        for (const p of res.products || []) {
+          if (p.isHidden) continue;
+          products.push({
+            id: p.id,
+            name: p.name || "",
+            description: p.description || "",
+            price: typeof p.price === "number" ? p.price : 0,
+            currency: p.currency || "",
+            image_url: pickProductImage(p.imageUrls as Record<string, string> | undefined),
+            url: p.url || "",
+            availability: p.availability || "",
+          });
+        }
+        cursor = res.nextPageCursor;
+      }
+      log.info({ accountId, count: products.length }, "catalog read");
+      return products;
+    },
+    sendProduct: async (jid, product, body) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      if (!product?.id) throw new Error("product id required");
+      // WhatsApp builds the card image via prepareWAMessageMedia — an imageless
+      // card is not sendable, so fall back to a text announcement.
+      if (!product.image_url) {
+        const priceTag =
+          product.price || product.currency
+            ? ` — ${(product.price / 1000).toLocaleString("fa-IR")} ${product.currency || ""}`.trimEnd()
+            : "";
+        const text = `${product.name || "محصول"}${priceTag}`;
+        return sendTextNow(jid, (body || "").trim() ? `${(body || "").trim()}\n\n${text}` : text);
+      }
+      const user = sock.user as { id?: string; jid?: string } | undefined;
+      const ownerJid = preferPnJid(user?.id, user?.jid) || stripDevice(user?.id || "");
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, {
+        product: {
+          productId: product.id,
+          title: (product.name || "").slice(0, 100),
+          description: (product.description || "").slice(0, 200) || undefined,
+          currencyCode: product.currency || undefined,
+          priceAmount1000: Math.max(0, Math.round(product.price || 0)),
+          productImage: { url: product.image_url },
+        },
+        ...(ownerJid ? { businessOwnerJid: ownerJid } : {}),
+        body: (body || "").trim() || undefined,
+      });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      const mid = sent?.key?.id || "";
+      log.info({ accountId, jid, productId: product.id }, "product sent");
+      return mid;
     },
     subscribePresence: async (jid: string) => {
       await ensurePresenceSub(jid);

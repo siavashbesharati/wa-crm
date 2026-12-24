@@ -72,6 +72,8 @@ def main() -> None:
                 )
             if "buttons_json" not in job_cols:
                 alters.append("ALTER TABLE outbound_jobs ADD COLUMN buttons_json TEXT DEFAULT ''")
+            if "product_json" not in job_cols:
+                alters.append("ALTER TABLE outbound_jobs ADD COLUMN product_json TEXT DEFAULT ''")
             for sql in alters:
                 conn.execute(text(sql))
                 print(sql)

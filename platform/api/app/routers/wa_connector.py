@@ -44,6 +44,18 @@ def _parse_job_buttons(raw: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def _parse_job_product(raw: str) -> dict | None:
+    import json
+
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) and data.get("product_id") else None
+
+
 def require_connector_key(x_connector_key: str | None = Header(default=None, alias="X-Connector-Key")) -> None:
     settings = get_settings()
     expected = (settings.wa_connector_key or "").strip()
@@ -374,6 +386,7 @@ def claim_jobs(
                 "media_url": getattr(job, "media_url", "") or "",
                 "media_name": getattr(job, "media_name", "") or "",
                 "buttons": _parse_job_buttons(getattr(job, "buttons_json", "") or ""),
+                "product": _parse_job_product(getattr(job, "product_json", "") or ""),
                 "sender_type": job.sender_type.value,
                 "status": job.status.value,
                 "trace_id": job_trace_id(job.id),

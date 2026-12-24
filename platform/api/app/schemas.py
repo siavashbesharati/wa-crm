@@ -559,6 +559,18 @@ class OutboundButtonIn(BaseModel):
     value: str = ""
 
 
+class ProductOutboundIn(BaseModel):
+    """A catalog product to send as a WhatsApp product card."""
+    product_id: str
+    name: str
+    description: str = ""
+    currency: str = ""
+    # price × 1000, exactly as WhatsApp reports it
+    price: int = 0
+    image_url: str = ""
+    url: str = ""
+
+
 class SendMessageIn(BaseModel):
     account_id: str
     lead_id: str | None = None
@@ -569,6 +581,7 @@ class SendMessageIn(BaseModel):
     media_url: str = ""  # data: URL (or http(s))
     media_name: str = ""
     buttons: list[OutboundButtonIn] | None = None
+    product: ProductOutboundIn | None = None
 
 
 class OutboundJobOut(BaseModel):

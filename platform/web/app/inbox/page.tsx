@@ -114,6 +114,17 @@ type OutboundButtonDraft = {
   value: string;
 };
 
+type CatalogProduct = {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  currency: string;
+  image_url: string;
+  url: string;
+  availability: string;
+};
+
 type ChannelFilter = "all" | "whatsapp" | "divar" | "bale";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -136,8 +147,13 @@ function channelOf(t: Thread) {
   return threadChannels(t)[0] || "";
 }
 
-function pickAccountId(t: Thread, msgs?: Message[]): string | null {
-  const accounts = t.accounts || [];
+function formatProductPrice(p: Pick<CatalogProduct, "price" | "currency">) {
+  const amount = (p.price || 0) / 1000;
+  const s = amount.toLocaleString("fa-IR", { maximumFractionDigits: 2 });
+  return p.currency ? `${s} ${p.currency}` : s;
+}
+
+function pickAccountId(t: Thread, msgs?: Message[]): string | null {  const accounts = t.accounts || [];
   if (!accounts.length) return null;
   const fromMsg = [...(msgs || [])].reverse().find((m) => m.account_id)?.account_id;
   if (fromMsg && accounts.some((a) => a.account_id === fromMsg)) return fromMsg;
@@ -332,6 +348,11 @@ function InboxPageInner() {
   const [btnEditorOpen, setBtnEditorOpen] = useState(false);
   // Message id whose emoji/action strip is open (WhatsApp-style bubble actions)
   const [actionBarFor, setActionBarFor] = useState<string | null>(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogProducts, setCatalogProducts] = useState<CatalogProduct[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
   const [btnType, setBtnType] = useState<OutboundButtonDraft["type"]>("url");
   const [btnLabel, setBtnLabel] = useState("");
   const [btnValue, setBtnValue] = useState("");
@@ -470,6 +491,8 @@ function InboxPageInner() {
     setActive(t);
     setDraft(null);
     setActionBarFor(null);
+    setSelectedProduct(null);
+    setCatalogOpen(false);
     if (!opts?.quiet) {
       setOpening(true);
       setTyping(false);
@@ -631,7 +654,7 @@ function InboxPageInner() {
 
   async function send() {
     if (!active) return;
-    if (!text.trim() && !attachment) return;
+    if (!text.trim() && !attachment && !selectedProduct) return;
     if (!activeAccountId) {
       toast.push("اکانت کانال برای این گفتگو موجود نیست", "err");
       return;
@@ -657,7 +680,20 @@ function InboxPageInner() {
                   media_name: attachment.media_name
                 }
               : {}),
-            ...(buttons.length ? { buttons } : {})
+            ...(buttons.length ? { buttons } : {}),
+            ...(selectedProduct
+              ? {
+                  product: {
+                    product_id: selectedProduct.id,
+                    name: selectedProduct.name,
+                    description: selectedProduct.description || "",
+                    currency: selectedProduct.currency || "",
+                    price: selectedProduct.price || 0,
+                    image_url: selectedProduct.image_url || "",
+                    url: selectedProduct.url || ""
+                  }
+                }
+              : {})
           })
         }),
       { success: "در صف ارسال قرار گرفت" }
@@ -667,6 +703,7 @@ function InboxPageInner() {
       setDraft(null);
       setAttachment(null);
       setButtons([]);
+      setSelectedProduct(null);
       setBtnEditorOpen(false);
       setBtnType("url");
       setBtnLabel("");
@@ -703,6 +740,7 @@ function InboxPageInner() {
         toast.push("خواندن فایل ناموفق بود", "err");
         return;
       }
+      setSelectedProduct(null);
       setAttachment({ media_type: mediaType, media_name: file.name, media_url: dataUrl });
     };
     reader.readAsDataURL(file);
@@ -715,6 +753,7 @@ function InboxPageInner() {
       toast.push("برچسب دکمه را وارد کنید", "err");
       return;
     }
+    setSelectedProduct(null);
     if (btnType === "url" && !/^https?:\/\//i.test(value)) {
       toast.push("لینک باید با http یا https شروع شود", "err");
       return;
@@ -775,6 +814,36 @@ function InboxPageInner() {
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا در حذف پیام", "err");
     }
+  }
+
+  async function openCatalog() {
+    setCatalogOpen(true);
+    setCatalogError("");
+    if (catalogProducts.length) return;
+    setCatalogLoading(true);
+    try {
+      const res = await api<{ ok: boolean; products: CatalogProduct[]; error: string }>(
+        "/messages/catalog"
+      );
+      if (!res.ok) {
+        setCatalogError(res.error || "کاتالوگ خوانده نشد");
+        setCatalogProducts([]);
+      } else {
+        setCatalogProducts(res.products || []);
+      }
+    } catch (e) {
+      setCatalogError(e instanceof Error ? e.message : "خطا در خواندن کاتالوگ");
+    } finally {
+      setCatalogLoading(false);
+    }
+  }
+
+  function pickCatalogProduct(p: CatalogProduct) {
+    setSelectedProduct(p);
+    setAttachment(null);
+    setButtons([]);
+    setBtnEditorOpen(false);
+    setCatalogOpen(false);
   }
 
   async function requestSuggest() {
@@ -1072,6 +1141,7 @@ function InboxPageInner() {
                           ? displayMessageBody(m.body, m.media_type)
                           : "";
                       const isReaction = (m.media_type || "").toLowerCase() === "reaction";
+                      const isProduct = (m.media_type || "").toLowerCase() === "product";
                       const isRevoked = (m.delivery_status || "").toLowerCase() === "revoked";
                       // WhatsApp actions only for connector-backed messages
                       const actionable =
@@ -1081,7 +1151,7 @@ function InboxPageInner() {
                           {showDay ? <div className="chat-day">{dayLabel(m.created_at)}</div> : null}
                           <div className={`bubble-row ${outbound ? "out" : "in"}`}>
                             <div
-                              className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) && !inlineMedia && !isReaction ? " media-log" : ""}${actionable ? " bubble-actionable" : ""}`}
+                              className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) && !inlineMedia && !isReaction && !isProduct ? " media-log" : ""}${actionable ? " bubble-actionable" : ""}`}
                               onClick={(e) => {
                                 if ((e.target as HTMLElement).closest("a,button,video,audio,img")) return;
                                 if (!actionable) {
@@ -1095,6 +1165,11 @@ function InboxPageInner() {
                                 <span className="bubble-reaction-emoji" dir="ltr">
                                   {displayMessageBody(m.body, m.media_type)}
                                 </span>
+                              ) : isProduct && mediaUrl ? (
+                                <div className="bubble-product" dir="auto">
+                                  <img src={mediaUrl} alt="" loading="lazy" />
+                                  <p>{displayMessageBody(m.body, m.media_type)}</p>
+                                </div>
                               ) : inlineImage ? (
                                 <img className="bubble-media-img" src={mediaUrl} alt="" />
                               ) : inlineVideo ? (
@@ -1220,8 +1295,25 @@ function InboxPageInner() {
                     void send();
                   }}
                 >
-                  {attachment || buttons.length ? (
+                  {attachment || buttons.length || selectedProduct ? (
                     <div className="chat-composer-extras">
+                      {selectedProduct ? (
+                        <div className="chat-attach-chip">
+                          <span>
+                            🛍 {selectedProduct.name}
+                            {selectedProduct.price || selectedProduct.currency
+                              ? ` — ${formatProductPrice(selectedProduct)}`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="حذف محصول"
+                            onClick={() => setSelectedProduct(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : null}
                       {attachment ? (
                         <div className="chat-attach-chip">
                           <span>
@@ -1311,6 +1403,15 @@ function InboxPageInner() {
                       >
                         دکمه
                       </button>
+                      <button
+                        type="button"
+                        className="chat-tool-btn"
+                        title="کاتالوگ محصولات"
+                        aria-label="کاتالوگ محصولات"
+                        onClick={() => void openCatalog()}
+                      >
+                        کاتالوگ
+                      </button>
                     </>
                   ) : null}
                   {allowSuggest ? (
@@ -1356,10 +1457,69 @@ function InboxPageInner() {
                     accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip"
                     onChange={onPickFile}
                   />
-                  <Button type="submit" loading={busy} disabled={(!text.trim() && !attachment) || (!text.trim() && buttons.length > 0)}>
+                  <Button
+                    type="submit"
+                    loading={busy}
+                    disabled={!text.trim() && !attachment && !selectedProduct}
+                  >
                     ارسال
                   </Button>
                 </form>
+                {catalogOpen ? (
+                  <div className="chat-catalog-overlay" onClick={() => setCatalogOpen(false)}>
+                    <div
+                      className="chat-catalog-modal"
+                      role="dialog"
+                      aria-label="کاتالوگ محصولات"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="chat-catalog-head">
+                        <strong>کاتالوگ محصولات</strong>
+                        <button
+                          type="button"
+                          className="chat-catalog-close"
+                          aria-label="بستن"
+                          onClick={() => setCatalogOpen(false)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      {catalogLoading ? (
+                        <PageLoading label="خواندن کاتالوگ…" variant="compact" />
+                      ) : catalogError ? (
+                        <p className="chat-catalog-error">{catalogError}</p>
+                      ) : catalogProducts.length === 0 ? (
+                        <p className="chat-catalog-error">
+                          محصولی در کاتالوگ نیست — از اپلیکیشن WhatsApp Business محصول اضافه کنید.
+                        </p>
+                      ) : (
+                        <div className="chat-catalog-grid">
+                          {catalogProducts.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className="chat-catalog-item"
+                              onClick={() => pickCatalogProduct(p)}
+                              title={p.description || p.name}
+                            >
+                              {p.image_url ? (
+                                <img src={p.image_url} alt="" loading="lazy" />
+                              ) : (
+                                <span className="chat-catalog-item-noimg">🛍</span>
+                              )}
+                              <span className="chat-catalog-item-name" dir="auto">
+                                {p.name}
+                              </span>
+                              <span className="chat-catalog-item-price" dir="ltr">
+                                {formatProductPrice(p)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
               </>
             )}
           </section>

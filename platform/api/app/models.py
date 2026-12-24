@@ -664,6 +664,8 @@ class OutboundJob(Base):
     media_name: Mapped[str] = mapped_column(String(200), default="")
     # JSON array of {type: url|copy|reply, label, value} for interactive sends
     buttons_json: Mapped[str] = mapped_column(Text, default="")
+    # JSON product card {product_id, name, description, currency, price, image_url, url}
+    product_json: Mapped[str] = mapped_column(Text, default="")
     sender_type: Mapped[SenderType] = mapped_column(Enum(SenderType), default=SenderType.agent)
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[OutboundStatus] = mapped_column(Enum(OutboundStatus), default=OutboundStatus.queued)

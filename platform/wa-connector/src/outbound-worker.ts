@@ -59,12 +59,15 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
     try {
       if (!jid) throw new Error(`no jid for job ${job.id} target=${job.target_name}`);
       const buttons = Array.isArray(job.buttons) ? job.buttons : [];
+      const product = job.product && job.product.id ? job.product : null;
       let waId: string;
       if (job.media_type && job.media_url) {
         waId = await session.sendMedia(jid, job.media_type, job.media_url, {
           caption: job.body || "",
           fileName: job.media_name || "",
         });
+      } else if (product) {
+        waId = await session.sendProduct(jid, product, job.body || "");
       } else if (buttons.length) {
         waId = await session.sendButtons(jid, job.body || "", buttons);
       } else {
@@ -73,7 +76,7 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
       await api.completeJob(job.id, true, "", waId || "");
       lastOutboundAt.set(session.accountId, Date.now());
       log.info(
-        { accountId: session.accountId, jobId: job.id, jid, waId, kind: job.media_type ? job.media_type : buttons.length ? "buttons" : "text" },
+        { accountId: session.accountId, jobId: job.id, jid, waId, kind: job.media_type ? job.media_type : product ? "product" : buttons.length ? "buttons" : "text" },
         "sent"
       );
       sent += 1;

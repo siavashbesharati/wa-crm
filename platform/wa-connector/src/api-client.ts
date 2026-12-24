@@ -23,6 +23,19 @@ export type OutboundButton = {
   value?: string;
 };
 
+/** One product of the linked WhatsApp Business catalog. */
+export type CatalogProduct = {
+  id: string;
+  name: string;
+  description: string;
+  /** price × 1000, exactly as WhatsApp reports it */
+  price: number;
+  currency: string;
+  image_url: string;
+  url: string;
+  availability: string;
+};
+
 export type ClaimedJob = {
   id: string;
   account_id: string;
@@ -37,6 +50,7 @@ export type ClaimedJob = {
   media_url?: string;
   media_name?: string;
   buttons?: OutboundButton[] | null;
+  product?: CatalogProduct | null;
 };
 
 async function request<T>(

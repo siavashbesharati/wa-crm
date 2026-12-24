@@ -22,7 +22,14 @@ from app.models import (
     User,
 )
 from app.plans import plan_limits
-from app.schemas import MessageIngestIn, MessageIngestOut, MessageOut, OutboundJobOut, SendMessageIn
+from app.schemas import (
+    MessageIngestIn,
+    MessageIngestOut,
+    MessageOut,
+    OutboundJobOut,
+    ProductOutboundIn,
+    SendMessageIn,
+)
 from app.services.bot_commands import BOT_ACK_START, ack_for_command, parse_bot_command
 from app.services.reply_trace import get_trace_events, trace_event
 from app.services.queue import enqueue
@@ -84,6 +91,43 @@ def _sanitize_buttons_outbound(acc: ChannelAccount, body: SendMessageIn) -> str:
             raise HTTPException(status_code=400, detail="نوع دکمه نامعتبر است")
         out.append({"type": btype, "label": label, "value": value})
     return json.dumps(out, ensure_ascii=False)
+
+
+def _sanitize_product_outbound(acc: ChannelAccount, body: SendMessageIn) -> tuple[str, str]:
+    """Validate a catalog product card. Returns (product_json, card_display_body)."""
+    p = body.product
+    if not p:
+        return "", ""
+    if (acc.connector_type or "") != "baileys":
+        raise HTTPException(status_code=400, detail="کاتالوگ در این کانال فعال نیست")
+    if not (p.product_id or "").strip():
+        raise HTTPException(status_code=400, detail="شناسه محصول نامعتبر است")
+    name = (p.name or "").strip()[:100]
+    if not name:
+        raise HTTPException(status_code=400, detail="نام محصول الزامی است")
+    price = max(0, int(p.price or 0))
+    image_url = (p.image_url or "").strip()
+    if image_url and not image_url.lower().startswith("https://"):
+        raise HTTPException(status_code=400, detail="تصویر محصول نامعتبر است")
+    product = {
+        "product_id": (p.product_id or "").strip()[:128],
+        "name": name,
+        "description": (p.description or "").strip()[:200],
+        "currency": (p.currency or "").strip()[:8],
+        "price": price,
+        "image_url": image_url,
+        "url": (p.url or "").strip()[:500],
+    }
+    # Thread card: show name + price (price is ×1000 on the wire)
+    price_tag = ""
+    if price or product["currency"]:
+        amount = price / 1000
+        amount_str = f"{amount:,.0f}" if amount == int(amount) else f"{amount:,.2f}"
+        price_tag = f" — {amount_str} {product['currency']}".rstrip()
+    display = f"{name}{price_tag}"
+    if (body.body or "").strip():
+        display = f"{body.body.strip()}\n\n{display}"
+    return json.dumps(product, ensure_ascii=False), display
 
 
 def _looks_like_phone(value: str | None) -> bool:
@@ -1456,6 +1500,23 @@ def _connector_send(account_id: str, payload: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _connector_catalog(account_id: str) -> dict:
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.get(
+            f"{wa_connector_base_url()}/catalog/{account_id}",
+            timeout=25.0,
+        )
+        if r.status_code >= 400:
+            return {"ok": False, "error": r.text}
+        return r.json() if r.content else {"ok": False, "error": "empty response"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 def _wa_message_for_action(
     message_id: str,
     auth: AuthContext,
@@ -1621,6 +1682,38 @@ def revoke_message(
     m.delivery_status = "revoked"
     db.commit()
     return _to_out(m)
+
+
+@router.get("/catalog")
+def get_wa_catalog(
+    lead_id: str | None = None,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Product catalog of the linked WhatsApp Business account (via connector)."""
+    if lead_id:
+        _, acc, _, _jid = _wa_link_and_jid(
+            db=db, org_id=auth.org.id, lead_id=lead_id
+        )
+    else:
+        acc = (
+            db.query(ChannelAccount)
+            .filter(
+                ChannelAccount.org_id == auth.org.id,
+                ChannelAccount.connector_type == "baileys",
+            )
+            .first()
+        )
+        if not acc:
+            raise HTTPException(status_code=404, detail="اکانت واتساپ یافت نشد")
+    result = _connector_catalog(acc.id)
+    if not result.get("ok"):
+        return {
+            "ok": False,
+            "products": [],
+            "error": result.get("error") or "کاتالوگ خوانده نشد",
+        }
+    return {"ok": True, "products": result.get("products") or [], "error": ""}
 
 
 @router.get("/inbox", response_model=list[MessageOut])
@@ -1796,6 +1889,17 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
     target_jid = resolve_target_jid(lead, link, account_channel=channel_type_label(acc))
     media_type, media_url, media_name = _sanitize_media_outbound(acc, body)
     buttons_json = _sanitize_buttons_outbound(acc, body)
+    product_json = ""
+    message_body = body.body
+    message_media_type = media_type
+    message_media_url = media_url
+    if body.product:
+        product_json, product_display = _sanitize_product_outbound(acc, body)
+        # Product cards render from product_json on the panel; the Message row
+        # keeps a human-readable display body so threads stay readable.
+        message_body = product_display
+        message_media_type = "product"
+        message_media_url = (body.product.image_url or "").strip()
     job = OutboundJob(
         org_id=auth.org.id,
         account_id=body.account_id,
@@ -1807,6 +1911,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         media_url=media_url,
         media_name=media_name,
         buttons_json=buttons_json,
+        product_json=product_json,
         sender_type=SenderType(body.sender_type),
         created_by_id=auth.user.id,
         status=OutboundStatus.queued,
@@ -1822,9 +1927,9 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
                 lead_id=body.lead_id,
                 direction=MessageDirection.outbound,
                 sender_type=SenderType(body.sender_type),
-                body=body.body,
-                media_type=media_type,
-                media_url=media_url,
+                body=message_body,
+                media_type=message_media_type,
+                media_url=message_media_url,
                 agent_id=auth.user.id if body.sender_type == "agent" else None,
                 delivery_status="pending",
                 source=Message.SOURCE_APP,

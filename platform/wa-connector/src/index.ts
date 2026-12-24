@@ -222,6 +222,9 @@ function startHealthServer() {
             waId = await session.sendEdit(jid, messageId, String(body.body || ""), fromMe);
           } else if (action === "revoke") {
             waId = await session.sendRevoke(jid, messageId, fromMe);
+          } else if (action === "product") {
+            const product = body.product as import("./api-client.js").CatalogProduct | undefined;
+            waId = await session.sendProduct(jid, product || ({} as never), String(body.body || ""));
           } else {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: `unsupported action: ${action}` }));
@@ -231,6 +234,29 @@ function startHealthServer() {
           res.end(JSON.stringify({ ok: true, action, message_id: waId }));
         } catch (err) {
           log.warn({ err }, "send action failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
+    // GET /catalog/:accountId — product catalog of the linked business account
+    if (req.url?.startsWith("/catalog/") && req.method === "GET") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const products = await session.listCatalog();
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, products }));
+        } catch (err) {
+          log.warn({ err }, "catalog read failed");
           res.writeHead(500, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: String(err) }));
         }
