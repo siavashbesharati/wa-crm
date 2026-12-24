@@ -381,8 +381,8 @@ function ChannelsPageInner() {
   async function submitBaleCode() {
     if (!modal || modal.kind !== "bale") return;
     const code = baleCode.trim();
-    if (!/^\d{5}$/.test(code)) {
-      toast.push("کد ۵رقمی بله را وارد کنید", "err");
+    if (!/^\d{6}$/.test(code)) {
+      toast.push("کد ۶رقمی بله را وارد کنید", "err");
       return;
     }
     setBusy(true);
@@ -711,7 +711,7 @@ function ChannelsPageInner() {
               <Button variant="ghost" disabled={busy} onClick={() => setModal({ ...modal, step: "phone" })}>
                 تغییر شماره
               </Button>
-              <Button loading={busy} disabled={baleCode.trim().length !== 5} onClick={() => void submitBaleCode()}>
+              <Button loading={busy} disabled={baleCode.trim().length !== 6} onClick={() => void submitBaleCode()}>
                 تأیید و اتصال
               </Button>
             </>
@@ -753,7 +753,7 @@ function ChannelsPageInner() {
               کد ورود به برنامه بله شما ارسال شده است. آن را اینجا وارد کنید.
             </p>
             <p className="hint">اگر در شرایطی پیامک هم آمد، همان کد را وارد کنید.</p>
-            <OtpBoxes length={5} value={baleCode} onChange={setBaleCode} autoFocus disabled={busy} />
+            <OtpBoxes length={6} value={baleCode} onChange={setBaleCode} autoFocus disabled={busy} />
           </div>
         ) : (
           <div className="pair-form">
