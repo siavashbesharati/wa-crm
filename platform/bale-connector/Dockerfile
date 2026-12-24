@@ -32,8 +32,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY --from=builder /wheels /wheels
 COPY requirements.txt .
+# bale-sdk 0.1.1 pins Bale Web build 155103, which Bale's servers now reject.
+# Stamp the current build (web@5.13.0+199482).
 RUN pip install --no-index --find-links=/wheels -r requirements.txt \
-    && rm -rf /wheels
+    && rm -rf /wheels \
+    && sed -i 's/"155103"/"199482"/g' \
+        /usr/local/lib/python3.12/site-packages/bale/auth.py \
+        /usr/local/lib/python3.12/site-packages/bale/envelope.py
 
 COPY --chown=app:app *.py ./
 
