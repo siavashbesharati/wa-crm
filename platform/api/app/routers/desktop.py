@@ -355,6 +355,14 @@ class _InstallBody(BaseModel):
 def install_update(body: _InstallBody | None = None) -> dict:
     if not getattr(sys, "frozen", False):
         raise HTTPException(status_code=400, detail="بروزرسانی فقط در نسخه دسکتاپ است")
+    from app.services import entitlement_keeper
+
+    held = entitlement_keeper.state()
+    if not held.get("updates"):
+        raise HTTPException(
+            status_code=402,
+            detail="دریافت به‌روزرسانی نرم‌افزار فقط در زمان فعال بودن عضویت ماهانه امکان‌پذیر است",
+        )
     with _UPDATE_LOCK:
         if _UPDATE_STATE["state"] in ("downloading", "ready", "restarting"):
             return {"ok": True, "state": _UPDATE_STATE["state"], "version": _UPDATE_STATE["version"]}

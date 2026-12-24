@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.models import Organization, Payment, User
-from app.plans import plan_limits
+from app.plans import MEMBERSHIP_PRODUCT, SOFTWARE_PRODUCT, plan_limits
 
 SUBSCRIPTION_DAYS = 30
 
 
 def subscription_days_left(org: Organization) -> int | None:
-    """Remaining whole days until plan_expires_at; None if no expiry (e.g. starter)."""
+    """Legacy helper: remaining days until org.plan_expires_at (membership uses periods)."""
     exp = getattr(org, "plan_expires_at", None)
     if not exp:
         return None
@@ -25,7 +25,6 @@ def subscription_days_left(org: Organization) -> int | None:
 
 
 def extend_subscription(org: Organization, *, plan: str, days: int = SUBSCRIPTION_DAYS) -> None:
-    """Set/extend plan_expires_at for paid plans; clear for free starter."""
     price = int(plan_limits(plan).get("price_irr") or 0)
     if price <= 0:
         org.plan_expires_at = None
@@ -36,6 +35,15 @@ def extend_subscription(org: Organization, *, plan: str, days: int = SUBSCRIPTIO
     org.plan_expires_at = base + timedelta(days=days)
 
 
+def _holder(user: User | None) -> str:
+    if user is None:
+        return ""
+    name = (user.display_name or "").strip()
+    if not name:
+        name = " ".join(x for x in ((user.first_name or "").strip(), (user.last_name or "").strip()) if x)
+    return name[:120]
+
+
 def apply_paid_plan(
     db: Session,
     org: Organization,
@@ -43,23 +51,63 @@ def apply_paid_plan(
     plan: str,
     purpose: str,
     user: User | None = None,
+    payment_id: str | None = None,
     create_seat: bool = False,
-) -> str | None:
-    """Apply plan after successful payment. create_seat is ignored (extension removed)."""
+) -> dict:
+    """Apply a paid product: software -> lifetime licence; membership -> 30-day period."""
     _ = create_seat
-    org.plan = plan
-    extend_subscription(org, plan=plan)
+    from app.services import membership_billing
+
+    meta = plan_limits(plan, db=db)
+    product_type = str(meta.get("product_type") or "legacy").strip().lower()
+    phone = (getattr(user, "phone", None) or "").strip()
+    if not phone:
+        phone = membership_billing.org_owner_phone(db, getattr(org, "id", None))
+    holder = _holder(user)
+    result: dict = {"product_type": product_type, "plan": plan}
+
+    if product_type == "software":
+        membership_billing.grant_software_license(
+            db,
+            phone=phone,
+            holder=holder,
+            org_id=org.id,
+            payment_id=payment_id,
+            note="خرید نرم‌افزار از سایت بیدار",
+        )
+        org.plan = SOFTWARE_PRODUCT
+        org.plan_expires_at = None
+        result["license"] = True
+    elif product_type == "membership":
+        membership = membership_billing.grant_membership(
+            db,
+            phone=phone,
+            holder=holder,
+            org_id=org.id,
+            user_id=getattr(user, "id", None),
+            months=1,
+            payment_id=payment_id,
+            note="خرید عضویت ماهانه از سایت بیدار",
+        )
+        period = membership_billing.active_period(db, membership)
+        org.plan = MEMBERSHIP_PRODUCT
+        org.plan_expires_at = period.period_end if period else membership.current_period_end
+        result["membership_id"] = membership.id
+        result["period_end"] = (
+            (period.period_end if period else membership.current_period_end).isoformat()
+            if (period or membership.current_period_end)
+            else None
+        )
+    else:
+        # Legacy/free rows: no software or membership grant.
+        org.plan = plan
+        extend_subscription(org, plan=plan, days=int(meta.get("duration_days") or SUBSCRIPTION_DAYS))
+
     if purpose == "onboarding":
         org.onboarding_step = "ai_settings"
     db.add(org)
-    # A desktop licence is a `licences` row, not the org plan; a payment here would otherwise
-    # never reach the exe that keeps polling /router/session/check. No-op for anyone who is not
-    # already on that allowlist (i.e. every hosted subscriber).
-    if user is not None and (user.phone or "").strip():
-        from app.services.entitlements import renew_from_payment
-
-        renew_from_payment(db, phone=user.phone, plan=plan)
-    return None
+    db.commit()
+    return result
 
 
 def mark_payment_paid(payment: Payment, *, ref_number: str = "", raw_verify: str = "") -> None:
@@ -78,7 +126,8 @@ def receipt_for(plan: str, *, ref: str, amount_irr: int | None = None) -> dict:
     meta = plan_limits(plan)
     return {
         "plan": plan,
-        "amount_irr": amount_irr if amount_irr is not None else meta.get("price_irr", 0),
+        "product_type": meta.get("product_type", "legacy"),
         "label": meta.get("price_label", ""),
+        "amount_irr": amount_irr if amount_irr is not None else meta.get("price_irr", 0),
         "ref": ref,
     }

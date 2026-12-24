@@ -346,7 +346,15 @@ def classify_analytics_intents_llm(
             f"Allowed intents: {kinds}. Max 2 intents. limit 1-20."
         )
         user = f"Message:\n{(message or '').strip()[:500]}"
-        result = generate_llm_text(platform, system_prompt=system, user_prompt=user, temperature=0.0)
+        result = generate_llm_text(
+            platform,
+            system_prompt=system,
+            user_prompt=user,
+            temperature=0.0,
+            db=db,
+            org_id=org_id,
+            source="analytics",
+        )
         raw = (result.get("reply") or "").strip()
         if raw.startswith("```"):
             raw = re.sub(r"^```(?:json)?\s*", "", raw)

@@ -39,16 +39,31 @@ type Licence = {
   plan: string;
   status: string;
   perpetual: boolean;
-  expires_at: string | null;
+  purchased_at: string | null;
   phone: string;
-  seats: number;
   install_id: string;
   llm_calls: number;
   note: string;
   last_seen_at: string | null;
 };
 
-const FALLBACK_PLANS = ["starter", "growth", "scale"];
+type Membership = {
+  id: string;
+  phone: string;
+  holder: string;
+  org_id: string;
+  note: string;
+  active: boolean;
+  status: string;
+  started_at: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  days_remaining: number;
+  quota_limit: number;
+  quota_used: number;
+  quota_remaining: number;
+  periods?: { id: string; period_start: string | null; period_end: string | null; status: string }[];
+};
 
 function faDay(iso: string | null) {
   if (!iso) return "—";
@@ -56,44 +71,50 @@ function faDay(iso: string | null) {
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("fa-IR");
 }
 
+function membershipLabel(m: Membership) {
+  if (m.active) return "فعال";
+  if (m.status === "expired") return "منقضی";
+  if (m.status === "cancelled") return "لغو شده";
+  return m.status || "—";
+}
+
 function Allowlist() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const [rows, setRows] = useState<Licence[]>([]);
-  const [plans, setPlans] = useState<string[]>(FALLBACK_PLANS);
-  const [form, setForm] = useState({ phone: "", holder: "", plan: "scale", months: "", note: "" });
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [form, setForm] = useState({ phone: "", holder: "", note: "" });
+  const [memberForm, setMemberForm] = useState({ phone: "", holder: "", months: "1", note: "" });
 
   const load = useCallback(async () => {
-    const out = await api<{ licences: Licence[] }>("/admin/licences", { platform: true });
-    setRows(out.licences || []);
+    const [lic, mem] = await Promise.all([
+      api<{ licences: Licence[] }>("/admin/licences", { platform: true }),
+      api<{ memberships: Membership[] }>("/admin/memberships", { platform: true }).catch(() => ({ memberships: [] })),
+    ]);
+    setRows(lic.licences || []);
+    setMemberships(mem.memberships || []);
   }, []);
 
   useEffect(() => {
     (async () => {
       try {
-        const [lic, pl] = await Promise.all([
-          api<{ licences: Licence[] }>("/admin/licences", { platform: true }),
-          api<{ plans: { id: string }[] }>("/admin/plans", { platform: true }).catch(() => null),
-        ]);
-        setRows(lic.licences || []);
-        const ids = (pl?.plans || []).map((p) => p.id).filter(Boolean);
-        if (ids.length) setPlans(ids);
+        await load();
       } catch (e) {
         toast.push(e instanceof Error ? e.message : "خطا", "err");
       } finally {
         setLoading(false);
       }
     })();
-  }, [toast]);
+  }, [load, toast]);
 
-  async function create() {
+  async function createLicence() {
     const phone = form.phone.trim();
     if (!phone) {
       toast.push("شماره موبایل را وارد کنید", "err");
       return;
     }
-    setBusy(true);
+    setBusy("licence");
     try {
       const out = await api<{ licence: Licence }>("/admin/licences", {
         method: "POST",
@@ -101,23 +122,22 @@ function Allowlist() {
         body: JSON.stringify({
           phone,
           holder: form.holder.trim(),
-          plan: form.plan,
-          months: form.months.trim() ? Number(form.months) : null,
+          plan: "software_lifetime",
           note: form.note.trim(),
         }),
       });
-      setForm((f) => ({ ...f, phone: "", holder: "", note: "", months: "" }));
+      setForm((f) => ({ ...f, phone: "", holder: "", note: "" }));
       await load();
-      toast.push(`${out.licence.phone || phone} مجاز شد`, "ok");
+      toast.push(`مجوز مادام‌العمر ${out.licence.phone || phone} فعال شد`, "ok");
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
-  async function patch(row: Licence, body: Record<string, unknown>, message: string) {
-    setBusy(true);
+  async function patchLicence(row: Licence, body: Record<string, unknown>, message: string) {
+    setBusy(row.id);
     try {
       await api(`/admin/licences/${row.id}`, {
         method: "PATCH",
@@ -129,193 +149,356 @@ function Allowlist() {
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
-  async function copyPhone(row: Licence) {
+  async function createMembership() {
+    const phone = memberForm.phone.trim();
+    if (!phone) {
+      toast.push("شماره موبایل را وارد کنید", "err");
+      return;
+    }
+    setBusy("membership");
     try {
-      await navigator.clipboard.writeText(row.phone);
+      await api("/admin/memberships", {
+        method: "POST",
+        platform: true,
+        body: JSON.stringify({
+          phone,
+          holder: memberForm.holder.trim(),
+          months: Math.max(1, Number(memberForm.months) || 1),
+          note: memberForm.note.trim(),
+        }),
+      });
+      setMemberForm((f) => ({ ...f, phone: "", holder: "", note: "", months: "1" }));
+      await load();
+      toast.push("عضویت ماهانه فعال شد", "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function extendMembership(row: Membership, months = 1) {
+    setBusy(row.id);
+    try {
+      await api(`/admin/memberships/${row.id}/extend`, {
+        method: "POST",
+        platform: true,
+        body: JSON.stringify({ months }),
+      });
+      await load();
+      toast.push(`${months} ماه به عضویت ${row.phone} اضافه شد`, "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function patchMembership(row: Membership, status: string, message: string) {
+    setBusy(row.id);
+    try {
+      await api(`/admin/memberships/${row.id}`, {
+        method: "PATCH",
+        platform: true,
+        body: JSON.stringify({ status }),
+      });
+      await load();
+      toast.push(message, "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function copyPhone(phone: string) {
+    try {
+      await navigator.clipboard.writeText(phone);
       toast.push("شماره کپی شد", "ok");
     } catch {
-      toast.push(row.phone, "ok");
+      toast.push(phone, "ok");
     }
   }
 
   if (loading) {
     return (
-      <Card title="فهرست مجاز">
+      <Card title="مجوزها و عضویت‌ها">
         <PageLoading />
       </Card>
     );
   }
 
-  const options = plans.length ? plans : FALLBACK_PLANS;
   const seen = rows.filter((r) => r.last_seen_at).length;
 
   return (
-    <Card
-      title={`فهرست مجاز شماره‌ها (${rows.length})`}
-      help={{
-        title: "همین فهرست، تنها شرط دسترسی است",
-        body: "کلید لایسنس حذف شده: نسخهٔ ویندوز چیزی برای تایپ کردن ندارد و با همان شماره‌ای که OTP گرفته باز می‌شود. شماره‌ای معتبر است که یک ردیف active با همان شماره در این جدول داشته باشد. برنامهٔ دسکتاپ هر نیم ساعت دوباره می‌پرسد، پس «لغو» حداکثر تا سی دقیقه بعد هوش مصنوعی را روی ماشین مشتری قطع می‌کند؛ برای قطع فوری، دکمهٔ «بررسی دوبارهٔ بنر» در خود برنامه هست.",
-      }}
-    >
-      <div className="form-grid">
-        <label>
-          شماره موبایل
-          <input
-            dir="ltr"
-            value={form.phone}
-            onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-            placeholder="09121234567"
-          />
-        </label>
-        <label>
-          دارنده
-          <input
-            value={form.holder}
-            onChange={(e) => setForm((f) => ({ ...f, holder: e.target.value }))}
-            placeholder="نام مشتری یا صنف"
-          />
-        </label>
-        <label>
-          پلن
-          <select value={form.plan} onChange={(e) => setForm((f) => ({ ...f, plan: e.target.value }))}>
-            {options.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          مدت (ماه)
-          <input
-            type="number"
-            min={1}
-            max={120}
-            value={form.months}
-            onChange={(e) => setForm((f) => ({ ...f, months: e.target.value }))}
-            placeholder="خالی = همیشگی"
-          />
-        </label>
-        <label style={{ gridColumn: "1 / -1" }}>
-          یادداشت
-          <input
-            value={form.note}
-            onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
-            placeholder="مثلاً فاکتور ۱۴۰۴/…"
-          />
-        </label>
-      </div>
-      <div className="row-actions" style={{ marginTop: 12 }}>
-        <Button loading={busy} onClick={create}>
-          افزودن شماره
-        </Button>
-      </div>
+    <div style={{ display: "grid", gap: 16 }}>
+      <Card
+        title={`مجوزهای مادام‌العمر نرم‌افزار (${rows.length})`}
+        help={{
+          title: "مجوز نرم‌افزار",
+          body: "خرید نرم‌افزار یک‌باره و مادام‌العمر است. این مجوز با پایان عضویت ماهانه لغو نمی‌شود و تاریخ انقضا ندارد. برنامه دسکتاپ با همان شماره موبایل OTP وارد می‌شود.",
+        }}
+      >
+        <div className="form-grid">
+          <label>
+            شماره موبایل
+            <input
+              dir="ltr"
+              value={form.phone}
+              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="09121234567"
+            />
+          </label>
+          <label>
+            دارنده
+            <input
+              value={form.holder}
+              onChange={(e) => setForm((f) => ({ ...f, holder: e.target.value }))}
+              placeholder="نام مشتری یا صنف"
+            />
+          </label>
+          <label style={{ gridColumn: "1 / -1" }}>
+            یادداشت
+            <input
+              value={form.note}
+              onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
+              placeholder="مثلاً فاکتور ۱۴۰۴/…"
+            />
+          </label>
+        </div>
+        <div className="row-actions" style={{ marginTop: 12 }}>
+          <Button loading={busy === "licence"} onClick={createLicence}>
+            صدور مجوز مادام‌العمر
+          </Button>
+        </div>
 
-      {rows.length ? (
-        <>
-          <p style={{ margin: "14px 0 0", opacity: 0.7, fontSize: 13 }}>
-            {seen} شماره از این فهرست از روی ماشین مشتری به سرور رسیده است.
+        {rows.length ? (
+          <>
+            <p style={{ margin: "14px 0 0", opacity: 0.7, fontSize: 13 }}>
+              {seen} شماره از این فهرست از روی ماشین مشتری به سرور رسیده است.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>شماره</th>
+                  <th>دارنده</th>
+                  <th>وضعیت</th>
+                  <th>دستگاه</th>
+                  <th>خرید / آخرین تماس</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      {row.phone ? (
+                        <div dir="ltr" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <code style={{ fontSize: 12 }}>{row.phone}</code>
+                          <button type="button" className="btn btn-sm" onClick={() => copyPhone(row.phone)}>
+                            کپی
+                          </button>
+                        </div>
+                      ) : (
+                        <Badge tone="danger">بدون شماره</Badge>
+                      )}
+                      {row.note ? <div style={{ opacity: 0.65, fontSize: 12 }}>{row.note}</div> : null}
+                    </td>
+                    <td>{row.holder || "—"}</td>
+                    <td>
+                      {row.status === "active" ? (
+                        <Badge tone="success">فعال</Badge>
+                      ) : (
+                        <Badge tone="danger">لغو شده</Badge>
+                      )}
+                      <div style={{ opacity: 0.65, fontSize: 12 }}>مادام‌العمر</div>
+                    </td>
+                    <td>
+                      {row.install_id ? (
+                        <span dir="ltr" style={{ fontSize: 12 }}>
+                          …{row.install_id.slice(-8)}
+                        </span>
+                      ) : (
+                        "آزاد"
+                      )}
+                      <div style={{ opacity: 0.65, fontSize: 12 }}>{row.llm_calls} درخواست هوش مصنوعی</div>
+                    </td>
+                    <td>
+                      <div style={{ opacity: 0.75, fontSize: 12 }}>خرید: {faDay(row.purchased_at)}</div>
+                      <div style={{ opacity: 0.65, fontSize: 12 }}>آخرین تماس: {faDay(row.last_seen_at)}</div>
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        {row.status === "active" ? (
+                          <Button
+                            variant="secondary"
+                            disabled={busy === row.id}
+                            onClick={() => patchLicence(row, { status: "revoked" }, "مجوز لغو شد")}
+                          >
+                            لغو
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            disabled={busy === row.id}
+                            onClick={() => patchLicence(row, { status: "active" }, "مجوز فعال شد")}
+                          >
+                            بازگرداندن
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          disabled={busy === row.id}
+                          onClick={() => patchLicence(row, { reset_device: true }, "دستگاه آزاد شد")}
+                        >
+                          آزاد کردن دستگاه
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : (
+          <p style={{ margin: "14px 0 0", opacity: 0.75 }}>
+            هنوز مجوز نرم‌افزاری صادر نشده است. خرید آنلاین مشتری یا افزودن دستی همین‌جا مجوز را
+            فعال می‌کند.
           </p>
+        )}
+      </Card>
+
+      <Card
+        title={`عضویت‌های ماهانه خدمات (${memberships.length})`}
+        help={{
+          title: "عضویت ماهانه اختیاری",
+          body: "هر دوره ۳۰ روزه است و سهمیه ۳۰۰۰ مکالمه Server AI در هر دوره جداگانه محاسبه و در شروع دوره بعدی خودکار بازنشانی می‌شود. تمدید، دوره جدید را از پایان آخرین دوره اضافه می‌کند.",
+        }}
+      >
+        <div className="form-grid">
+          <label>
+            شماره موبایل
+            <input
+              dir="ltr"
+              value={memberForm.phone}
+              onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="09121234567"
+            />
+          </label>
+          <label>
+            دارنده
+            <input
+              value={memberForm.holder}
+              onChange={(e) => setMemberForm((f) => ({ ...f, holder: e.target.value }))}
+              placeholder="نام مشتری"
+            />
+          </label>
+          <label>
+            تعداد ماه
+            <input
+              type="number"
+              min={1}
+              max={36}
+              value={memberForm.months}
+              onChange={(e) => setMemberForm((f) => ({ ...f, months: e.target.value }))}
+            />
+          </label>
+          <label>
+            یادداشت
+            <input
+              value={memberForm.note}
+              onChange={(e) => setMemberForm((f) => ({ ...f, note: e.target.value }))}
+              placeholder="اختیاری"
+            />
+          </label>
+        </div>
+        <div className="row-actions" style={{ marginTop: 12 }}>
+          <Button loading={busy === "membership"} onClick={createMembership}>
+            فعال‌سازی عضویت ماهانه
+          </Button>
+        </div>
+
+        {memberships.length ? (
           <table>
             <thead>
               <tr>
                 <th>شماره</th>
                 <th>دارنده</th>
-                <th>پلن</th>
                 <th>وضعیت</th>
-                <th>دستگاه</th>
-                <th>اعتبار</th>
+                <th>دوره فعلی</th>
+                <th>سهمیه این دوره</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
+              {memberships.map((m) => (
+                <tr key={m.id}>
                   <td>
-                    {row.phone ? (
-                      <div dir="ltr" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <code style={{ fontSize: 12 }}>{row.phone}</code>
-                        <button type="button" className="btn btn-sm" onClick={() => copyPhone(row)}>
-                          کپی
-                        </button>
-                      </div>
-                    ) : (
-                      <Badge tone="danger">بدون شماره</Badge>
-                    )}
-                    {row.note ? <div style={{ opacity: 0.65, fontSize: 12 }}>{row.note}</div> : null}
+                    <div dir="ltr" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <code style={{ fontSize: 12 }}>{m.phone}</code>
+                      <button type="button" className="btn btn-sm" onClick={() => copyPhone(m.phone)}>
+                        کپی
+                      </button>
+                    </div>
+                    {m.note ? <div style={{ opacity: 0.65, fontSize: 12 }}>{m.note}</div> : null}
                   </td>
-                  <td>{row.holder || "—"}</td>
+                  <td>{m.holder || "—"}</td>
                   <td>
-                    {row.plan}
-                    <div style={{ opacity: 0.65, fontSize: 12 }}>{row.seats} کاربر</div>
+                    <Badge tone={m.active ? "success" : "danger"}>{membershipLabel(m)}</Badge>
+                    <div style={{ opacity: 0.65, fontSize: 12 }}>شروع: {faDay(m.started_at)}</div>
                   </td>
                   <td>
-                    {row.status === "active" ? <Badge tone="success">فعال</Badge> : <Badge tone="danger">لغو شده</Badge>}
+                    <div style={{ fontSize: 12 }}>
+                      {faDay(m.period_start)} تا {faDay(m.period_end)}
+                    </div>
+                    <div style={{ opacity: 0.65, fontSize: 12 }}>
+                      {m.active
+                        ? `${Number(m.days_remaining || 0).toLocaleString("fa-IR")} روز باقی‌مانده`
+                        : "غیرفعال"}
+                    </div>
                   </td>
                   <td>
-                    {row.install_id ? (
-                      <span dir="ltr" style={{ fontSize: 12 }}>
-                        …{row.install_id.slice(-8)}
-                      </span>
-                    ) : (
-                      "آزاد"
-                    )}
-                    <div style={{ opacity: 0.65, fontSize: 12 }}>{row.llm_calls} درخواست هوش مصنوعی</div>
-                  </td>
-                  <td>
-                    {row.perpetual ? (
-                      <Badge tone="accent">همیشگی</Badge>
-                    ) : (
-                      <>
-                        {faDay(row.expires_at)}
-                        {new Date(row.expires_at || 0).getTime() < Date.now() ? (
-                          <Badge tone="danger">منقضی</Badge>
-                        ) : null}
-                      </>
-                    )}
-                    <div style={{ opacity: 0.65, fontSize: 12 }}>آخرین تماس: {faDay(row.last_seen_at)}</div>
+                    {Number(m.quota_used || 0).toLocaleString("fa-IR")} از{" "}
+                    {Number(m.quota_limit || 0).toLocaleString("fa-IR")}
+                    <div style={{ opacity: 0.65, fontSize: 12 }}>
+                      {Number(m.quota_remaining || 0).toLocaleString("fa-IR")} باقی‌مانده
+                    </div>
                   </td>
                   <td>
                     <div className="row-actions">
-                      {row.status === "active" ? (
-                        <Button variant="secondary" disabled={busy} onClick={() => patch(row, { status: "revoked" }, "دسترسی لغو شد")}>
-                          لغو
-                        </Button>
-                      ) : (
-                        <Button variant="secondary" disabled={busy} onClick={() => patch(row, { status: "active" }, "دسترسی برگشت")}>
-                          بازگرداندن
-                        </Button>
-                      )}
                       <Button
                         variant="secondary"
-                        disabled={busy}
-                        onClick={() => patch(row, { reset_device: true }, "دستگاه آزاد شد")}
+                        disabled={busy === m.id}
+                        onClick={() => extendMembership(m, 1)}
                       >
-                        آزاد کردن دستگاه
+                        تمدید ۱ ماهه
                       </Button>
-                      {row.perpetual ? null : (
-                        <Button variant="secondary" disabled={busy} onClick={() => patch(row, { extend_days: 30 }, "۳۰ روز اضافه شد")}>
-                          تمدید ۳۰ روزه
+                      {m.active ? (
+                        <Button
+                          variant="secondary"
+                          disabled={busy === m.id}
+                          onClick={() => patchMembership(m, "cancelled", "عضویت لغو شد")}
+                        >
+                          لغو عضویت
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </>
-      ) : (
-        <p style={{ margin: "14px 0 0", opacity: 0.75 }}>
-          هنوز شماره‌ای در فهرست نیست. تا وقتی سخت‌گیری روشن است، هیچ نسخهٔ دسکتاپی هوش مصنوعی نخواهد داشت —
-          اولین شماره را همین‌جا اضافه کنید.
-        </p>
-      )}
-    </Card>
+        ) : (
+          <p style={{ margin: "14px 0 0", opacity: 0.75 }}>
+            هنوز عضویت ماهانه‌ای ثبت نشده است.
+          </p>
+        )}
+      </Card>
+    </div>
   );
 }
 

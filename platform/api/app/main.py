@@ -36,6 +36,7 @@ from app.routers import (
     sprints,
     support,
     tasks,
+    trial,
     wa_connector,
     wa_pair,
     whatsapp,
@@ -181,6 +182,7 @@ ROUTERS = [
     dashboard.router,
     desktop.router,
     payments.router,
+    trial.router,
     support.router,
     wa_connector.router,
     divar_connector.router,
@@ -338,6 +340,10 @@ def _ensure_db_columns() -> None:
                 )
             if "llm_settings" not in cols:
                 conn.execute(text("ALTER TABLE ai_policies ADD COLUMN llm_settings JSON"))
+            if "provider_mode" not in cols:
+                conn.execute(
+                    text("ALTER TABLE ai_policies ADD COLUMN provider_mode VARCHAR(20) DEFAULT ''")
+                )
             if "group_auto_send_enabled" not in cols:
                 conn.execute(
                     text(
@@ -360,11 +366,70 @@ def _ensure_db_columns() -> None:
                         "ALTER TABLE ai_policies ADD COLUMN pause_bot_on_escalate BOOLEAN DEFAULT 1"
                     )
                 )
+    if "pricing_plans" in tables:
+        cols = {c["name"] for c in insp.get_columns("pricing_plans")}
+        with engine.begin() as conn:
+            if "ai_server_daily_limit" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE pricing_plans ADD COLUMN ai_server_daily_limit INTEGER DEFAULT 0"
+                    )
+                )
+            if "ai_byok_enabled" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE pricing_plans ADD COLUMN ai_byok_enabled BOOLEAN DEFAULT TRUE"
+                    )
+                )
+            if "product_type" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN product_type VARCHAR(20) DEFAULT 'legacy'")
+                )
+            if "duration_days" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN duration_days INTEGER DEFAULT 0")
+                )
+            if "ai_monthly_quota" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN ai_monthly_quota INTEGER DEFAULT 0")
+                )
+            for flag in ("vpn_included", "support_included", "updates_included", "courses_included"):
+                if flag not in cols:
+                    conn.execute(
+                        text(f"ALTER TABLE pricing_plans ADD COLUMN {flag} BOOLEAN DEFAULT FALSE")
+                    )
+            trial_cols_added = False
+            if "trial_enabled" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN trial_enabled BOOLEAN DEFAULT FALSE")
+                )
+                trial_cols_added = True
+            if "trial_hours" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN trial_hours INTEGER DEFAULT 24")
+                )
+                trial_cols_added = True
+            if "trial_ai_quota" not in cols:
+                conn.execute(
+                    text("ALTER TABLE pricing_plans ADD COLUMN trial_ai_quota INTEGER DEFAULT 0")
+                )
+                trial_cols_added = True
+            if trial_cols_added:
+                conn.execute(
+                    text(
+                        "UPDATE pricing_plans SET trial_enabled = TRUE, trial_hours = 24, trial_ai_quota = 0 "
+                        "WHERE id = 'membership_monthly'"
+                    )
+                )
     if "payments" in tables:
         cols = {c["name"] for c in insp.get_columns("payments")}
-        if "raw_callback" not in cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "raw_callback" not in cols:
                 conn.execute(text("ALTER TABLE payments ADD COLUMN raw_callback TEXT DEFAULT ''"))
+            if "product_type" not in cols:
+                conn.execute(
+                    text("ALTER TABLE payments ADD COLUMN product_type VARCHAR(20) DEFAULT ''")
+                )
     if "tasks" in tables:
         cols = {c["name"] for c in insp.get_columns("tasks")}
         if "notified_at" not in cols:
@@ -529,12 +594,33 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE licences ADD COLUMN install_id VARCHAR(64) DEFAULT ''"))
             if "last_seen_at" not in cols:
                 conn.execute(text("ALTER TABLE licences ADD COLUMN last_seen_at TIMESTAMP"))
+            if "org_id" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN org_id VARCHAR(36)"))
+            if "payment_id" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN payment_id VARCHAR(36)"))
+            if "purchased_at" not in cols:
+                conn.execute(text("ALTER TABLE licences ADD COLUMN purchased_at TIMESTAMP"))
             for stale in ("key", "max_activations", "activations", "activated_at"):
                 if stale in cols:
                     try:
                         conn.execute(text(f"ALTER TABLE licences DROP COLUMN {stale}"))
                     except Exception:  # noqa: BLE001 - old SQLite cannot drop an indexed column
                         pass
+    if "ai_usage_events" in tables:
+        cols = {c["name"] for c in insp.get_columns("ai_usage_events")}
+        with engine.begin() as conn:
+            if "phone" not in cols:
+                conn.execute(
+                    text("ALTER TABLE ai_usage_events ADD COLUMN phone VARCHAR(32) DEFAULT ''")
+                )
+            if "membership_id" not in cols:
+                conn.execute(
+                    text("ALTER TABLE ai_usage_events ADD COLUMN membership_id VARCHAR(36)")
+                )
+            if "trial_id" not in cols:
+                conn.execute(
+                    text("ALTER TABLE ai_usage_events ADD COLUMN trial_id VARCHAR(36)")
+                )
     _ensure_audit_scope()
 
 

@@ -607,6 +607,7 @@ class AiPolicyIn(BaseModel):
 
 
 class OrgAiCredentialIn(BaseModel):
+    mode: str | None = None
     api_key: str | None = Field(default=None, min_length=1, max_length=8192)
     gemini_api_key: str | None = Field(default=None, min_length=1, max_length=8192)
     clear_api_key: bool = False
@@ -621,6 +622,32 @@ class OrgAiCredentialIn(BaseModel):
     reasoning_effort: str | None = Field(default=None, pattern=r"^(|low|medium|high)$")
     gemini_model: str | None = Field(default=None, max_length=200)
     system_prompt: str | None = Field(default=None, max_length=12000)
+
+
+class AiProviderTestIn(BaseModel):
+    mode: str | None = None
+    provider: str | None = None
+    base_url: str | None = Field(default=None, max_length=2000)
+    model: str | None = Field(default=None, max_length=200)
+    api_key: str | None = Field(default=None, max_length=8192)
+    gemini_api_key: str | None = Field(default=None, max_length=8192)
+    gemini_model: str | None = Field(default=None, max_length=200)
+
+
+class AiModelsIn(BaseModel):
+    provider: str = "openai_compatible"
+    base_url: str = Field(min_length=1, max_length=2000)
+    api_key: str | None = Field(default=None, max_length=8192)
+
+
+class AiUserPlaygroundIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    lead_id: str = ""
+    lead_name: str = "مشتری تست"
+    lead_stage: str = "جدید"
+    temperature: float = Field(default=0.4, ge=0.0, le=1.5)
+    system_prompt_override: str = Field(default="", max_length=12000)
+    agent_role_override: str = Field(default="", max_length=2000)
 
 
 class CampaignSegmentIn(BaseModel):

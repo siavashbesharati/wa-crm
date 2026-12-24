@@ -76,6 +76,9 @@ def _pick_tools_llm(db: Session, org_id: str, message: str) -> tuple[list[str], 
             system_prompt=system,
             user_prompt=(message or "")[:500],
             temperature=0.0,
+            db=db,
+            org_id=org_id,
+            source="coach_planner",
         )
         raw = (result.get("reply") or "").strip()
         if raw.startswith("```"):

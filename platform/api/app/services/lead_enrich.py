@@ -363,6 +363,9 @@ def generate_enrichment(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.2,
+            db=db,
+            org_id=org_id,
+            source="lead_enrichment",
         )
         parsed = parse_enrichment(_extract_json(str(result.get("reply") or "")), message=message)
         parsed["provider"] = result.get("provider")

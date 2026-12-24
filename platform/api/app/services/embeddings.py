@@ -151,12 +151,16 @@ def embed_crm_text(
                 if org_id
                 else get_platform_ai_settings(db)
             )
-            override_key = (platform.get("api_key") or "").strip()
-            if override_key:
-                api_key = override_key
-            override_base = (platform.get("base_url") or "").strip()
-            if override_base:
-                base_url = override_base
+            if str(platform.get("ai_mode") or "server") == "byok":
+                # BYOK KB stays local unless the customer explicitly configures embeddings later.
+                api_key = ""
+            else:
+                override_key = (platform.get("api_key") or "").strip()
+                if override_key:
+                    api_key = override_key
+                override_base = (platform.get("base_url") or "").strip()
+                if override_base:
+                    base_url = override_base
         except Exception:  # noqa: BLE001
             pass
 

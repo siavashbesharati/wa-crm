@@ -49,6 +49,7 @@ const BASE_MORE_LINKS = [
   { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
   { href: "/blog", label: "وبلاگ", Icon: IconWiki },
   { href: "/knowledge", label: "ویکی", Icon: IconWiki },
+  { href: "/ai-playground", label: "پلی‌گراند AI", Icon: IconSpark },
   { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
   { href: "/support", label: "پشتیبانی", Icon: IconSupport },
   { href: "/billing", label: "اشتراک", Icon: IconBilling }

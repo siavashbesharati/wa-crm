@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
+import socket
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -39,6 +42,58 @@ PROVIDER_PRESETS = {
 }
 
 
+
+def validate_base_url(base_url: str, *, resolve_dns: bool = False) -> str:
+    """Allow only public HTTPS origins; blocks localhost/private/metadata targets (SSRF)."""
+    raw = (base_url or "").strip().rstrip("/")
+    if not raw:
+        raise HTTPException(status_code=400, detail="Base URL را وارد کنید")
+    try:
+        parsed = urlparse(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Base URL نامعتبر است") from exc
+    if parsed.scheme != "https":
+        raise HTTPException(status_code=400, detail="Base URL باید با https شروع شود")
+    if parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="Base URL نباید نام کاربری یا رمز داشته باشد")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host == "localhost" or host.endswith(".local"):
+        raise HTTPException(status_code=400, detail="Base URL نامعتبر است")
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="پورت Base URL نامعتبر است") from exc
+
+    def _public_ip(value: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError:
+            return False
+        return bool(ip.is_global)
+
+    try:
+        ipaddress.ip_address(host)
+        is_literal = True
+    except ValueError:
+        is_literal = False
+    if is_literal and not _public_ip(host):
+        raise HTTPException(status_code=400, detail="Base URL به آدرس شبکه داخلی اشاره می‌کند")
+
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400, detail="دامنه Base URL قابل دسترسی نیست"
+            ) from exc
+        for info in infos:
+            addr = info[4][0]
+            if not _public_ip(str(addr)):
+                raise HTTPException(
+                    status_code=400, detail="Base URL به آدرس شبکه داخلی اشاره می‌کند"
+                )
+    return raw
+
 def _normalize_base_url(base_url: str) -> str:
     url = (base_url or DEFAULT_BASE_URL).strip().rstrip("/")
     if not url:
@@ -58,8 +113,8 @@ def _parse_retry_seconds(body: str) -> float:
         return 0.0
 
 
-def _provider_error_detail(status: int, body: str) -> str:
-    text = (body or "").strip()
+def _provider_error_detail(status: int, body: str, api_key: str = "") -> str:
+    text = _redact_log_text((body or "").strip(), api_key)
     if status == 429 or "rate_limit" in text.lower():
         wait = _parse_retry_seconds(text)
         if wait:
@@ -68,7 +123,7 @@ def _provider_error_detail(status: int, body: str) -> str:
     if status == 401:
         return "کلید API نامعتبر است"
     if status == 404 and "model" in text.lower():
-        return "مدل AI یافت نشد — نام مدل را در سوپرادمین بررسی کنید"
+        return "مدل AI یافت نشد — نام مدل را بررسی کنید"
     if text:
         return text[:240]
     return "خطا از سرویس AI — کلید، Base URL یا مدل را بررسی کنید"
@@ -90,16 +145,16 @@ def list_models(*, api_key: str, base_url: str, timeout: float = 20.0) -> list[s
     key = (api_key or "").strip()
     if not key:
         raise HTTPException(status_code=503, detail="کلید API تنظیم نشده است")
-    root = _normalize_base_url(base_url)
+    root = validate_base_url(_normalize_base_url(base_url), resolve_dns=True)
     url = f"{root}/models"
     try:
-        with httpx.Client(timeout=timeout) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
             res = client.get(url, headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail="ارتباط با سرویس AI برقرار نشد") from e
     if res.status_code >= 400:
         raise HTTPException(
-            status_code=502, detail=_provider_error_detail(res.status_code, res.text or "")
+            status_code=502, detail=_provider_error_detail(res.status_code, res.text or "", key)
         )
     try:
         items = res.json().get("data") or []
@@ -133,7 +188,7 @@ def chat_completion(
             detail="کلید API تنظیم نشده — از سوپر ادمین → تنظیمات AI وارد کنید",
         )
     model_id = (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    root = _normalize_base_url(base_url)
+    root = validate_base_url(_normalize_base_url(base_url), resolve_dns=True)
     url = f"{root}/chat/completions"
 
     messages: list[dict[str, str]] = []
@@ -173,7 +228,7 @@ def chat_completion(
 
     try:
         logger.info("openai_compat.client_create timeout_seconds=%s", timeout)
-        with httpx.Client(timeout=timeout) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
             res = None
             for attempt in range(RATE_LIMIT_RETRIES):
                 attempt_number = attempt + 1
@@ -337,7 +392,7 @@ def chat_completion(
 
     assert res is not None
     if res.status_code >= 400:
-        detail = _provider_error_detail(res.status_code, res.text or "")
+        detail = _provider_error_detail(res.status_code, res.text or "", key)
         llm_trace.emit(
             "error",
             status_code=res.status_code,

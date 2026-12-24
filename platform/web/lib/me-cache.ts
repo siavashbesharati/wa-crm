@@ -7,6 +7,21 @@ export type OrgMe = {
     plan_label?: string;
     limits?: { label?: string };
     days_remaining?: number | null;
+    license_active?: boolean;
+    membership_active?: boolean;
+    membership_status?: string;
+    membership_period_end?: string | null;
+    membership_days_remaining?: number;
+    trial_active?: boolean;
+    trial_status?: string;
+    trial_eligible?: boolean;
+    trial_can_start?: boolean;
+    trial_started_at?: string | null;
+    trial_ends_at?: string | null;
+    trial_remaining_seconds?: number;
+    ai_quota_limit?: number;
+    ai_quota_used?: number;
+    ai_quota_remaining?: number;
   };
   user: {
     id?: string;

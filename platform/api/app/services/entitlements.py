@@ -1,21 +1,15 @@
-"""Desktop entitlements: what the number this install logged in with may use right now.
+"""Lifetime software licence checks and desktop entitlement payloads.
 
-The operator's ruling (platform/docs/backlog.md §3) replaced licence keys with an allowlist:
-a number is valid when a `licences` row carries it with `status='active'`. One number can have
-several rows — a sold key, a revoked one, a renewal — so "valid" means *any* live row, not the
-most recently seen one. `guard_llm` is the enforcement side and `check` is what the exe polls
-every 30 minutes; both read the same rows, so a phone cannot be valid to the banner and
-invalid to the AI.
-
-`grant` is the other half: the operator typing a number into /super IS the act of selling, so
-nothing has to be activated on the customer machine for this table to answer. The key/ticket
-machinery that used to sit next to it (`app/services/licensing.py`) is gone with its columns.
+A `licences` row with status='active' is a perpetual software licence; `expires_at` is never
+used to revoke it. Membership (VPN, support, courses, updates, Server-AI quota) lives in
+`customer_memberships` and is reported alongside so the desktop app can keep working while
+the optional monthly membership is expired.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -23,12 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Licence
-from app.plans import plan_exists, plan_limits
+from app.plans import MEMBERSHIP_PRODUCT, SOFTWARE_PRODUCT, plan_limits
+from app.services import membership_billing
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 
 logger = logging.getLogger("entitlements")
 
-# Machine-readable, so the UI owns the wording instead of parsing a Persian sentence.
 REASON_ACTIVE = "active"
 REASON_UNKNOWN = "unknown_number"
 REASON_REVOKED = "revoked"
@@ -36,7 +30,7 @@ REASON_EXPIRED = "expired"
 
 _DETAILS = {
     REASON_ACTIVE: "",
-    REASON_UNKNOWN: "این شماره در فهرست مجاز نیست — با پشتیبانی تماس بگیرید",
+    REASON_UNKNOWN: "این شماره مجوز نرم‌افزار بیدار ندارد — نرم‌افزار را خریداری کنید",
     REASON_REVOKED: "دسترسی این شماره لغو شده است",
     REASON_EXPIRED: "مهلت این شماره تمام شده — برای تمدید تماس بگیرید",
 }
@@ -53,26 +47,19 @@ def _candidates(db: Session, phone: str) -> list[Licence]:
         .order_by(Licence.last_seen_at.desc(), Licence.created_at.desc())
         .all()
     )
-    # Live rows first: a revoked row that was seen yesterday must not hide a renewed one.
     return sorted(rows, key=lambda row: (row.status or "") != "active")
-
-
-def _live(row: Licence) -> bool:
-    return not row.expires_at or row.expires_at > datetime.utcnow()
 
 
 def reason_for(db: Session, phone: str) -> tuple[str, Licence | None]:
     for row in _candidates(db, phone):
         if (row.status or "") != "active":
             return REASON_REVOKED, row
-        if not _live(row):
-            return REASON_EXPIRED, row
+        # Lifetime licence: expiry is intentionally ignored.
         return REASON_ACTIVE, row
     return REASON_UNKNOWN, None
 
 
 def check(db: Session, phone: str, install_id: str = "") -> dict[str, Any]:
-    """Current validity of a phone, plus the bookkeeping that tells /super which install is live."""
     reason, row = reason_for(db, phone)
     device = (install_id or "").strip()[:64]
     if row is not None:
@@ -83,27 +70,47 @@ def check(db: Session, phone: str, install_id: str = "") -> dict[str, Any]:
         db.add(row)
         db.commit()
         db.refresh(row)
+    stored = (row.phone if row else "") or (phone or "").strip()
+    billing = membership_billing.billing_status(db, phone=stored or phone)
+    mem = billing.get("membership") or {}
+    ent = billing.get("entitlements") or {}
+    ai = ent.get("ai_server") or {}
+    valid = reason == REASON_ACTIVE
     return {
         "ok": True,
-        "valid": reason == REASON_ACTIVE,
+        "valid": valid,
         "reason": reason,
         "detail": _DETAILS[reason],
-        "phone": (row.phone if row else "") or (phone or "").strip(),
+        "phone": stored,
         "plan": row.plan if row else "",
-        "perpetual": bool(row and row.expires_at is None),
-        "expires_at": row.expires_at.isoformat() if row and row.expires_at else None,
+        "perpetual": True,
+        "expires_at": None,
         "install_id": (row.install_id if row else "") or device,
-        # UTC, so a customer with a wrong laptop clock still gets a usable answer.
         "server_time": datetime.utcnow().isoformat(),
+        "license": billing.get("license") or {},
+        "membership": mem,
+        "entitlements": ent,
+        "software": valid,
+        "membership_active": bool(mem.get("active")),
+        "membership_status": str(mem.get("status") or "none"),
+        "membership_started_at": mem.get("started_at"),
+        "membership_period_start": mem.get("period_start"),
+        "membership_period_end": mem.get("period_end"),
+        "membership_days_remaining": int(mem.get("days_remaining") or 0),
+        "ai_quota_limit": int(mem.get("quota_limit") or 0),
+        "ai_quota_used": int(mem.get("quota_used") or 0),
+        "ai_quota_remaining": int(mem.get("quota_remaining") or 0),
+        "vpn": bool(ent.get("vpn")),
+        "support": bool(ent.get("support")),
+        "updates": bool(ent.get("updates")),
+        "courses": bool(ent.get("courses")),
+        "byok": True,
+        "ai_server": ai,
     }
 
 
 def guard_llm(db: Session, phone: str) -> Licence | None:
-    """Hosted-AI gate: the phone the OTP proved must hold a live allowlist row.
-
-    Returns None (no bookkeeping) while entitlements are switched off, so the hosted router
-    keeps serving AI before the operator has entered any number.
-    """
+    """Software licence gate for hosted AI; monthly membership quota is checked separately."""
     if not get_settings().licence_enforced:
         return None
     reason, row = reason_for(db, phone)
@@ -117,11 +124,6 @@ def guard_llm(db: Session, phone: str) -> Licence | None:
 
 
 def stored_phone(raw: str) -> str:
-    """Normalize an operator-typed number, refusing one that would silently grant nobody.
-
-    The rule lives here rather than in the route because `grant` is the only writer of a row:
-    a Persian-digit or spaced number that reaches the table matches no alias in `_candidates`.
-    """
     typed = (raw or "").strip()
     if not typed:
         return ""
@@ -136,85 +138,46 @@ def grant(
     *,
     phone: str = "",
     holder: str = "",
-    plan: str = "scale",
+    plan: str = SOFTWARE_PRODUCT,
     months: int | None = None,
     note: str = "",
 ) -> Licence:
-    """Allow a number. `months` empty means perpetual, because a sold desktop app is not rented."""
-    slug = (plan or "").strip().lower()
-    if not plan_exists(slug, db=db):
-        raise HTTPException(status_code=400, detail=f"پلن «{slug}» تعریف نشده است")
-    if months is not None and int(months) < 1:
-        raise HTTPException(status_code=400, detail="مدت مجوز باید حداقل یک ماه باشد")
-    row = Licence(
+    """Create/activate a perpetual software licence. `plan`/`months` are kept for API compat."""
+    _ = (plan, months)
+    row = membership_billing.grant_software_license(
+        db,
         phone=stored_phone(phone),
-        holder=(holder or "").strip()[:120],
-        plan=slug,
-        status="active",
-        expires_at=None if months is None else datetime.utcnow() + timedelta(days=30 * int(months)),
-        note=(note or "").strip()[:400],
-        llm_calls=0,
+        holder=holder,
+        note=note,
     )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    logger.info("allowlist granted phone=%s plan=%s holder=%s", row.phone, row.plan, row.holder)
+    logger.info("lifetime licence granted phone=%s holder=%s", row.phone, row.holder)
     return row
 
 
 def renew_from_payment(db: Session, *, phone: str, plan: str, days: int = 30) -> Licence | None:
-    """A website payment is the act of selling: it writes the allowlist row the desktop polls.
-
-    The customer who pays on the site is the same person who installs the exe (no cloud tier), so
-    a number that was never on the allowlist **gets a row here** — that is how a self-serve buyer
-    is unblocked without the operator touching /super. A free plan is not a sale and is ignored,
-    so a demo payment can never hand out the paid app. A perpetual row stays perpetual; a dated
-    one is extended from the later of now and its own expiry. A revoked row is revived — the
-    customer paid, exactly the "renewed row supersedes a revoked one" case `_candidates` allows.
-    """
-    slug = (plan or "").strip().lower()
-    if not slug or not plan_exists(slug, db=db):
+    """Compatibility helper: dispatch a paid product to licence or membership."""
+    _ = days
+    meta = plan_limits(plan)
+    if int(meta.get("price_irr") or 0) <= 0:
         return None
-    if int(plan_limits(slug, db=db).get("price_irr") or 0) <= 0:
-        return None
+    product_type = str(meta.get("product_type") or "legacy").lower()
     stored = normalize_phone_for_storage(phone or "") or (phone or "").strip()
     if not stored:
         return None
-    now = datetime.utcnow()
-    rows = _candidates(db, stored)
-    if not rows:
-        row = Licence(
-            phone=stored,
-            plan=slug,
-            status="active",
-            expires_at=now + timedelta(days=days),
-            note="خرید از سایت بیدار",
-            llm_calls=0,
+    if product_type == "membership":
+        membership_billing.grant_membership(db, phone=stored, months=1, payment_id=None, note="خرید از سایت بیدار")
+        return None
+    if product_type == "software":
+        return membership_billing.grant_software_license(
+            db, phone=stored, holder="", payment_id=None, note="خرید از سایت بیدار"
         )
-        db.add(row)
-        db.commit()
-        db.refresh(row)
-        logger.info("allowlist created by payment phone=%s plan=%s", row.phone, row.plan)
-        return row
-    row = rows[0]
-    row.status = "active"
-    row.plan = slug
-    if row.expires_at is not None:
-        base = row.expires_at if row.expires_at > now else now
-        row.expires_at = base + timedelta(days=days)
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    logger.info("allowlist renewed by payment phone=%s plan=%s", row.phone, row.plan)
-    return row
+    return None
 
 
 def seats(plan: str, db: Session | None = None) -> int:
-    from app.plans import plan_limits
-
     try:
         return int(plan_limits(plan, db=db).get("max_seats") or 1)
-    except Exception:  # noqa: BLE001 - a row must still be listable when its plan vanished
+    except Exception:  # noqa: BLE001
         return 1
 
 
@@ -223,11 +186,15 @@ def row_out(row: Licence, db: Session | None = None) -> dict[str, Any]:
         "id": row.id,
         "phone": row.phone or "",
         "holder": row.holder or "",
-        "plan": row.plan,
-        "seats": seats(row.plan, db),
+        "plan": row.plan or SOFTWARE_PRODUCT,
+        "seats": seats(row.plan or SOFTWARE_PRODUCT, db),
         "status": row.status,
-        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
-        "perpetual": row.expires_at is None,
+        "expires_at": None,
+        "perpetual": True,
+        "lifetime": True,
+        "purchased_at": row.purchased_at.isoformat() if getattr(row, "purchased_at", None) else None,
+        "payment_id": getattr(row, "payment_id", "") or "",
+        "org_id": getattr(row, "org_id", None) or "",
         "install_id": row.install_id or "",
         "llm_calls": int(row.llm_calls or 0),
         "note": row.note or "",

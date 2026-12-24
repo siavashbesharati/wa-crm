@@ -435,6 +435,9 @@ def _voice(db: Session, org, profile: OrgCoachProfile | None, template: str) -> 
             ),
             user_prompt=f"{ctx}\n\n### متن مرحله\n{template}\n\nفقط متن نهایی:",
             temperature=0.7,
+            db=db,
+            org_id=org.id,
+            source="onboarding",
         )
         out = (result.get("reply") or "").strip()
         out = out.strip('"«»')
@@ -513,8 +516,9 @@ def pinecone_flush(db: Session, org_id: str, state: dict[str, Any]) -> bool:
         return False
     try:
         from app.services import pinecone_kb
+        from app.services.ai_reply import org_platform_infra_allowed
 
-        if not pinecone_kb.is_configured(db):
+        if not pinecone_kb.is_configured(db) or not org_platform_infra_allowed(db, org_id):
             return False
         return bool(pinecone_kb.upsert_doc_from_db(db, org_id=org_id, doc_id=doc_id))
     except Exception:  # noqa: BLE001
@@ -842,15 +846,23 @@ def _start_payment(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str,
 
     if amount <= 0 or provider != "zibal":
         ref = "MOCK-" + auth.org.id[:8].upper()
-        apply_paid_plan(db, auth.org, plan=plan, purpose="onboarding", user=auth.user)
+        meta = plan_limits(plan)
+        product_type = str(meta.get("product_type") or "")
+        payment = None
         if amount > 0:
             payment = Payment(
                 org_id=auth.org.id, user_id=auth.user.id, purpose="onboarding", plan=plan,
+                product_type=product_type,
                 amount_irr=amount, provider="mock", status="paid", ref_number=ref,
                 raw_request=json.dumps({"provider": "mock", "via": "onboarding"}, ensure_ascii=False),
             )
             mark_payment_paid(payment, ref_number=ref)
             db.add(payment)
+            db.flush()
+        apply_paid_plan(
+            db, auth.org, plan=plan, purpose="onboarding", user=auth.user,
+            payment_id=payment.id if payment is not None else None,
+        )
         db.flush()
         receipt = receipt_for(plan, ref=ref, amount_irr=amount)
         widget = {"kind": "receipt", **receipt, "actions": [{"id": "continue", "label": "ادامه"}]}
@@ -1234,6 +1246,9 @@ def _offtopic(
             ),
             user_prompt=f"{build_org_context(db, org, profile)}\n\n### سوال\n{question}",
             temperature=0.4,
+            db=db,
+            org_id=org.id,
+            source="onboarding",
         )
         answer_text = (res.get("reply") or "").strip()
     except Exception:  # noqa: BLE001

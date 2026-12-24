@@ -349,10 +349,22 @@ def logout(body: LogoutIn, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
-def me(auth: AuthContext = Depends(get_auth)):
+def me(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    from app.services import membership_billing
     from app.services.payment_flow import subscription_days_left
 
     exp = getattr(auth.org, "plan_expires_at", None)
+    billing = membership_billing.web_billing_status(
+        db,
+        phone=getattr(auth.user, "phone", None),
+        org_id=auth.org.id,
+        user_id=auth.user.id,
+    )
+    mem = billing.get("membership") or {}
+    trial_info = billing.get("trial") or {}
+    trial_state = trial_info.get("trial") or {}
+    web_ent = billing.get("web_entitlements") or {}
+    web_ai = web_ent.get("ai_server") or {}
     return {
         "user": user_payload(auth.user),
         "org": {
@@ -367,7 +379,25 @@ def me(auth: AuthContext = Depends(get_auth)):
             "status": getattr(auth.org, "status", "active") or "active",
             "plan_expires_at": exp.isoformat() if exp else None,
             "days_remaining": subscription_days_left(auth.org),
+            "license_active": bool((billing.get("license") or {}).get("active")),
+            "membership_active": bool(mem.get("active")),
+            "membership_status": str(mem.get("status") or "none"),
+            "membership_period_end": mem.get("period_end"),
+            "membership_days_remaining": int(mem.get("days_remaining") or 0),
+            "trial_active": bool(trial_state.get("active")),
+            "trial_status": str(trial_state.get("status") or "none"),
+            "trial_eligible": bool(trial_info.get("eligible")),
+            "trial_can_start": bool(trial_info.get("can_start")),
+            "trial_started_at": trial_state.get("started_at"),
+            "trial_ends_at": trial_state.get("ends_at"),
+            "trial_remaining_seconds": int(trial_state.get("remaining_seconds") or 0),
+            "ai_quota_limit": int(web_ai.get("quota_limit") or 0),
+            "ai_quota_used": int(web_ai.get("quota_used") or 0),
+            "ai_quota_remaining": int(web_ai.get("quota_remaining") or 0),
+            "ai_server_active": bool(web_ai.get("active")),
+            "ai_server_source": str(web_ai.get("source") or "none"),
         },
+        "billing": billing,
         "role": auth.role.value,
         "onboarding_step": _org_step(auth.org),
         # Only owners must finish wizard; invited operators can use the CRM
