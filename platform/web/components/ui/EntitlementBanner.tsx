@@ -66,12 +66,12 @@ export default function EntitlementBanner() {
       >
         <div className="update-modal">
           <h2 id="entitlement-block-title" className="update-modal-title">
-            دسترسی فعال نیست
+            مجوز نرم‌افزار فعال نیست
           </h2>
           <p className="update-modal-text">{notice.text}</p>
           <p className="update-modal-text">
-            برای فعالسازی، اشتراک را در سایت بیدار پرداخت کنید؛ بعد از پرداخت همینجا
-            «بررسی دوباره» را بزنید.
+            برای فعال‌سازی، مجوز مادام‌العمر نرم‌افزار بیدار را در سایت خریداری کنید؛ بعد از
+            پرداخت همین‌جا «بررسی دوباره» را بزنید.
           </p>
           <div className="update-modal-actions">
             <button type="button" className="btn" onClick={() => void recheck()} disabled={busy}>

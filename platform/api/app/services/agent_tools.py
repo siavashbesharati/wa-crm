@@ -354,6 +354,9 @@ def _plan_with_llm(db: Session, org_id: str, message: str) -> list[tuple[Tool, d
             system_prompt=system,
             user_prompt=message[:600],
             temperature=0.0,
+            db=db,
+            org_id=org_id,
+            source="agent_planner",
         )
         raw = (result.get("reply") or "").strip()
         if raw.startswith("```"):

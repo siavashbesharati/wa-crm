@@ -766,9 +766,10 @@ def main() -> None:
             db = SessionLocal()
             try:
                 from app.services import pinecone_kb
+                from app.services.ai_reply import org_platform_infra_allowed
 
-                if not pinecone_kb.is_configured(db):
-                    safe_print(f"[worker] embed skip (no pinecone key) doc={doc_id}")
+                if not pinecone_kb.is_configured(db) or not org_platform_infra_allowed(db, org_id):
+                    safe_print(f"[worker] embed skip (no pinecone key or BYOK) doc={doc_id}")
                 else:
                     n = pinecone_kb.upsert_doc_from_db(db, org_id=org_id, doc_id=doc_id)
                     safe_print(f"[worker] pinecone upsert doc={doc_id} chunks={n}")

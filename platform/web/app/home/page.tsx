@@ -28,6 +28,11 @@ type Me = {
     plan_label?: string;
     limits: Record<string, unknown>;
     days_remaining?: number | null;
+    license_active?: boolean;
+    membership_active?: boolean;
+    trial_active?: boolean;
+    trial_ends_at?: string | null;
+    membership_days_remaining?: number;
   };
   role: string;
   user: { phone: string; display_name: string };
@@ -361,12 +366,15 @@ export default function HomePage() {
             <div>
               <h2>{me?.org.name || "سازمان"}</h2>
               <p className="hint">
-                {(me?.org.plan_label || me?.org.plan || "—") +
+                {(me?.org.membership_active
+                  ? `عضویت ماهانه فعال · ${Number(me.org.membership_days_remaining || 0).toLocaleString("fa-IR")} روز باقی‌مانده`
+                  : me?.org.trial_active
+                    ? "دوره آزمایشی ۲۴ ساعته فعال · خدمات وب"
+                    : me?.org.license_active
+                    ? "مجوز مادام‌العمر نرم‌افزار فعال · عضویت ماهانه غیرفعال"
+                    : me?.org.plan_label || me?.org.plan || "—") +
                   " · نقش " +
-                  (me?.role || "—") +
-                  (typeof me?.org.days_remaining === "number"
-                    ? ` · ${me.org.days_remaining.toLocaleString("fa-IR")} روز باقی‌مانده`
-                    : "")}
+                  (me?.role || "—")}
               </p>
             </div>
            

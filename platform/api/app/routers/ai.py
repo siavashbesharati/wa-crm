@@ -7,7 +7,10 @@ from app.database import get_db
 from app.deps import AuthContext, get_auth, require_roles
 from app.models import AiPolicy, KnowledgeDoc, Lead, MemberRole, Message, OrgCoachProfile, CoachMessage
 from app.schemas import (
+    AiModelsIn,
     AiPolicyIn,
+    AiProviderTestIn,
+    AiUserPlaygroundIn,
     KnowledgeIn,
     OrgAiCredentialIn,
     SuggestIn,
@@ -19,13 +22,16 @@ from app.schemas import (
 )
 from app.services.ai_reply import (
     PROVIDERS,
+    _policy_provider_mode,
     generate_reply,
     get_org_ai_settings,
     get_platform_ai_settings,
     llm_is_configured,
+    org_platform_infra_allowed,
+    playground_reply,
     retrieve_knowledge,
 )
-from app.services.wa_crypto import encrypt_text
+from app.services.wa_crypto import decrypt_text, encrypt_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
     normalize_group_keywords,
@@ -58,6 +64,43 @@ def _policy_out(policy: AiPolicy, *, plan_allows_auto: bool = True, plan_allows_
     }
 
 
+def _get_or_create_policy(db: Session, org_id: str) -> AiPolicy:
+    policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
+    if not policy:
+        policy = AiPolicy(org_id=org_id)
+        db.add(policy)
+        db.commit()
+        db.refresh(policy)
+        return policy
+    settings_dict = policy.llm_settings if isinstance(policy.llm_settings, dict) else {}
+    legacy_prompt = str(settings_dict.get("system_prompt") or "").strip()
+    if legacy_prompt and not (policy.system_prompt or "").strip():
+        policy.system_prompt = legacy_prompt
+        cleaned = {k: v for k, v in settings_dict.items() if k != "system_prompt"}
+        policy.llm_settings = cleaned
+        db.add(policy)
+        db.commit()
+        db.refresh(policy)
+    return policy
+
+
+def _stored_provider_key(policy: AiPolicy | None, provider: str) -> str:
+    if policy is None:
+        return ""
+    enc = (
+        policy.llm_gemini_api_key_enc
+        if provider == "gemini"
+        else policy.llm_api_key_enc
+    )
+    enc = (enc or "").strip()
+    if not enc:
+        return ""
+    try:
+        return decrypt_text(enc, strict=True).strip()
+    except ValueError:
+        return ""
+
+
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 
@@ -80,12 +123,7 @@ def taxonomy(_: AuthContext = Depends(get_auth)):
 def get_policy(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     from app.plans import plan_limits
 
-    policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
-    if not policy:
-        policy = AiPolicy(org_id=auth.org.id)
-        db.add(policy)
-        db.commit()
-        db.refresh(policy)
+    policy = _get_or_create_policy(db, auth.org.id)
     limits = plan_limits(auth.org.plan, db=db)
     return _policy_out(
         policy,
@@ -94,14 +132,91 @@ def get_policy(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_
     )
 
 
-def _org_ai_credentials_out(db: Session, org_id: str, policy: AiPolicy | None) -> dict:
-    from app.services import openai_compat
+def _org_ai_credentials_out(
+    db: Session, org_id: str, policy: AiPolicy | None, user_id: str | None = None
+) -> dict:
+    from app.services import membership_billing, openai_compat
 
     platform = get_platform_ai_settings(db)
+    mode = _policy_provider_mode(policy)
     settings = get_org_ai_settings(db, org_id, policy=policy, platform=platform)
-    provider = str(settings.get("provider") or "openai_compatible")
+    server_configured = llm_is_configured({**platform, "ai_mode": "server"})
+    billing = membership_billing.web_billing_status(
+        db, org_id=org_id, user_id=user_id
+    )
+    mem = billing.get("membership") or {}
+    trial_info = billing.get("trial") or {}
+    trial_state = trial_info.get("trial") or {}
+    web_ent = billing.get("web_entitlements") or {}
+    web_ai = web_ent.get("ai_server") or {}
+    base = {
+        "mode": mode,
+        "provider_mode": mode,
+        "server_configured": server_configured,
+        "byok_configured": llm_is_configured(settings) if mode == "byok" else False,
+        "presets": openai_compat.PROVIDER_PRESETS,
+        "system_prompt": str(getattr(policy, "system_prompt", "") or ""),
+        "membership_active": bool(mem.get("active")),
+        "membership_status": str(mem.get("status") or "none"),
+        "membership_period_end": mem.get("period_end"),
+        "trial_active": bool(trial_state.get("active")),
+        "trial_status": str(trial_state.get("status") or "none"),
+        "trial_eligible": bool(trial_info.get("eligible")),
+        "trial_can_start": bool(trial_info.get("can_start")),
+        "trial_started_at": trial_state.get("started_at"),
+        "trial_ends_at": trial_state.get("ends_at"),
+        "trial_remaining_seconds": int(trial_state.get("remaining_seconds") or 0),
+        "trial_quota_limit": int(trial_state.get("quota_limit") or 0),
+        "trial_quota_used": int(trial_state.get("quota_used") or 0),
+        "trial_quota_remaining": int(trial_state.get("quota_remaining") or 0),
+        "ai_monthly_quota": int(web_ai.get("quota_limit") or 0),
+        "ai_monthly_used": int(web_ai.get("quota_used") or 0),
+        "ai_monthly_remaining": int(web_ai.get("quota_remaining") or 0),
+        "server_ai_active": bool(web_ai.get("active")),
+        "server_ai_source": str(web_ai.get("source") or "none"),
+        "ai_byok_enabled": True,
+    }
+    if mode == "server":
+        raw = policy.llm_settings if isinstance(getattr(policy, "llm_settings", None), dict) else {}
+        return {
+            **base,
+            "saved_byok": {
+                "provider": str(raw.get("provider") or "openai_compatible"),
+                "base_url": str(raw.get("base_url") or ""),
+                "model": str(raw.get("model") or ""),
+                "gemini_model": str(raw.get("gemini_model") or ""),
+                "temperature": raw.get("temperature", 0.4),
+                "max_tokens": raw.get("max_tokens", 2048),
+                "top_p": raw.get("top_p", 1.0),
+                "reasoning_effort": str(raw.get("reasoning_effort") or ""),
+                "has_api_key": bool((getattr(policy, "llm_api_key_enc", "") or "").strip()),
+                "has_gemini_api_key": bool(
+                    (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
+                ),
+            },
+            "provider": "openai_compatible",
+            "base_url": "",
+            "model": "",
+            "gemini_model": "",
+            "temperature": 0.4,
+            "max_tokens": 2048,
+            "top_p": 1.0,
+            "reasoning_effort": "",
+            "has_api_key": bool((getattr(policy, "llm_api_key_enc", "") or "").strip()),
+            "has_gemini_api_key": bool(
+                (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
+            ),
+            "has_custom_settings": False,
+            "has_custom_api_key": False,
+            "has_custom_gemini_api_key": False,
+            "platform_api_key_configured": bool((platform.get("api_key") or "").strip()),
+            "platform_gemini_key_configured": bool(
+                (platform.get("gemini_api_key") or "").strip()
+            ),
+        }
     return {
-        "provider": provider,
+        **base,
+        "provider": str(settings.get("provider") or "openai_compatible"),
         "base_url": str(settings.get("base_url") or ""),
         "model": str(settings.get("model") or ""),
         "gemini_model": str(settings.get("gemini_model") or ""),
@@ -109,17 +224,17 @@ def _org_ai_credentials_out(db: Session, org_id: str, policy: AiPolicy | None) -
         "max_tokens": settings.get("max_tokens", 2048),
         "top_p": settings.get("top_p", 1.0),
         "reasoning_effort": str(settings.get("reasoning_effort") or ""),
-        "system_prompt": str(settings.get("system_prompt") or ""),
+        "has_api_key": bool((getattr(policy, "llm_api_key_enc", "") or "").strip()),
+        "has_gemini_api_key": bool(
+            (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
+        ),
         "has_custom_settings": bool(getattr(policy, "llm_settings", None) or {}),
         "has_custom_api_key": bool(getattr(policy, "llm_api_key_enc", "") or ""),
         "has_custom_gemini_api_key": bool(
             getattr(policy, "llm_gemini_api_key_enc", "") or ""
         ),
-        "platform_api_key_configured": bool((platform.get("api_key") or "").strip()),
-        "platform_gemini_key_configured": bool(
-            (platform.get("gemini_api_key") or "").strip()
-        ),
-        "presets": openai_compat.PROVIDER_PRESETS,
+        "platform_api_key_configured": False,
+        "platform_gemini_key_configured": False,
     }
 
 
@@ -128,8 +243,8 @@ def get_ai_credentials(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
-    return _org_ai_credentials_out(db, auth.org.id, policy)
+    policy = _get_or_create_policy(db, auth.org.id)
+    return _org_ai_credentials_out(db, auth.org.id, policy, auth.user.id)
 
 
 @router.put("/credentials")
@@ -138,57 +253,268 @@ def put_ai_credentials(
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
-    policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
-    if not policy:
-        policy = AiPolicy(org_id=auth.org.id)
+    policy = _get_or_create_policy(db, auth.org.id)
 
     if body.reset_platform_defaults:
+        policy.provider_mode = "server"
         policy.llm_settings = {}
         policy.llm_api_key_enc = ""
         policy.llm_gemini_api_key_enc = ""
     else:
         if body.provider is not None and body.provider not in PROVIDERS:
             raise HTTPException(status_code=400, detail="ارائه‌دهنده AI نامعتبر است")
-        for key in (
-            "provider",
-            "base_url",
-            "model",
-            "temperature",
-            "max_tokens",
-            "top_p",
-            "reasoning_effort",
-            "gemini_model",
-            "system_prompt",
-        ):
-            value = getattr(body, key)
-            if value is not None:
-                if key == "base_url":
-                    value = value.strip().rstrip("/")
-                elif key in ("model", "gemini_model", "reasoning_effort"):
-                    value = value.strip()
-                policy.llm_settings = {**(policy.llm_settings or {}), key: value}
 
-        api_key = (body.api_key or "").strip()
-        gemini_api_key = (body.gemini_api_key or "").strip()
-        if body.clear_api_key and api_key:
-            raise HTTPException(status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست")
-        if body.clear_gemini_api_key and gemini_api_key:
-            raise HTTPException(
-                status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست"
+        requested_mode = (body.mode or "").strip().lower() if body.mode is not None else None
+        if requested_mode is not None and requested_mode not in ("server", "byok"):
+            raise HTTPException(status_code=400, detail="حالت ارائه‌دهنده نامعتبر است")
+        connection_fields_sent = any(
+            v is not None
+            for v in (
+                body.provider,
+                body.base_url,
+                body.model,
+                body.api_key,
+                body.gemini_api_key,
+                body.gemini_model,
+                body.temperature,
+                body.max_tokens,
+                body.top_p,
+                body.reasoning_effort,
+                body.clear_api_key,
+                body.clear_gemini_api_key,
             )
-        if body.clear_api_key:
-            policy.llm_api_key_enc = ""
-        elif api_key:
-            policy.llm_api_key_enc = encrypt_text(api_key)
-        if body.clear_gemini_api_key:
-            policy.llm_gemini_api_key_enc = ""
-        elif gemini_api_key:
-            policy.llm_gemini_api_key_enc = encrypt_text(gemini_api_key)
+        )
+        mode = requested_mode or ("byok" if connection_fields_sent else _policy_provider_mode(policy))
+        policy.provider_mode = mode
+
+        # Assistant prompt is intentionally stored on AiPolicy, never in provider settings.
+        if body.system_prompt is not None:
+            policy.system_prompt = body.system_prompt.strip()
+
+        if mode == "byok":
+            from app.services import openai_compat
+
+            updates: dict = {}
+            for key in (
+                "provider",
+                "base_url",
+                "model",
+                "temperature",
+                "max_tokens",
+                "top_p",
+                "reasoning_effort",
+                "gemini_model",
+            ):
+                value = getattr(body, key)
+                if value is None:
+                    continue
+                if key == "base_url":
+                    value = openai_compat.validate_base_url(str(value), resolve_dns=False)
+                elif key in ("model", "gemini_model", "reasoning_effort"):
+                    value = str(value).strip()
+                updates[key] = value
+            if updates:
+                policy.llm_settings = {**(policy.llm_settings or {}), **updates}
+
+            api_key = (body.api_key or "").strip()
+            gemini_api_key = (body.gemini_api_key or "").strip()
+            if body.clear_api_key and api_key:
+                raise HTTPException(status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست")
+            if body.clear_gemini_api_key and gemini_api_key:
+                raise HTTPException(
+                    status_code=400, detail="کلید جدید و حذف کلید هم‌زمان مجاز نیست"
+                )
+            if body.clear_api_key:
+                policy.llm_api_key_enc = ""
+            elif api_key:
+                policy.llm_api_key_enc = encrypt_text(api_key)
+            if body.clear_gemini_api_key:
+                policy.llm_gemini_api_key_enc = ""
+            elif gemini_api_key:
+                policy.llm_gemini_api_key_enc = encrypt_text(gemini_api_key)
+
+            cfg = get_org_ai_settings(db, auth.org.id, policy=policy)
+            provider = str(cfg.get("provider") or "openai_compatible")
+            if provider == "gemini":
+                if not (cfg.get("gemini_api_key") or "").strip():
+                    raise HTTPException(status_code=400, detail="کلید Gemini را وارد کنید")
+            else:
+                if not (cfg.get("base_url") or "").strip():
+                    raise HTTPException(status_code=400, detail="Base URL را وارد کنید")
+                if not (cfg.get("model") or "").strip():
+                    raise HTTPException(status_code=400, detail="نام مدل را وارد کنید")
+                if not (cfg.get("api_key") or "").strip():
+                    raise HTTPException(status_code=400, detail="API Key را وارد کنید")
 
     db.add(policy)
     db.commit()
     db.refresh(policy)
-    return {"ok": True, **_org_ai_credentials_out(db, auth.org.id, policy)}
+    return {"ok": True, **_org_ai_credentials_out(db, auth.org.id, policy, auth.user.id)}
+
+
+@router.post("/credentials/test")
+def test_ai_provider(
+    body: AiProviderTestIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    import time
+
+    from app.services import gemini, openai_compat
+
+    policy = _get_or_create_policy(db, auth.org.id)
+    mode = (body.mode or _policy_provider_mode(policy) or "server").strip().lower()
+    if mode == "server":
+        platform = get_platform_ai_settings(db)
+        configured = llm_is_configured({**platform, "ai_mode": "server"})
+        return {
+            "ok": configured,
+            "mode": "server",
+            "configured": configured,
+            "error": "" if configured else "Server AI در حال حاضر در دسترس یا وارد نشده است",
+        }
+    if mode != "byok":
+        raise HTTPException(status_code=400, detail="حالت ارائه‌دهنده نامعتبر است")
+
+    cfg = get_org_ai_settings(db, auth.org.id, policy=policy)
+    provider = (body.provider or cfg.get("provider") or "openai_compatible").strip().lower()
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=400, detail="ارائه‌دهنده AI نامعتبر است")
+    started = time.perf_counter()
+    try:
+        if provider == "gemini":
+            key = (body.gemini_api_key or "").strip() or (
+                decrypt_text((policy.llm_gemini_api_key_enc or "").strip(), strict=True).strip()
+                if (policy.llm_gemini_api_key_enc or "").strip()
+                else ""
+            )
+            model = (body.gemini_model or cfg.get("gemini_model") or gemini.DEFAULT_MODEL).strip()
+            if not key:
+                raise HTTPException(status_code=400, detail="کلید Gemini را وارد کنید")
+            gemini.generate_text(
+                api_key=key,
+                model=model,
+                system_prompt="",
+                user_prompt="سلام",
+                temperature=0.0,
+                max_output_tokens=32,
+            )
+        else:
+            base_url = openai_compat.validate_base_url(
+                (body.base_url or cfg.get("base_url") or "").strip(), resolve_dns=True
+            )
+            key = (body.api_key or "").strip() or _stored_provider_key(policy, "openai_compatible")
+            model = (body.model or cfg.get("model") or "").strip()
+            if not key:
+                raise HTTPException(status_code=400, detail="API Key را وارد کنید")
+            if not model:
+                raise HTTPException(status_code=400, detail="نام مدل را وارد کنید")
+            openai_compat.chat_completion(
+                api_key=key,
+                base_url=base_url,
+                model=model,
+                system_prompt="",
+                user_prompt="سلام",
+                temperature=0.0,
+                max_tokens=32,
+                timeout=20.0,
+            )
+        return {
+            "ok": True,
+            "mode": "byok",
+            "provider": provider,
+            "model": model,
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "error": "",
+        }
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return {"ok": False, "mode": "byok", "provider": provider, "error": detail[:300]}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "mode": "byok",
+            "provider": provider,
+            "error": f"تست اتصال ناموفق بود ({type(exc).__name__})",
+        }
+
+
+@router.post("/credentials/models")
+def list_provider_models(
+    body: AiModelsIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services import openai_compat
+
+    policy = _get_or_create_policy(db, auth.org.id)
+    provider = (body.provider or "openai_compatible").strip().lower()
+    if provider == "gemini":
+        return {"ok": True, "models": [], "message": "نام مدل Gemini را دستی وارد کنید"}
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=400, detail="ارائه‌دهنده AI نامعتبر است")
+    try:
+        base_url = openai_compat.validate_base_url(body.base_url, resolve_dns=True)
+        key = (body.api_key or "").strip() or _stored_provider_key(policy, "openai_compatible")
+        if not key:
+            raise HTTPException(status_code=400, detail="API Key را وارد کنید")
+        models = openai_compat.list_models(api_key=key, base_url=base_url, timeout=20.0)
+        return {"ok": True, "models": models[:200], "message": ""}
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return {"ok": False, "models": [], "message": detail[:300]}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "models": [],
+            "message": f"دریافت فهرست مدل‌ها ناموفق بود ({type(exc).__name__})",
+        }
+
+
+@router.post("/playground")
+def user_ai_playground(
+    body: AiUserPlaygroundIn,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    import time
+
+    started = time.perf_counter()
+    try:
+        result = playground_reply(
+            db,
+            message=body.message.strip(),
+            org_id=auth.org.id,
+            lead_id=(body.lead_id or "").strip() or None,
+            lead_name=(body.lead_name or "").strip() or "مشتری تست",
+            lead_stage=(body.lead_stage or "").strip() or "جدید",
+            system_prompt_override=(body.system_prompt_override or "").strip() or None,
+            agent_role_override=(body.agent_role_override or "").strip() or None,
+            temperature=float(body.temperature),
+            phone=getattr(auth.user, "phone", None),
+        )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        raise HTTPException(status_code=exc.status_code, detail=detail[:300]) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:300]) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502, detail=f"خطا در اجرای Playground ({type(exc).__name__})"
+        ) from exc
+    return {
+        "ok": True,
+        "reply": result.get("reply") or "",
+        "confidence": result.get("confidence") or 0,
+        "sources": result.get("sources") or [],
+        "provider": result.get("provider") or "",
+        "model": result.get("model") or "",
+        "ai_mode": result.get("ai_mode") or "server",
+        "billing_scope": result.get("billing_scope") or "platform",
+        "knowledge_hits": int(result.get("knowledge_hits") or 0),
+        "history_messages": int(result.get("history_messages") or 0),
+        "elapsed_ms": int((time.perf_counter() - started) * 1000),
+    }
 
 
 @router.put("/policy")
@@ -220,6 +546,7 @@ def put_policy(
     policy.hours_start = body.hours_start
     policy.hours_end = body.hours_end
     policy.agent_role = (body.agent_role or "").strip()
+    policy.system_prompt = (body.system_prompt or "").strip()
     policy.fallback_message = (body.fallback_message or "").strip()
     policy.auto_apply_stage = bool(body.auto_apply_stage)
     policy.pause_bot_on_escalate = bool(body.pause_bot_on_escalate)
@@ -278,7 +605,7 @@ def _knowledge_detail(db: Session, *, org_id: str, doc: KnowledgeDoc) -> dict:
         .all()
     )
     content = "\n\n".join((c.content or "").strip() for c in chunks if (c.content or "").strip())
-    pinecone_on = pinecone_kb.is_configured(db)
+    pinecone_on = pinecone_kb.is_configured(db) and org_platform_infra_allowed(db, org_id)
     pinecone_map: dict = {}
     if pinecone_on and chunks:
         pinecone_map = pinecone_kb.fetch_chunk_status(
@@ -352,7 +679,7 @@ def upload_knowledge(
     db.commit()
 
     pinecone_ok = False
-    if pinecone_kb.is_configured(db):
+    if pinecone_kb.is_configured(db) and org_platform_infra_allowed(db, auth.org.id):
         try:
             pinecone_kb.upsert_doc_from_db(db, org_id=auth.org.id, doc_id=doc.id)
             pinecone_ok = True
@@ -412,7 +739,7 @@ def update_knowledge(
     db.refresh(doc)
 
     pinecone_ok = False
-    if pinecone_kb.is_configured(db):
+    if pinecone_kb.is_configured(db) and org_platform_infra_allowed(db, auth.org.id):
         try:
             pinecone_kb.upsert_doc_from_db(db, org_id=auth.org.id, doc_id=doc.id)
             pinecone_ok = True
@@ -463,12 +790,7 @@ retrieve = retrieve_knowledge
 
 @router.post("/suggest", response_model=SuggestOut)
 def suggest(body: SuggestIn, auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
-    from app.plans import plan_limits
     from app.services.ai_events import record_ai_event
-
-    limits = plan_limits(auth.org.plan, db=db)
-    if not limits.get("ai_suggest", True):
-        raise HTTPException(status_code=402, detail="پلن شما پیشنهاد AI ندارد")
 
     lead = db.query(Lead).filter(Lead.id == body.lead_id, Lead.org_id == auth.org.id).first()
     if not lead:

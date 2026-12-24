@@ -70,12 +70,27 @@ def _empty() -> dict[str, Any]:
         "detail": "",
         "phone": "",
         "plan": "",
-        "perpetual": False,
+        "perpetual": True,
         "expires_at": None,
         "install_id": "",
         "checked_at": 0,
         "unreachable_since": 0,
         "last_error": "",
+        "software": False,
+        "membership_active": False,
+        "membership_status": "none",
+        "membership_started_at": None,
+        "membership_period_start": None,
+        "membership_period_end": None,
+        "membership_days_remaining": 0,
+        "ai_quota_limit": 0,
+        "ai_quota_used": 0,
+        "ai_quota_remaining": 0,
+        "vpn": False,
+        "support": False,
+        "updates": False,
+        "courses": False,
+        "byok": True,
     }
 
 
@@ -115,10 +130,14 @@ def _save(db: Session, value: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply_plan(db: Session, plan: str) -> str:
-    """Adopt the tier the router answered with; the build no longer picks one for the customer."""
+    """Adopt the software product name reported by the router (membership is stored separately)."""
     wanted = (plan or "").strip()
     if not wanted or not plan_exists(wanted, db=db):
         return ""
+    from app.plans import SOFTWARE_PRODUCT
+
+    if wanted == "membership_monthly":
+        wanted = SOFTWARE_PRODUCT
     org = db.query(Organization).order_by(Organization.created_at.asc()).first()
     if org is None or org.plan == wanted:
         return ""
@@ -141,18 +160,35 @@ def _mark_unreachable(db: Session, held: dict[str, Any], detail: str) -> dict[st
 
 
 def _accept(db: Session, out: dict[str, Any], held: dict[str, Any]) -> dict[str, Any]:
+    mem = out.get("membership") if isinstance(out.get("membership"), dict) else {}
+    ent = out.get("entitlements") if isinstance(out.get("entitlements"), dict) else {}
     value = {
         "valid": bool(out.get("valid")),
         "reason": str(out.get("reason") or ""),
         "detail": str(out.get("detail") or ""),
         "phone": str(out.get("phone") or held.get("phone") or ""),
         "plan": str(out.get("plan") or ""),
-        "perpetual": bool(out.get("perpetual")),
-        "expires_at": out.get("expires_at"),
+        "perpetual": True,
+        "expires_at": None,
         "install_id": str(out.get("install_id") or ""),
         "checked_at": int(time.time()),
         "unreachable_since": 0,
         "last_error": "",
+        "software": bool(out.get("software", out.get("valid"))),
+        "membership_active": bool(out.get("membership_active", mem.get("active"))),
+        "membership_status": str(out.get("membership_status") or mem.get("status") or "none"),
+        "membership_started_at": out.get("membership_started_at", mem.get("started_at")),
+        "membership_period_start": out.get("membership_period_start", mem.get("period_start")),
+        "membership_period_end": out.get("membership_period_end", mem.get("period_end")),
+        "membership_days_remaining": int(out.get("membership_days_remaining", mem.get("days_remaining")) or 0),
+        "ai_quota_limit": int(out.get("ai_quota_limit", mem.get("quota_limit")) or 0),
+        "ai_quota_used": int(out.get("ai_quota_used", mem.get("quota_used")) or 0),
+        "ai_quota_remaining": int(out.get("ai_quota_remaining", mem.get("quota_remaining")) or 0),
+        "vpn": bool(out.get("vpn", ent.get("vpn"))),
+        "support": bool(out.get("support", ent.get("support"))),
+        "updates": bool(out.get("updates", ent.get("updates"))),
+        "courses": bool(out.get("courses", ent.get("courses"))),
+        "byok": True,
     }
     logger.info("entitlement answer: %s (%s)", "allowed" if value["valid"] else "refused", value["reason"])
     apply_plan(db, value["plan"])

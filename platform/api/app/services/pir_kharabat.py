@@ -458,7 +458,15 @@ def run_coach_turn(
 
     platform = get_org_ai_settings(db, org.id)
     try:
-        result = generate_llm_text(platform, system_prompt=system, user_prompt=user_prompt, temperature=0.5)
+        result = generate_llm_text(
+            platform,
+            system_prompt=system,
+            user_prompt=user_prompt,
+            temperature=0.5,
+            db=db,
+            org_id=org.id,
+            source="coach",
+        )
         reply = (result.get("reply") or "").strip()
         provider = str(result.get("provider") or "")
         model = str(result.get("model") or "")

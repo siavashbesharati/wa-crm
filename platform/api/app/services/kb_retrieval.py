@@ -176,7 +176,9 @@ def search(
     if not any(qv):
         return [], {"skipped": "empty_query"}
 
-    if pinecone_kb.is_configured(db):
+    from app.services.ai_reply import org_platform_infra_allowed
+
+    if pinecone_kb.is_configured(db) and org_platform_infra_allowed(db, org_id):
         try:
             hits = pinecone_kb.search(org_id=org_id, query=query, k=k, db=db)
             out = [

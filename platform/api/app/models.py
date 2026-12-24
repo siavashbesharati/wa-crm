@@ -105,8 +105,9 @@ class Payment(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    purpose: Mapped[str] = mapped_column(String(40), default="onboarding")  # onboarding|renew|upgrade
-    plan: Mapped[str] = mapped_column(String(40), default="starter")
+    purpose: Mapped[str] = mapped_column(String(40), default="onboarding")  # software|membership|legacy
+    plan: Mapped[str] = mapped_column(String(40), default="starter")  # product id
+    product_type: Mapped[str] = mapped_column(String(20), default="")  # software|membership|legacy
     amount_irr: Mapped[int] = mapped_column(Integer, default=0)
     provider: Mapped[str] = mapped_column(String(40), default="mock")  # mock|zibal
     track_id: Mapped[str] = mapped_column(String(80), default="", index=True)
@@ -203,8 +204,20 @@ class PricingPlan(Base):
     price_label: Mapped[str] = mapped_column(String(200), default="")
     max_seats: Mapped[int] = mapped_column(Integer, default=1)
     max_channel_accounts: Mapped[int] = mapped_column(Integer, default=9999)
+    product_type: Mapped[str] = mapped_column(String(20), default="legacy")  # software|membership|legacy
+    duration_days: Mapped[int] = mapped_column(Integer, default=0)  # 0 = one-time / perpetual
+    ai_monthly_quota: Mapped[int] = mapped_column(Integer, default=0)
+    vpn_included: Mapped[bool] = mapped_column(Boolean, default=False)
+    support_included: Mapped[bool] = mapped_column(Boolean, default=False)
+    updates_included: Mapped[bool] = mapped_column(Boolean, default=False)
+    courses_included: Mapped[bool] = mapped_column(Boolean, default=False)
     ai_suggest: Mapped[bool] = mapped_column(Boolean, default=True)
     ai_auto_send: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_server_daily_limit: Mapped[int] = mapped_column(Integer, default=0)
+    ai_byok_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    trial_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    trial_hours: Mapped[int] = mapped_column(Integer, default=24)
+    trial_ai_quota: Mapped[int] = mapped_column(Integer, default=0)
     message_retention_days: Mapped[int] = mapped_column(Integer, default=30)
     features: Mapped[list] = mapped_column(JSON, default=list)  # marketing / allowed items
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
@@ -294,7 +307,10 @@ class Licence(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     holder: Mapped[str] = mapped_column(String(120), default="")
-    plan: Mapped[str] = mapped_column(String(40), default="scale")
+    plan: Mapped[str] = mapped_column(String(40), default="software_lifetime")
+    org_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    payment_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    purchased_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active | revoked
     # None = perpetual, so a one-time sale needs no renewal at all
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -307,6 +323,69 @@ class Licence(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CustomerMembership(Base):
+    """Optional monthly membership independent from the lifetime software licence."""
+
+    __tablename__ = "customer_memberships"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    phone: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    holder: Mapped[str] = mapped_column(String(120), default="")
+    org_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active|expired|cancelled
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    current_period_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class MembershipPeriod(Base):
+    """One 30-day quota/entitlement period. Renewals append rows; quota reset is per period."""
+
+    __tablename__ = "membership_periods"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    membership_id: Mapped[str] = mapped_column(
+        ForeignKey("customer_memberships.id"), index=True
+    )
+    phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    period_start: Mapped[datetime] = mapped_column(DateTime, index=True)
+    period_end: Mapped[datetime] = mapped_column(DateTime, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # scheduled|active|completed|cancelled
+    payment_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CustomerTrial(Base):
+    """One-time 24-hour monthly-service trial; server UTC window, never a licence or paid period."""
+
+    __tablename__ = "customer_trials"
+    __table_args__ = (
+        UniqueConstraint("phone", name="uq_customer_trial_phone"),
+        UniqueConstraint("user_id", name="uq_customer_trial_user"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active|expired|converted
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    quota_limit: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(40), default="web")
+    start_ip: Mapped[str] = mapped_column(String(64), default="")
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    converted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    converted_membership_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    converted_period_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
 class ChannelAccount(Base):
@@ -666,12 +745,35 @@ class AiPolicy(Base):
     system_prompt: Mapped[str] = mapped_column(Text, default="")
     # Empty = inherit platform ai_defaults.fallback_message
     fallback_message: Mapped[str] = mapped_column(Text, default="")
-    # Encrypted per-organization LLM API key; empty = inherit platform key.
+    # server = platform-controlled LLM; byok = organization-owned provider credentials.
+    provider_mode: Mapped[str] = mapped_column(String(20), default="")
+    # Encrypted per-organization LLM API key; used only in BYOK mode.
     llm_api_key_enc: Mapped[str] = mapped_column(Text, default="")
     llm_gemini_api_key_enc: Mapped[str] = mapped_column(Text, default="")
     llm_settings: Mapped[dict] = mapped_column(JSON, default=dict)
     auto_apply_stage: Mapped[bool] = mapped_column(Boolean, default=False)
     pause_bot_on_escalate: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AiUsageEvent(Base):
+    """Separates platform-billed Server AI usage from customer-billed BYOK usage."""
+
+    __tablename__ = "ai_usage_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    membership_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    trial_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="server", index=True)
+    billing_scope: Mapped[str] = mapped_column(String(20), default="platform", index=True)
+    source: Mapped[str] = mapped_column(String(60), default="", index=True)
+    provider: Mapped[str] = mapped_column(String(60), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    success: Mapped[bool] = mapped_column(Boolean, default=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 class OrgCoachProfile(Base):

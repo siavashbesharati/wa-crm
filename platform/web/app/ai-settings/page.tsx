@@ -33,6 +33,7 @@ type Policy = {
 };
 
 type AiCredentials = {
+  mode: "server" | "byok";
   provider: "openai_compatible" | "gemini";
   base_url: string;
   model: string;
@@ -42,11 +43,35 @@ type AiCredentials = {
   top_p: number;
   reasoning_effort: string;
   system_prompt: string;
+  server_configured?: boolean;
+  byok_configured?: boolean;
+  has_api_key: boolean;
+  has_gemini_api_key: boolean;
   has_custom_settings: boolean;
   has_custom_api_key: boolean;
   has_custom_gemini_api_key: boolean;
   platform_api_key_configured: boolean;
   platform_gemini_key_configured: boolean;
+  saved_byok?: Partial<AiCredentials>;
+  membership_active?: boolean;
+  membership_status?: string;
+  membership_period_end?: string | null;
+  trial_active?: boolean;
+  trial_status?: string;
+  trial_eligible?: boolean;
+  trial_can_start?: boolean;
+  trial_started_at?: string | null;
+  trial_ends_at?: string | null;
+  trial_remaining_seconds?: number;
+  trial_quota_limit?: number;
+  trial_quota_used?: number;
+  trial_quota_remaining?: number;
+  server_ai_active?: boolean;
+  server_ai_source?: string;
+  ai_monthly_quota?: number;
+  ai_monthly_used?: number;
+  ai_monthly_remaining?: number;
+  ai_byok_enabled?: boolean;
   presets: Record<string, { label: string; base_url: string; model: string }>;
 };
 
@@ -74,6 +99,11 @@ export default function AiSettingsPage() {
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
   const [keywordsText, setKeywordsText] = useState("");
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [modelsMessage, setModelsMessage] = useState("");
+  const [testResult, setTestResult] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [loading, setLoading] = useState(true);
   const { busy, run } = useMutation();
   const toast = useToast();
@@ -138,6 +168,7 @@ export default function AiSettingsPage() {
   async function saveAiSettings() {
     if (!credentials) return;
     const body = {
+      mode: credentials.mode,
       provider: credentials.provider,
       base_url: credentials.base_url,
       model: credentials.model,
@@ -146,7 +177,6 @@ export default function AiSettingsPage() {
       max_tokens: credentials.max_tokens,
       top_p: credentials.top_p,
       reasoning_effort: credentials.reasoning_effort,
-      system_prompt: credentials.system_prompt,
       api_key: apiKeyDraft.trim() || undefined,
       gemini_api_key: geminiKeyDraft.trim() || undefined
     };
@@ -162,6 +192,7 @@ export default function AiSettingsPage() {
     setCredentials(saved);
     setApiKeyDraft("");
     setGeminiKeyDraft("");
+    setTestResult("");
   }
 
   async function clearCurrentProviderKey() {
@@ -197,6 +228,113 @@ export default function AiSettingsPage() {
     setCredentials(saved);
     setApiKeyDraft("");
     setGeminiKeyDraft("");
+  }
+
+  async function switchProviderMode(next: "server" | "byok") {
+    if (!credentials) return;
+    if (next === "server") {
+      const saved = await run(
+        () =>
+          api<AiCredentials>("/ai/credentials", {
+            method: "PUT",
+            body: JSON.stringify({ mode: "server" })
+          }),
+        { success: "حالت Server AI فعال شد" }
+      );
+      if (!saved) return;
+      setCredentials(saved);
+      setTestResult("");
+      setModelOptions([]);
+      return;
+    }
+    const saved = credentials.saved_byok || {};
+    setCredentials({
+      ...credentials,
+      mode: "byok",
+      provider: saved.provider || credentials.provider || "openai_compatible",
+      base_url: saved.base_url || credentials.base_url || "",
+      model: saved.model || credentials.model || "",
+      gemini_model: saved.gemini_model || credentials.gemini_model || "gemini-2.0-flash",
+      temperature: saved.temperature ?? credentials.temperature ?? 0.4,
+      max_tokens: saved.max_tokens ?? credentials.max_tokens ?? 2048,
+      top_p: saved.top_p ?? credentials.top_p ?? 1.0,
+      reasoning_effort: saved.reasoning_effort || credentials.reasoning_effort || "",
+      has_api_key: saved.has_api_key ?? credentials.has_api_key,
+      has_gemini_api_key: saved.has_gemini_api_key ?? credentials.has_gemini_api_key
+    });
+    setTestResult("");
+  }
+
+  async function testProviderConnection() {
+    if (!credentials) return;
+    setTesting(true);
+    setTestResult("");
+    try {
+      const body =
+        credentials.mode === "server"
+          ? { mode: "server" }
+          : {
+              mode: "byok",
+              provider: credentials.provider,
+              base_url: credentials.base_url.trim(),
+              model: credentials.model.trim(),
+              gemini_model: credentials.gemini_model.trim(),
+              api_key: apiKeyDraft.trim() || undefined,
+              gemini_api_key: geminiKeyDraft.trim() || undefined
+            };
+      const result = await api<{
+        ok: boolean;
+        error?: string;
+        latency_ms?: number;
+        configured?: boolean;
+      }>("/ai/credentials/test", { method: "POST", body: JSON.stringify(body) });
+      if (result.ok) {
+        setTestResult(
+          credentials.mode === "server"
+            ? "Server AI در حال حاضر متصل است."
+            : `اتصال موفق بود${result.latency_ms ? ` — ${result.latency_ms} میلی‌ثانیه` : ""}`
+        );
+      } else {
+        setTestResult(result.error || "اتصال ناموفق بود");
+      }
+    } catch (e) {
+      setTestResult(e instanceof Error ? e.message : "تست اتصال ناموفق بود");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function fetchProviderModels() {
+    if (!credentials || credentials.provider !== "openai_compatible") return;
+    setLoadingModels(true);
+    setModelsMessage("");
+    try {
+      const result = await api<{ ok: boolean; models: string[]; message?: string }>(
+        "/ai/credentials/models",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            provider: credentials.provider,
+            base_url: credentials.base_url.trim(),
+            api_key: apiKeyDraft.trim() || undefined
+          })
+        }
+      );
+      if (!result.ok) {
+        setModelOptions([]);
+        setModelsMessage(result.message || "دریافت فهرست مدل‌ها ناموفق بود");
+      } else if (result.models.length === 0) {
+        setModelOptions([]);
+        setModelsMessage(result.message || "مدل‌ها توسط ارائه‌دهنده اعلام نشد؛ نام مدل را دستی وارد کنید");
+      } else {
+        setModelOptions(result.models);
+        setModelsMessage(`${result.models.length} مدل دریافت شد`);
+      }
+    } catch (e) {
+      setModelsMessage(e instanceof Error ? e.message : "دریافت فهرست مدل‌ها ناموفق بود");
+    } finally {
+      setLoadingModels(false);
+    }
   }
 
   function applyPreset(key: string) {
@@ -239,241 +377,342 @@ export default function AiSettingsPage() {
       ) : (
         <>
           <Card
-            title="ارائه‌دهنده و تنظیمات مدل AI"
+            title="ارائه‌دهنده هوش مصنوعی"
             help={{
-              title: "تنظیمات اختصاصی AI",
-              body: "این تنظیمات فقط برای کسب‌وکار شما اعمال می‌شوند. اگر بازنشانی کنید، تنظیمات سوپرادمین دوباره به‌عنوان پیش‌فرض استفاده می‌شوند."
+              title: "Server AI یا BYOK",
+              body: "Server AI از زیرساخت و کلیدهای بیدار استفاده می‌کند و نیازی به Base URL، کلید یا مدل ندارد. در حالت BYOK اتصال مستقیم به ارائه‌دهنده سازگار با OpenAI با کلید خود شما انجام می‌شود. تغییر حالت، تنظیمات دستیار و دانش سازمانی را تغییر نمی‌دهد."
             }}
           >
             {credentials ? (
               <div className="ai-settings-stack">
-                <p className="hint" style={{ margin: 0 }}>
-                  {credentials.provider === "gemini"
-                    ? credentials.has_custom_gemini_api_key
-                      ? "کلید اختصاصی Gemini این کسب‌وکار فعال است."
-                      : credentials.platform_gemini_key_configured
-                        ? "از کلید Gemini پیش‌فرض پلتفرم استفاده می‌شود."
-                        : "برای این تنظیمات کلید Gemini وارد کنید."
-                    : credentials.has_custom_api_key
-                      ? "کلید اختصاصی OpenAI-compatible این کسب‌وکار فعال است."
-                      : credentials.platform_api_key_configured
-                        ? "از کلید OpenAI-compatible پیش‌فرض پلتفرم استفاده می‌شود."
-                        : "برای این تنظیمات کلید OpenAI-compatible وارد کنید."}
-                </p>
-                <p className="hint" style={{ margin: 0 }}>
-                  کلیدها در پایگاه داده رمزنگاری می‌شوند و مقدار ذخیره‌شده هرگز نمایش داده نمی‌شود.
-                </p>
-
-                <label className="full">
-                  ارائه‌دهنده
-                  <SearchSelect
-                    value={credentials.provider}
-                    onChange={(value) =>
-                      setCredentials({
-                        ...credentials,
-                        provider: value === "gemini" ? "gemini" : "openai_compatible"
-                      })
-                    }
-                    ariaLabel="ارائه‌دهنده AI"
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Button
+                    variant={credentials.mode === "server" ? "primary" : "secondary"}
+                    onClick={() => void switchProviderMode("server")}
                   >
-                    <option value="openai_compatible">
-                      OpenAI-compatible (Groq / OpenAI / xAI / …)
-                    </option>
-                    <option value="gemini">Google Gemini</option>
-                  </SearchSelect>
-                </label>
+                    Server AI
+                  </Button>
+                  <Button
+                    variant={credentials.mode === "byok" ? "primary" : "secondary"}
+                    onClick={() => void switchProviderMode("byok")}
+                  >
+                    BYOK — کلید خودم
+                  </Button>
+                </div>
 
-                {credentials.provider === "openai_compatible" ? (
+                {credentials.mode === "server" ? (
                   <>
-                    <div className="full" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      {Object.entries(credentials.presets || {}).map(([key, preset]) => (
-                        <Button
-                          key={key}
-                          variant="secondary"
-                          onClick={() => applyPreset(key)}
-                        >
-                          پیش‌فرض {preset.label}
-                        </Button>
-                      ))}
+                    <p className="hint" style={{ margin: 0 }}>
+                      در حالت Server AI، اتصال و مدل توسط تیم بیدار مدیریت می‌شود و شما فقط
+                      تنظیمات دستیار، دانش سازمانی و رفتار پاسخ را می‌بینید.
+                    </p>
+                    <p className="hint" style={{ margin: 0 }}>
+                      وضعیت سرویس:{" "}
+                      {credentials.server_configured
+                        ? "آماده است"
+                        : "در دسترس نیست یا نیاز به ورود با شماره موبایل دارد"}
+                    </p>
+                    {credentials.membership_active ? (
+                      <p className="hint" style={{ margin: 0 }}>
+                        سهمیه Server AI این دوره عضویت:{" "}
+                        {Number(credentials.ai_monthly_used || 0).toLocaleString("fa-IR")} از{" "}
+                        {Number(credentials.ai_monthly_quota || 0).toLocaleString("fa-IR")} مکالمه
+                        {" · "}
+                        {Number(credentials.ai_monthly_remaining || 0).toLocaleString("fa-IR")}{" "}
+                        باقی‌مانده — در شروع دوره بعدی خودکار بازنشانی می‌شود.
+                      </p>
+                    ) : credentials.trial_active || credentials.server_ai_source === "trial" ? (
+                      <>
+                        <p className="hint" style={{ margin: 0 }}>
+                          دوره آزمایشی ۲۴ ساعته فعال است
+                          {credentials.trial_ends_at
+                            ? ` تا ${new Date(credentials.trial_ends_at).toLocaleString("fa-IR")}`
+                            : ""}
+                          . سهمیه Server AI آزمایشی:{" "}
+                          {Number(credentials.trial_quota_used || 0).toLocaleString("fa-IR")} از{" "}
+                          {Number(credentials.trial_quota_limit || 0).toLocaleString("fa-IR")} مکالمه
+                          {" · "}
+                          {Number(credentials.trial_quota_remaining || 0).toLocaleString("fa-IR")}{" "}
+                          باقی‌مانده.
+                        </p>
+                        {!credentials.server_ai_active ? (
+                          <p className="hint" style={{ margin: 0, color: "#b42318" }}>
+                            سهمیه Server AI دوره آزمایشی تمام شده است؛ برای ادامه عضویت ماهانه را
+                            تهیه کنید یا از BYOK استفاده کنید.
+                          </p>
+                        ) : (
+                          <p className="hint" style={{ margin: 0 }}>
+                            بعد از پایان ۲۴ ساعت، خدمات آزمایشی خودکار متوقف می‌شوند و عضویت ماهانه
+                            برای ادامه Server AI لازم است.
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="hint" style={{ margin: 0, color: "#b42318" }}>
+                        عضویت ماهانه فعال نیست؛ Server AI با عضویت فعال یا دوره آزمایشی رایگان ۲۴
+                        ساعته (در نسخه وب) در دسترس است. برای شروع دوره آزمایشی به صفحه{" "}
+                        <Link href="/billing">اشتراک</Link> بروید. می‌توانید از BYOK (کلید خودتان)
+                        بدون کسر سهمیه استفاده کنید.
+                      </p>
+                    )}
+                    <p className="hint" style={{ margin: 0 }}>
+                      BYOK همیشه در دسترس است و هیچ مکالمه‌ای از سهمیه Server AI کم نمی‌کند.
+                    </p>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <Button
+                        variant="secondary"
+                        loading={testing}
+                        onClick={() => void testProviderConnection()}
+                      >
+                        بررسی وضعیت Server AI
+                      </Button>
+                      <Link href="/ai-playground" className="btn secondary">
+                        تست در Playground
+                      </Link>
                     </div>
-                    <label className="full">
-                      Base URL
-                      <input
-                        dir="ltr"
-                        value={credentials.base_url}
-                        onChange={(e) =>
-                          setCredentials({ ...credentials, base_url: e.target.value })
-                        }
-                        placeholder="https://api.groq.com/openai/v1"
-                      />
-                    </label>
-                    <label className="full">
-                      API Key{" "}
-                      {credentials.has_custom_api_key ? (
-                        <span className="hint">(کلید اختصاصی ذخیره شده)</span>
-                      ) : null}
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        dir="ltr"
-                        value={apiKeyDraft}
-                        onChange={(e) => setApiKeyDraft(e.target.value)}
-                        placeholder="کلید جدید را وارد کنید"
-                      />
-                    </label>
-                    <label>
-                      مدل
-                      <input
-                        dir="ltr"
-                        value={credentials.model}
-                        onChange={(e) =>
-                          setCredentials({ ...credentials, model: e.target.value })
-                        }
-                        placeholder="llama-3.3-70b-versatile"
-                      />
-                    </label>
+                    {testResult ? <p className="hint">{testResult}</p> : null}
                   </>
                 ) : (
                   <>
-                    <label className="full">
-                      کلید Gemini{" "}
-                      {credentials.has_custom_gemini_api_key ? (
-                        <span className="hint">(کلید اختصاصی ذخیره شده)</span>
-                      ) : null}
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={geminiKeyDraft}
-                        onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                        placeholder="کلید Google AI Studio"
-                      />
-                    </label>
-                    <label className="full">
-                      مدل Gemini
-                      <input
-                        dir="ltr"
-                        value={credentials.gemini_model}
-                        onChange={(e) =>
-                          setCredentials({ ...credentials, gemini_model: e.target.value })
-                        }
-                        placeholder="gemini-2.0-flash"
-                      />
-                    </label>
-                  </>
-                )}
+                    <p className="hint" style={{ margin: 0 }}>
+                      کلید API فقط رمزنگاری‌شده ذخیره می‌شود و هرگز در رابط کاربری یا لاگ‌ها
+                      نمایش داده نمی‌شود. در این حالت درخواست‌ها با کلید و هزینه حساب شما به
+                      ارائه‌دهنده ارسال می‌شوند و به Server AI متصل نمی‌شوند.
+                    </p>
 
-                <div className="form-grid">
-                  <label>
-                    Temperature
-                    <input
-                      type="number"
-                      min={0}
-                      max={2}
-                      step={0.05}
-                      value={credentials.temperature}
-                      onChange={(e) =>
-                        setCredentials({
-                          ...credentials,
-                          temperature: Number(e.target.value)
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    Max tokens
-                    <input
-                      type="number"
-                      min={64}
-                      max={8192}
-                      step={64}
-                      value={credentials.max_tokens}
-                      onChange={(e) =>
-                        setCredentials({
-                          ...credentials,
-                          max_tokens: Number(e.target.value)
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    Top P
-                    <input
-                      type="number"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={credentials.top_p}
-                      onChange={(e) =>
-                        setCredentials({ ...credentials, top_p: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                  {credentials.provider === "openai_compatible" ? (
-                    <label>
-                      Reasoning effort
+                    <label className="full">
+                      نوع اتصال
                       <SearchSelect
-                        value={credentials.reasoning_effort}
+                        value={credentials.provider}
                         onChange={(value) =>
-                          setCredentials({ ...credentials, reasoning_effort: value })
+                          setCredentials({
+                            ...credentials,
+                            provider: value === "gemini" ? "gemini" : "openai_compatible"
+                          })
                         }
-                        placeholder="خاموش"
-                        ariaLabel="Reasoning effort"
+                        ariaLabel="ارائه‌دهنده AI"
                       >
-                        <option value="">خاموش</option>
-                        <option value="low">low</option>
-                        <option value="medium">medium</option>
-                        <option value="high">high</option>
+                        <option value="openai_compatible">OpenAI-compatible</option>
+                        <option value="gemini">Google Gemini</option>
                       </SearchSelect>
                     </label>
-                  ) : null}
-                  <label className="full">
-                    سیستم‌پرامپت این کسب‌وکار
-                    <textarea
-                      rows={5}
-                      value={credentials.system_prompt}
-                      onChange={(e) =>
-                        setCredentials({ ...credentials, system_prompt: e.target.value })
-                      }
-                      style={{ width: "100%" }}
-                    />
-                  </label>
-                </div>
 
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <Button loading={busy} onClick={() => void saveAiSettings()}>
-                    ذخیره تنظیمات اختصاصی
-                  </Button>
-                  {credentials.provider === "gemini"
-                    ? credentials.has_custom_gemini_api_key && (
-                        <Button
-                          variant="secondary"
-                          loading={busy}
-                          onClick={() => void clearCurrentProviderKey()}
-                        >
-                          حذف کلید اختصاصی Gemini
-                        </Button>
-                      )
-                    : credentials.has_custom_api_key && (
-                        <Button
-                          variant="secondary"
-                          loading={busy}
-                          onClick={() => void clearCurrentProviderKey()}
-                        >
-                          حذف کلید اختصاصی OpenAI-compatible
-                        </Button>
-                      )}
-                  {credentials.has_custom_settings ||
-                  credentials.has_custom_api_key ||
-                  credentials.has_custom_gemini_api_key ? (
-                    <Button
-                      variant="secondary"
-                      loading={busy}
-                      onClick={() => void resetAiSettings()}
-                    >
-                      بازگشت همه تنظیمات به پیش‌فرض پلتفرم
-                    </Button>
-                  ) : null}
-                </div>
+                    {credentials.provider === "openai_compatible" ? (
+                      <>
+                        <div className="full" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {Object.entries(credentials.presets || {}).map(([key, preset]) => (
+                            <Button
+                              key={key}
+                              variant="secondary"
+                              onClick={() => applyPreset(key)}
+                            >
+                              پیش‌فرض {preset.label}
+                            </Button>
+                          ))}
+                        </div>
+                        <label className="full">
+                          Base URL
+                          <input
+                            dir="ltr"
+                            value={credentials.base_url}
+                            onChange={(e) =>
+                              setCredentials({ ...credentials, base_url: e.target.value })
+                            }
+                            placeholder="https://api.groq.com/openai/v1"
+                          />
+                        </label>
+                        <label className="full">
+                          API Key{" "}
+                          {credentials.has_api_key ? (
+                            <span className="hint">(کلید ذخیره شده — برای تغییر، کلید جدید وارد کنید)</span>
+                          ) : null}
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            dir="ltr"
+                            value={apiKeyDraft}
+                            onChange={(e) => setApiKeyDraft(e.target.value)}
+                            placeholder="کلید API خود را وارد کنید"
+                          />
+                        </label>
+                        <label className="full">
+                          مدل
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <input
+                              dir="ltr"
+                              list="byok-model-list"
+                              value={credentials.model}
+                              onChange={(e) =>
+                                setCredentials({ ...credentials, model: e.target.value })
+                              }
+                              placeholder="نام مدل را انتخاب یا وارد کنید"
+                              style={{ flex: 1 }}
+                            />
+                            <Button
+                              variant="secondary"
+                              loading={loadingModels}
+                              onClick={() => void fetchProviderModels()}
+                            >
+                              دریافت مدل‌ها
+                            </Button>
+                          </div>
+                          <datalist id="byok-model-list">
+                            {modelOptions.map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+                          {modelsMessage ? (
+                            <span className="hint" style={{ display: "block", marginTop: 4 }}>
+                              {modelsMessage}
+                            </span>
+                          ) : null}
+                        </label>
+                      </>
+                    ) : (
+                      <>
+                        <label className="full">
+                          کلید Gemini{" "}
+                          {credentials.has_gemini_api_key ? (
+                            <span className="hint">(کلید ذخیره شده)</span>
+                          ) : null}
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={geminiKeyDraft}
+                            onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                            placeholder="کلید Google AI Studio"
+                          />
+                        </label>
+                        <label className="full">
+                          مدل Gemini
+                          <input
+                            dir="ltr"
+                            value={credentials.gemini_model}
+                            onChange={(e) =>
+                              setCredentials({ ...credentials, gemini_model: e.target.value })
+                            }
+                            placeholder="gemini-2.0-flash"
+                          />
+                        </label>
+                      </>
+                    )}
+
+                    <div className="form-grid">
+                      <label>
+                        Temperature
+                        <input
+                          type="number"
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          value={credentials.temperature}
+                          onChange={(e) =>
+                            setCredentials({
+                              ...credentials,
+                              temperature: Number(e.target.value)
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Max tokens
+                        <input
+                          type="number"
+                          min={64}
+                          max={8192}
+                          step={64}
+                          value={credentials.max_tokens}
+                          onChange={(e) =>
+                            setCredentials({
+                              ...credentials,
+                              max_tokens: Number(e.target.value)
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Top P
+                        <input
+                          type="number"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={credentials.top_p}
+                          onChange={(e) =>
+                            setCredentials({ ...credentials, top_p: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                      {credentials.provider === "openai_compatible" ? (
+                        <label>
+                          Reasoning effort
+                          <SearchSelect
+                            value={credentials.reasoning_effort}
+                            onChange={(value) =>
+                              setCredentials({ ...credentials, reasoning_effort: value })
+                            }
+                            placeholder="خاموش"
+                            ariaLabel="Reasoning effort"
+                          >
+                            <option value="">خاموش</option>
+                            <option value="low">low</option>
+                            <option value="medium">medium</option>
+                            <option value="high">high</option>
+                          </SearchSelect>
+                        </label>
+                      ) : null}
+                    </div>
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <Button loading={busy} onClick={() => void saveAiSettings()}>
+                        ذخیره BYOK
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        loading={testing}
+                        onClick={() => void testProviderConnection()}
+                      >
+                        تست اتصال
+                      </Button>
+                      {credentials.provider === "gemini"
+                        ? credentials.has_gemini_api_key && (
+                            <Button
+                              variant="secondary"
+                              loading={busy}
+                              onClick={() => void clearCurrentProviderKey()}
+                            >
+                              حذف کلید Gemini
+                            </Button>
+                          )
+                        : credentials.has_api_key && (
+                            <Button
+                              variant="secondary"
+                              loading={busy}
+                              onClick={() => void clearCurrentProviderKey()}
+                            >
+                              حذف کلید API
+                            </Button>
+                          )}
+                      <Button
+                        variant="ghost"
+                        onClick={() => void switchProviderMode("server")}
+                      >
+                        بازگشت به Server AI
+                      </Button>
+                    </div>
+                    {testResult ? (
+                      <p
+                        className="hint"
+                        style={{ color: testResult.includes("موفق") || testResult.includes("آماده") ? undefined : "#b42318" }}
+                      >
+                        {testResult}
+                      </p>
+                    ) : null}
+                    <p className="hint" style={{ margin: 0 }}>
+                      تنظیمات اتصال فعلی: {credentials.byok_configured ? "کامل" : "ناقص"}
+                    </p>
+                  </>
+                )}
               </div>
             ) : null}
           </Card>
@@ -493,6 +732,34 @@ export default function AiSettingsPage() {
                 style={{ width: "100%" }}
               />
             </label>
+            <label className="full" style={{ display: "block", marginTop: 14 }}>
+              <strong>دستور سیستمی دستیار</strong>
+              <div className="hint" style={{ margin: "4px 0 8px" }}>
+                این متن مستقل از ارائه‌دهنده (Server AI یا BYOK) ذخیره می‌شود و با تغییر حالت
+                اتصال از بین نمی‌رود.
+              </div>
+              <textarea
+                rows={5}
+                value={policy.system_prompt || ""}
+                onChange={(e) => setPolicy({ ...policy, system_prompt: e.target.value })}
+                placeholder="دستورها و قواعد پاسخ‌گویی این کسب‌وکار"
+                style={{ width: "100%" }}
+              />
+            </label>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+              <Button loading={busy} onClick={() => void save()}>
+                ذخیره نقش و دستور دستیار
+              </Button>
+              <Link href="/ai-coach" className="btn secondary">
+                پروفایل کامل ایجنت
+              </Link>
+              <Link href="/knowledge" className="btn secondary">
+                مدیریت دانش سازمانی
+              </Link>
+              <Link href="/ai-playground" className="btn secondary">
+                Playground
+              </Link>
+            </div>
           </Card>
 
           <Card

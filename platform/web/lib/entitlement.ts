@@ -20,6 +20,21 @@ export type EntitlementState = {
   checked_at: number;
   unreachable_since: number;
   last_error: string;
+  software?: boolean;
+  membership_active?: boolean;
+  membership_status?: string;
+  membership_started_at?: string | null;
+  membership_period_start?: string | null;
+  membership_period_end?: string | null;
+  membership_days_remaining?: number;
+  ai_quota_limit?: number;
+  ai_quota_used?: number;
+  ai_quota_remaining?: number;
+  vpn?: boolean;
+  support?: boolean;
+  updates?: boolean;
+  courses?: boolean;
+  byok?: boolean;
 };
 
 export const BANNED_REASONS = ["unknown_number", "revoked", "expired"];
@@ -44,7 +59,7 @@ export function entitlementNotice(state: EntitlementState | null): EntitlementNo
     return {
       reason: state.reason,
       label: "دسترسی",
-      text: state.detail || "این شماره در فهرست مجاز بیدار نیست — با پشتیبانی تماس بگیرید"
+      text: state.detail || "مجوز نرم‌افزار بیدار برای این شماره فعال نیست — با پشتیبانی تماس بگیرید"
     };
   }
   if (state.reason === "signed_out") {

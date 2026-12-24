@@ -29,10 +29,12 @@ from app.models import (
     AiPolicy,
     AuditEvent,
     ChannelAccount,
+    CustomerMembership,
     Lead,
     Licence,
     MemberRole,
     Membership,
+    MembershipPeriod,
     Organization,
     Payment,
     PlatformSetting,
@@ -150,7 +152,7 @@ class SuperTokenOut(BaseModel):
 class BusinessIn(BaseModel):
     name: str = Field(min_length=1)
     phone: str = Field(min_length=8)
-    plan: str = "growth"
+    plan: str = "software_lifetime"
     display_name: str = ""
 
 
@@ -342,7 +344,7 @@ def create_business(
     phone = _normalize_phone(body.phone)
     if len(phone) < 8:
         raise HTTPException(status_code=400, detail="شماره موبایل نامعتبر است")
-    plan = body.plan if plan_exists(body.plan) else "growth"
+    plan = body.plan if plan_exists(body.plan) else "software_lifetime"
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="نام کسب‌وکار لازم است")
@@ -862,6 +864,8 @@ def ai_playground(
             base_url_override=(body.base_url_override or "").strip() or None,
             api_key_override=(body.api_key_override or "").strip() or None,
             model_override=(body.model_override or "").strip() or None,
+            skip_quota=True,
+            quota_exempt=True,
         )
     except ValueError as e:
         error = str(e)
@@ -1037,12 +1041,24 @@ def admin_audit(
 class PlanIn(BaseModel):
     id: str = Field(min_length=2, max_length=40)
     label: str = Field(min_length=1, max_length=120)
+    product_type: str = Field(default="legacy", pattern="^(software|membership|legacy)$")
     price_irr: int = 0
     price_label: str = ""
+    duration_days: int = Field(default=0, ge=0, le=3650)
+    ai_monthly_quota: int = Field(default=0, ge=0)
+    vpn_included: bool = False
+    support_included: bool = False
+    updates_included: bool = False
+    courses_included: bool = False
     max_seats: int = Field(default=1, ge=1)
     max_channel_accounts: int = Field(default=9999, ge=1)
     ai_suggest: bool = True
     ai_auto_send: bool = False
+    ai_server_daily_limit: int = Field(default=0, ge=0)
+    ai_byok_enabled: bool = True
+    trial_enabled: bool = False
+    trial_hours: int = Field(default=24, ge=0, le=720)
+    trial_ai_quota: int = Field(default=0, ge=0)
     message_retention_days: int = Field(default=30, ge=1)
     features: list[str] = Field(default_factory=list)
     sort_order: int = 0
@@ -1051,12 +1067,24 @@ class PlanIn(BaseModel):
 
 class PlanPatchIn(BaseModel):
     label: str | None = None
+    product_type: str | None = Field(default=None, pattern="^(software|membership|legacy)$")
     price_irr: int | None = None
     price_label: str | None = None
+    duration_days: int | None = Field(default=None, ge=0, le=3650)
+    ai_monthly_quota: int | None = Field(default=None, ge=0)
+    vpn_included: bool | None = None
+    support_included: bool | None = None
+    updates_included: bool | None = None
+    courses_included: bool | None = None
     max_seats: int | None = Field(default=None, ge=1)
     max_channel_accounts: int | None = Field(default=None, ge=1)
     ai_suggest: bool | None = None
     ai_auto_send: bool | None = None
+    ai_server_daily_limit: int | None = Field(default=None, ge=0)
+    ai_byok_enabled: bool | None = None
+    trial_enabled: bool | None = None
+    trial_hours: int | None = Field(default=None, ge=0, le=720)
+    trial_ai_quota: int | None = Field(default=None, ge=0)
     message_retention_days: int | None = Field(default=None, ge=1)
     features: list[str] | None = None
     sort_order: int | None = None
@@ -1097,12 +1125,24 @@ def admin_create_plan(
     row = PricingPlan(
         id=pid,
         label=body.label.strip(),
+        product_type=body.product_type,
+        duration_days=int(body.duration_days),
+        ai_monthly_quota=int(body.ai_monthly_quota),
+        vpn_included=bool(body.vpn_included),
+        support_included=bool(body.support_included),
+        updates_included=bool(body.updates_included),
+        courses_included=bool(body.courses_included),
         price_irr=int(body.price_irr),
         price_label=price_label,
         max_seats=int(body.max_seats),
         max_channel_accounts=int(body.max_channel_accounts),
         ai_suggest=bool(body.ai_suggest),
         ai_auto_send=bool(body.ai_auto_send),
+        ai_server_daily_limit=int(body.ai_server_daily_limit),
+        ai_byok_enabled=bool(body.ai_byok_enabled),
+        trial_enabled=bool(body.trial_enabled),
+        trial_hours=int(body.trial_hours),
+        trial_ai_quota=int(body.trial_ai_quota),
         message_retention_days=int(body.message_retention_days),
         features=features,
         sort_order=int(body.sort_order),
@@ -1130,10 +1170,19 @@ def admin_patch_plan(
         if not label:
             raise HTTPException(status_code=400, detail="نام پلن خالی است")
         row.label = label
+    if "product_type" in data and data["product_type"] is not None:
+        row.product_type = str(data["product_type"]).strip().lower()
     if "price_irr" in data and data["price_irr"] is not None:
         row.price_irr = int(data["price_irr"])
     if "price_label" in data and data["price_label"] is not None:
         row.price_label = str(data["price_label"]).strip()
+    if "duration_days" in data and data["duration_days"] is not None:
+        row.duration_days = max(0, int(data["duration_days"]))
+    if "ai_monthly_quota" in data and data["ai_monthly_quota"] is not None:
+        row.ai_monthly_quota = max(0, int(data["ai_monthly_quota"]))
+    for flag in ("vpn_included", "support_included", "updates_included", "courses_included"):
+        if flag in data and data[flag] is not None:
+            setattr(row, flag, bool(data[flag]))
     if "max_seats" in data and data["max_seats"] is not None:
         row.max_seats = int(data["max_seats"])
     if "max_channel_accounts" in data and data["max_channel_accounts"] is not None:
@@ -1142,6 +1191,16 @@ def admin_patch_plan(
         row.ai_suggest = bool(data["ai_suggest"])
     if "ai_auto_send" in data and data["ai_auto_send"] is not None:
         row.ai_auto_send = bool(data["ai_auto_send"])
+    if "ai_server_daily_limit" in data and data["ai_server_daily_limit"] is not None:
+        row.ai_server_daily_limit = max(0, int(data["ai_server_daily_limit"]))
+    if "ai_byok_enabled" in data and data["ai_byok_enabled"] is not None:
+        row.ai_byok_enabled = bool(data["ai_byok_enabled"])
+    if "trial_enabled" in data and data["trial_enabled"] is not None:
+        row.trial_enabled = bool(data["trial_enabled"])
+    if "trial_hours" in data and data["trial_hours"] is not None:
+        row.trial_hours = max(0, int(data["trial_hours"]))
+    if "trial_ai_quota" in data and data["trial_ai_quota"] is not None:
+        row.trial_ai_quota = max(0, int(data["trial_ai_quota"]))
     if "message_retention_days" in data and data["message_retention_days"] is not None:
         row.message_retention_days = int(data["message_retention_days"])
     if "features" in data and data["features"] is not None:
@@ -1696,10 +1755,10 @@ def _who(row: Licence) -> str:
 
 
 class LicenceIn(BaseModel):
-    # The allowlist is keyed on the number: set it here and the desktop is entitled at once.
+    # Lifetime software licence keyed on the mobile number; no expiry/renewal.
     phone: str = Field(default="", max_length=32)
     holder: str = Field(default="", max_length=120)
-    plan: str = Field(default="scale", min_length=2, max_length=40)
+    plan: str = Field(default="software_lifetime", min_length=2, max_length=40)
     months: int | None = Field(default=None, ge=1, le=120)
     note: str = Field(default="", max_length=400)
 
@@ -1714,6 +1773,25 @@ class LicencePatchIn(BaseModel):
     reset_device: bool | None = None
 
 
+class MembershipGrantIn(BaseModel):
+    phone: str = Field(default="", max_length=32)
+    holder: str = Field(default="", max_length=120)
+    months: int = Field(default=1, ge=1, le=36)
+    note: str = Field(default="", max_length=400)
+    org_id: str | None = Field(default=None, max_length=36)
+
+
+class MembershipExtendIn(BaseModel):
+    months: int = Field(default=1, ge=1, le=36)
+    note: str = Field(default="", max_length=400)
+
+
+class MembershipPatchIn(BaseModel):
+    status: str | None = Field(default=None, pattern="^(active|cancelled)$")
+    holder: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=400)
+
+
 @router.get("/licences")
 def admin_list_licences(
     db: Session = Depends(get_db),
@@ -1721,15 +1799,24 @@ def admin_list_licences(
 ):
     from app.services.entitlements import row_out
 
+    from app.services import membership_billing
+
     rows = db.query(Licence).order_by(Licence.created_at.desc()).limit(500).all()
+    licences = []
+    for r in rows:
+        out = row_out(r, db)
+        _stored, _lic, mem = membership_billing.resolve_customer(db, phone=r.phone)
+        out["membership"] = membership_billing.membership_state(db, mem)
+        licences.append(out)
+    memberships = db.query(CustomerMembership).order_by(CustomerMembership.updated_at.desc()).limit(500).all()
     return {
         "ok": True,
         "count": len(rows),
         "active": sum(1 for r in rows if r.status == "active"),
         "revoked": sum(1 for r in rows if r.status == "revoked"),
-        # Which of these numbers have a copy of the app actually reporting in.
         "seen": sum(1 for r in rows if r.last_seen_at),
-        "licences": [row_out(r, db) for r in rows],
+        "licences": licences,
+        "memberships": [membership_billing.membership_state(db, m) | {"holder": m.holder or "", "note": m.note or "", "org_id": m.org_id or ""} for m in memberships],
     }
 
 
@@ -1797,9 +1884,8 @@ def admin_patch_licence(
             raise HTTPException(status_code=400, detail=f"پلن «{slug}» تعریف نشده است")
         row.plan = slug
     if data.get("extend_days"):
-        # Extending a perpetual grant is a no-op on purpose — a sold desktop app never expires.
-        if row.expires_at:
-            row.expires_at = max(row.expires_at, datetime.utcnow()) + timedelta(days=int(data["extend_days"]))
+        # Lifetime licence: expiry is never extended or enforced.
+        _ = data["extend_days"]
     if data.get("status"):
         row.status = str(data["status"])
     if data.get("reset_device"):
@@ -1819,3 +1905,144 @@ def admin_patch_licence(
     db.commit()
     db.refresh(row)
     return {"ok": True, "licence": row_out(row, db)}
+
+
+@router.get("/memberships")
+def admin_list_memberships(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import membership_billing
+
+    rows = db.query(CustomerMembership).order_by(CustomerMembership.updated_at.desc()).limit(500).all()
+    out = []
+    for m in rows:
+        state = membership_billing.membership_state(db, m)
+        periods = (
+            db.query(MembershipPeriod)
+            .filter(MembershipPeriod.membership_id == m.id)
+            .order_by(MembershipPeriod.period_start.desc())
+            .limit(12)
+            .all()
+        )
+        out.append(
+            {
+                **state,
+                "holder": m.holder or "",
+                "org_id": m.org_id or "",
+                "note": m.note or "",
+                "periods": [
+                    {
+                        "id": p.id,
+                        "period_start": p.period_start.isoformat() if p.period_start else None,
+                        "period_end": p.period_end.isoformat() if p.period_end else None,
+                        "status": p.status,
+                        "payment_id": p.payment_id or "",
+                    }
+                    for p in periods
+                ],
+            }
+        )
+    return {"ok": True, "memberships": out}
+
+
+@router.post("/memberships")
+def admin_grant_membership(
+    body: MembershipGrantIn,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import membership_billing
+
+    membership = membership_billing.grant_membership(
+        db,
+        phone=body.phone,
+        holder=body.holder,
+        org_id=(body.org_id or "").strip() or None,
+        months=body.months,
+        note=body.note,
+    )
+    audit.record(
+        db,
+        "membership.grant",
+        user_id=auth.user.id,
+        message=f"عضویت ماهانه برای {membership.phone}",
+        meta={"membership_id": membership.id, "phone": membership.phone, "months": body.months},
+        commit=True,
+    )
+    state = membership_billing.membership_state(db, membership)
+    return {"ok": True, "membership": state | {"holder": membership.holder or ""}}
+
+
+@router.post("/memberships/{membership_id}/extend")
+def admin_extend_membership(
+    membership_id: str,
+    body: MembershipExtendIn,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import membership_billing
+
+    row = db.get(CustomerMembership, membership_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="عضویت پیدا نشد")
+    membership = membership_billing.grant_membership(
+        db,
+        phone=row.phone,
+        holder=row.holder or "",
+        org_id=row.org_id,
+        user_id=row.user_id,
+        months=body.months,
+        note=body.note or "تمدید دستی توسط پشتیبانی",
+    )
+    audit.record(
+        db,
+        "membership.extend",
+        user_id=auth.user.id,
+        message=f"تمدید عضویت ماهانه برای {membership.phone}",
+        meta={"membership_id": membership.id, "months": body.months},
+        commit=True,
+    )
+    state = membership_billing.membership_state(db, membership)
+    return {"ok": True, "membership": state | {"holder": membership.holder or ""}}
+
+
+@router.patch("/memberships/{membership_id}")
+def admin_patch_membership(
+    membership_id: str,
+    body: MembershipPatchIn,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import membership_billing
+
+    row = db.get(CustomerMembership, membership_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="عضویت پیدا نشد")
+    if body.holder is not None:
+        row.holder = body.holder.strip()[:120]
+    if body.note is not None:
+        row.note = body.note.strip()[:400]
+    if body.status == "cancelled":
+        row.status = "cancelled"
+        db.query(MembershipPeriod).filter(
+            MembershipPeriod.membership_id == row.id,
+            MembershipPeriod.status.in_(("active", "scheduled")),
+        ).update({"status": "cancelled"}, synchronize_session=False)
+    elif body.status == "active":
+        row.status = "active"
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    if body.status == "active":
+        membership_billing.refresh_membership(db, row)
+    audit.record(
+        db,
+        "membership.update",
+        user_id=auth.user.id,
+        message=f"ویرایش عضویت {row.phone}",
+        meta={"membership_id": row.id, "status": row.status},
+        commit=True,
+    )
+    state = membership_billing.membership_state(db, row)
+    return {"ok": True, "membership": state | {"holder": row.holder or ""}}

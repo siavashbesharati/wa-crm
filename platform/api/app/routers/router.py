@@ -180,17 +180,15 @@ def router_llm_chat(
     auth: RouterToken = Depends(get_router_auth),
     db: Session = Depends(get_db),
 ):
+    from app.services import membership_billing
     from app.services.ai_reply import generate_llm_text, get_platform_ai_settings, llm_is_configured
 
-    settings = get_settings()
     entitlements.guard_llm(db, auth.phone)
+    state = membership_billing.require_server_ai(db, phone=auth.phone)
     today = datetime.now().strftime("%Y-%m-%d")
     if auth.usage_day != today:
         auth.usage_day = today
         auth.llm_calls = 0
-    limit = int(settings.router_llm_daily_limit or 0)
-    if limit > 0 and int(auth.llm_calls or 0) >= limit:
-        raise HTTPException(status_code=402, detail="سهمیه روزانه هوش مصنوعی تمام شده است")
     auth.llm_calls = int(auth.llm_calls or 0) + 1
     db.add(auth)
     db.commit()
@@ -204,6 +202,11 @@ def router_llm_chat(
             system_prompt=body.system_prompt,
             user_prompt=body.user_prompt,
             temperature=body.temperature,
+            db=db,
+            phone=auth.phone,
+            membership_id=str(state.get("id") or "") or None,
+            skip_quota=True,
+            source="desktop_router",
         )
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -212,4 +215,6 @@ def router_llm_chat(
         "reply": str(out.get("reply") or ""),
         "provider": str(out.get("provider") or "router"),
         "model": str(out.get("model") or ""),
+        "quota_used": int(state.get("quota_used") or 0) + 1,
+        "quota_limit": int(state.get("quota_limit") or 0),
     }

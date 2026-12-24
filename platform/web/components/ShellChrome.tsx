@@ -48,6 +48,7 @@ const CENTERED_CONTENT_PATHS = new Set([
   "/groups",
   "/leads",
   "/ai-settings",
+  "/ai-playground",
   "/team",
   "/preferences"
 ]);
@@ -79,6 +80,7 @@ const NAV_GROUPS: {
     items: [
       { href: "/ai-coach", label: "ایجنت هوش مصنوعی", Icon: IconSpark },
       { href: "/knowledge", label: "ویکی", Icon: IconWiki },
+      { href: "/ai-playground", label: "پلی‌گراند AI", Icon: IconSpark },
       { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings }
     ]
   },
@@ -118,6 +120,43 @@ function profileFromMe(me: Awaited<ReturnType<typeof loadOrgMe>> | null) {
     };
   }
   const id = me.org?.plan || "";
+  const licenseActive = Boolean(me.org?.license_active);
+  const membershipActive = Boolean(me.org?.membership_active);
+  const trialActive = Boolean(me.org?.trial_active);
+  const membershipDays =
+    typeof me.org?.membership_days_remaining === "number"
+      ? me.org.membership_days_remaining
+      : null;
+  if (membershipActive) {
+    return {
+      orgName: me.org?.name || "",
+      userLabel: me.user?.display_name || me.user?.phone || "",
+      avatarUrl: mediaUrl(me.user?.avatar_url),
+      planId: "membership",
+      planName: "عضویت ماهانه",
+      daysRemaining: membershipDays
+    };
+  }
+  if (trialActive) {
+    return {
+      orgName: me.org?.name || "",
+      userLabel: me.user?.display_name || me.user?.phone || "",
+      avatarUrl: mediaUrl(me.user?.avatar_url),
+      planId: "trial",
+      planName: "دوره آزمایشی ۲۴ ساعته",
+      daysRemaining: null
+    };
+  }
+  if (licenseActive) {
+    return {
+      orgName: me.org?.name || "",
+      userLabel: me.user?.display_name || me.user?.phone || "",
+      avatarUrl: mediaUrl(me.user?.avatar_url),
+      planId: "software",
+      planName: "مجوز مادام‌العمر",
+      daysRemaining: null
+    };
+  }
   return {
     orgName: me.org?.name || "",
     userLabel: me.user?.display_name || me.user?.phone || "",
@@ -268,13 +307,21 @@ export default function ShellChrome({
 
   const initials = (userLabel || "ک").trim().slice(0, 1);
   const billingSub =
-    daysRemaining === null
-      ? planId === "starter" || !planId
-        ? `${planName} · آزمایشی`
-        : `${planName} · تمدید اشتراک`
-      : daysRemaining === 0
-        ? `${planName} · منقضی شده`
-        : `${planName} · ${daysRemaining.toLocaleString("fa-IR")} روز باقی‌مانده`;
+    planId === "trial"
+      ? "دوره آزمایشی ۲۴ ساعته · فعال"
+      : planId === "software"
+      ? "مجوز مادام‌العمر · عضویت غیرفعال"
+      : planId === "membership"
+        ? daysRemaining === 0
+          ? "عضویت ماهانه · منقضی شده"
+          : `عضویت ماهانه · ${(daysRemaining ?? 0).toLocaleString("fa-IR")} روز باقی‌مانده`
+        : daysRemaining === null
+          ? planId === "starter" || !planId
+            ? `${planName} · بدون مجوز فعال`
+            : `${planName} · تمدید اشتراک`
+          : daysRemaining === 0
+            ? `${planName} · منقضی شده`
+            : `${planName} · ${daysRemaining.toLocaleString("fa-IR")} روز باقی‌مانده`;
 
   function navTo(href: string) {
     onNavigate?.(href);

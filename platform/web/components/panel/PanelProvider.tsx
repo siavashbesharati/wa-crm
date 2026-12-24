@@ -48,6 +48,7 @@ const PANEL_PREFIXES = [
   "/team",
   "/knowledge",
   "/ai-settings",
+  "/ai-playground",
   "/ai-coach",
   "/billing",
   "/support",
@@ -122,6 +123,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
           "/team": "تیم",
           "/knowledge": "دانش AI",
           "/ai-settings": "تنظیمات AI",
+          "/ai-playground": "پلی‌گراند AI",
           "/ai-coach": "ایجنت هوش مصنوعی",
           "/billing": "اشتراک و پرداخت",
           "/support": "پشتیبانی"

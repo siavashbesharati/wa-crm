@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from sqlalchemy.orm import Session
 
 from fastapi import HTTPException
@@ -130,6 +132,27 @@ def get_platform_ai_settings(db: Session) -> dict:
     return base
 
 
+def _policy_provider_mode(policy: AiPolicy | None) -> str:
+    mode = (getattr(policy, "provider_mode", "") or "").strip().lower()
+    if mode in ("server", "byok"):
+        return mode
+    if policy is None:
+        return "server"
+    if (getattr(policy, "llm_api_key_enc", "") or "").strip() or (
+        getattr(policy, "llm_gemini_api_key_enc", "") or ""
+    ).strip():
+        return "byok"
+    return "server"
+
+
+def org_platform_infra_allowed(db: Session, org_id: str) -> bool:
+    """BYOK organizations must not consume platform embedding/Pinecone credits."""
+    if not org_id:
+        return True
+    policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
+    return _policy_provider_mode(policy) != "byok"
+
+
 def get_org_ai_settings(
     db: Session,
     org_id: str,
@@ -137,62 +160,70 @@ def get_org_ai_settings(
     policy: AiPolicy | None = None,
     platform: dict | None = None,
 ) -> dict:
-    """Resolve organization overrides over platform AI defaults."""
+    """Resolve the effective runtime: Server AI ignores org connection overrides; BYOK uses org credentials only."""
     resolved = dict(platform if platform is not None else get_platform_ai_settings(db))
     if policy is None:
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
-    if not policy:
+
+    mode = _policy_provider_mode(policy)
+    resolved["ai_mode"] = mode
+    if mode == "server":
+        resolved["billing_scope"] = "platform"
         return resolved
 
     overrides = getattr(policy, "llm_settings", None)
-    if isinstance(overrides, dict):
-        allowed = {
-            "provider",
-            "base_url",
-            "model",
-            "temperature",
-            "max_tokens",
-            "top_p",
-            "reasoning_effort",
-            "gemini_model",
-            "system_prompt",
-        }
-        for key, value in overrides.items():
-            if key not in allowed or value is None:
-                continue
-            if key in {"base_url", "model", "gemini_model", "system_prompt"} and not str(
-                value
-            ).strip():
-                continue
-            resolved[key] = value
+    overrides = overrides if isinstance(overrides, dict) else {}
+    provider = str(overrides.get("provider") or "").strip().lower()
+    if provider not in PROVIDERS:
+        has_openai_key = bool((getattr(policy, "llm_api_key_enc", "") or "").strip())
+        has_gemini_key = bool((getattr(policy, "llm_gemini_api_key_enc", "") or "").strip())
+        provider = "gemini" if has_gemini_key and not has_openai_key else "openai_compatible"
+    resolved["provider"] = provider
+
+    allowed = {
+        "base_url",
+        "model",
+        "temperature",
+        "max_tokens",
+        "top_p",
+        "reasoning_effort",
+        "gemini_model",
+    }
+    for key, value in overrides.items():
+        if key not in allowed or value is None:
+            continue
+        if key in {"base_url", "model", "gemini_model"} and not str(value).strip():
+            continue
+        resolved[key] = value
 
     from app.services.wa_crypto import decrypt_text
 
-    provider = (resolved.get("provider") or "openai_compatible").strip().lower()
+    resolved["api_key"] = ""
+    resolved["gemini_api_key"] = ""
     if provider == "gemini":
-        encrypted_key = (
-            (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
-            or (
-                (getattr(policy, "llm_api_key_enc", "") or "").strip()
-                if not isinstance(overrides, dict) or "provider" not in overrides
-                else ""
-            )
-        )
+        encrypted_key = (getattr(policy, "llm_gemini_api_key_enc", "") or "").strip()
         if encrypted_key:
             resolved["gemini_api_key"] = decrypt_text(encrypted_key, strict=True).strip()
     else:
         encrypted_key = (getattr(policy, "llm_api_key_enc", "") or "").strip()
         if encrypted_key:
             resolved["api_key"] = decrypt_text(encrypted_key, strict=True).strip()
+
+    resolved["billing_scope"] = "customer"
     return resolved
 
 
 def llm_is_configured(platform: dict) -> bool:
+    mode = str(platform.get("ai_mode") or "server").strip().lower()
+    provider = (platform.get("provider") or "openai_compatible").strip().lower()
+    if mode == "byok":
+        if provider == "gemini":
+            return bool((platform.get("gemini_api_key") or "").strip())
+        return bool((platform.get("api_key") or "").strip())
     if get_settings().is_desktop:
         from app.services.router_client import current_router_session
 
         return bool(current_router_session())
-    provider = (platform.get("provider") or "openai_compatible").strip().lower()
     if provider == "gemini":
         return bool((platform.get("gemini_api_key") or "").strip())
     return bool((platform.get("api_key") or "").strip())
@@ -205,30 +236,58 @@ def resolve_model(platform: dict) -> str:
     return str(platform.get("model") or openai_compat.DEFAULT_MODEL)
 
 
+def _provider_label(base_url: str) -> str:
+    bu = (base_url or "").lower()
+    if "groq.com" in bu:
+        return "groq"
+    if "x.ai" in bu:
+        return "xai"
+    if "openai.com" in bu:
+        return "openai"
+    return "openai_compatible"
+
+
 def generate_llm_text(
     platform: dict,
     *,
     system_prompt: str,
     user_prompt: str,
     temperature: float | None = None,
+    db: Session | None = None,
+    org_id: str | None = None,
+    user_id: str | None = None,
+    phone: str | None = None,
+    membership_id: str | None = None,
+    trial_id: str | None = None,
+    skip_quota: bool = False,
+    quota_exempt: bool = False,
+    source: str = "",
 ) -> dict:
-    """Call configured provider. Returns {reply, provider, model}. Raises on provider errors."""
+    """Call the resolved provider. BYOK always runs direct, on both web and desktop."""
+    started = time.perf_counter()
     provider = (platform.get("provider") or "openai_compatible").strip().lower()
+    mode = str(platform.get("ai_mode") or "server").strip().lower()
+    billing_scope = str(
+        platform.get("billing_scope") or ("customer" if mode == "byok" else "platform")
+    )
     temp = float(temperature if temperature is not None else platform.get("temperature") or 0.4)
+    model_name = resolve_model(platform)
 
     key_value = platform.get("gemini_api_key") if provider == "gemini" else platform.get("api_key")
     llm_trace.emit(
         "config",
         provider=provider,
-        model=resolve_model(platform),
+        model=model_name,
         base_url=str(platform.get("base_url") or ""),
         temperature=temp,
         max_tokens=int(platform.get("max_tokens") or 0) or None,
         top_p=float(platform.get("top_p") if platform.get("top_p") is not None else 1.0),
         api_key_configured=bool(str(key_value or "").strip()),
+        mode=mode,
     )
 
-    if get_settings().is_desktop:
+    # Server AI on desktop still goes through our hosted router. BYOK never does.
+    if get_settings().is_desktop and mode != "byok":
         from app.services import entitlement_keeper, router_client
 
         session = router_client.current_router_session()
@@ -237,8 +296,6 @@ def generate_llm_text(
                 status_code=401,
                 detail="برای استفاده از هوش مصنوعی ابتدا با شماره موبایل وارد شوید",
             )
-        # The cached answer, not a live probe: entitlement_keeper.tick() refreshes it and the
-        # server refuses on its own if this copy has gone stale in the meantime.
         entitlement_keeper.guard_local()
         out = router_client.llm_chat(
             token=session["token"],
@@ -246,11 +303,52 @@ def generate_llm_text(
             user_prompt=user_prompt,
             temperature=temp,
         )
-        return {
+        result = {
             "reply": str(out.get("reply") or ""),
             "provider": str(out.get("provider") or "router"),
             "model": str(out.get("model") or ""),
+            "ai_mode": "server",
+            "billing_scope": "platform",
         }
+        from app.services import ai_usage
+
+        ai_usage.record(
+            org_id=org_id,
+            user_id=user_id,
+            phone=phone or str(session.get("phone") or ""),
+            quota_exempt=True,
+            mode="server",
+            billing_scope="platform",
+            source=source or "desktop",
+            provider=result["provider"],
+            model=result["model"],
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
+        return result
+
+    if (
+        db is not None
+        and mode != "byok"
+        and billing_scope == "platform"
+        and not skip_quota
+        and (org_id or phone)
+    ):
+        from app.services import ai_usage
+
+        state = ai_usage.enforce_server_quota(
+            db, org_id, phone=phone, user_id=user_id
+        )
+        if state.get("source") == "trial":
+            trial_id = str(state.get("trial_id") or "") or None
+            membership_id = None
+        else:
+            membership_id = (
+                membership_id
+                or str(state.get("membership_id") or state.get("id") or "")
+                or None
+            )
+            trial_id = None
+        phone = phone or str(state.get("customer_phone") or "")
 
     if provider == "gemini":
         api_key = (platform.get("gemini_api_key") or "").strip()
@@ -265,33 +363,55 @@ def generate_llm_text(
             temperature=temp,
             max_output_tokens=int(platform.get("max_tokens") or 2048),
         )
-        return {"reply": reply, "provider": "gemini", "model": model}
+        result = {
+            "reply": reply,
+            "provider": "gemini",
+            "model": model,
+            "ai_mode": mode,
+            "billing_scope": billing_scope,
+        }
+    else:
+        api_key = (platform.get("api_key") or "").strip()
+        model = str(platform.get("model") or openai_compat.DEFAULT_MODEL)
+        base_url = str(platform.get("base_url") or openai_compat.DEFAULT_BASE_URL)
+        if not api_key:
+            raise ValueError("کلید API پیکربندی نشده — تنظیمات AI را کامل کنید")
+        reply = openai_compat.chat_completion(
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temp,
+            max_tokens=int(platform.get("max_tokens") or 2048),
+            top_p=float(platform.get("top_p") if platform.get("top_p") is not None else 1.0),
+            reasoning_effort=(platform.get("reasoning_effort") or "").strip() or None,
+        )
+        result = {
+            "reply": reply,
+            "provider": _provider_label(base_url),
+            "model": model,
+            "ai_mode": mode,
+            "billing_scope": billing_scope,
+        }
 
-    api_key = (platform.get("api_key") or "").strip()
-    model = str(platform.get("model") or openai_compat.DEFAULT_MODEL)
-    base_url = str(platform.get("base_url") or openai_compat.DEFAULT_BASE_URL)
-    if not api_key:
-        raise ValueError("کلید API پیکربندی نشده — Base URL و کلید را در تنظیمات AI ذخیره کنید")
-    reply = openai_compat.chat_completion(
-        api_key=api_key,
-        base_url=base_url,
-        model=model,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        temperature=temp,
-        max_tokens=int(platform.get("max_tokens") or 2048),
-        top_p=float(platform.get("top_p") if platform.get("top_p") is not None else 1.0),
-        reasoning_effort=(platform.get("reasoning_effort") or "").strip() or None,
+    from app.services import ai_usage
+
+    ai_usage.record(
+        org_id=org_id,
+        user_id=user_id,
+        phone=phone,
+        membership_id=membership_id,
+        trial_id=trial_id,
+        quota_exempt=quota_exempt,
+        mode=mode,
+        billing_scope=billing_scope,
+        source=source,
+        provider=result["provider"],
+        model=result["model"],
+        duration_ms=int((time.perf_counter() - started) * 1000),
     )
-    label = "openai_compatible"
-    bu = base_url.lower()
-    if "groq.com" in bu:
-        label = "groq"
-    elif "x.ai" in bu:
-        label = "xai"
-    elif "openai.com" in bu:
-        label = "openai"
-    return {"reply": reply, "provider": label, "model": model}
+    return result
 
 
 def retrieve_knowledge(
@@ -314,6 +434,10 @@ def _business_role_text(policy: AiPolicy | None) -> str:
         return ""
     role = (getattr(policy, "agent_role", None) or "").strip()
     legacy = (getattr(policy, "system_prompt", None) or "").strip()
+    if not legacy:
+        settings = getattr(policy, "llm_settings", None)
+        if isinstance(settings, dict):
+            legacy = str(settings.get("system_prompt") or "").strip()
     if role and legacy:
         text = f"{role}\n\n{legacy}"
     else:
@@ -484,6 +608,9 @@ def generate_reply(
     lead: Lead | None,
     message: str,
     history_limit: int = CHAT_HISTORY_LIMIT,
+    phone: str | None = None,
+    skip_quota: bool = False,
+    quota_exempt: bool = False,
 ) -> dict:
     """Return {reply, confidence, sources, provider, model}. Fallback only when AI provider fails."""
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
@@ -523,9 +650,19 @@ def generate_reply(
     reply_platform = {**platform, "max_tokens": reply_max_tokens}
     try:
         out = generate_llm_text(
-            reply_platform, system_prompt=system_prompt, user_prompt=user_prompt
+            reply_platform,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            db=db,
+            org_id=org_id,
+            phone=phone,
+            skip_quota=skip_quota,
+            quota_exempt=quota_exempt,
+            source="reply",
         )
     except HTTPException as e:
+        if e.status_code == 402:
+            raise
         from app.services.stdio_utf8 import safe_print
 
         detail = e.detail if isinstance(e.detail, str) else str(e.detail)
@@ -549,6 +686,8 @@ def generate_reply(
         "sources": sources,
         "provider": out["provider"],
         "model": out.get("model") or "",
+        "ai_mode": out.get("ai_mode") or "server",
+        "billing_scope": out.get("billing_scope") or "platform",
         "history_messages": len(history_msgs),
         "knowledge_top_score": round(top_score, 3),
         "knowledge_hits": len(sources),
@@ -569,6 +708,9 @@ def playground_reply(
     base_url_override: str | None = None,
     api_key_override: str | None = None,
     model_override: str | None = None,
+    phone: str | None = None,
+    skip_quota: bool = False,
+    quota_exempt: bool = False,
 ) -> dict:
     """Super-admin playground — same prompt stack as production auto-reply."""
     policy: AiPolicy | None = None
@@ -621,8 +763,12 @@ def playground_reply(
         platform = {**platform, "system_prompt": system_prompt_override.strip()}
 
     if agent_role_override and agent_role_override.strip():
-        policy = policy or AiPolicy(org_id=org_id or "")
-        policy.agent_role = agent_role_override.strip()
+        from types import SimpleNamespace
+
+        policy = SimpleNamespace(
+            agent_role=agent_role_override.strip(),
+            system_prompt=str(getattr(policy, "system_prompt", "") or ""),
+        )
 
     if not org_id:
         # No business context — platform system prompt only
@@ -644,6 +790,12 @@ def playground_reply(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         temperature=float(temperature),
+        db=db,
+        org_id=org_id,
+        phone=phone,
+        skip_quota=skip_quota,
+        quota_exempt=quota_exempt,
+        source="admin_playground" if not org_id else "playground",
     )
     top_score = float(hits[0][1]) if hits else 0.0
     sources = _knowledge_sources(hits)
@@ -655,6 +807,8 @@ def playground_reply(
         "sources": sources,
         "provider": out["provider"],
         "model": out.get("model") or resolve_model(platform),
+        "ai_mode": out.get("ai_mode") or platform.get("ai_mode") or "server",
+        "billing_scope": out.get("billing_scope") or platform.get("billing_scope") or "platform",
         "system_prompt_used": system_prompt,
         "knowledge_hits": len(sources),
         "history_messages": len(history_msgs),

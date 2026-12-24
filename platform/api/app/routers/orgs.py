@@ -123,19 +123,12 @@ def update_plan(
     auth: AuthContext = Depends(require_roles(MemberRole.owner)),
     db: Session = Depends(get_db),
 ):
-    """Free starter switch only — paid plans go through /payments/start."""
-    if not plan_exists(body.plan):
+    """Direct plan switching is disabled; products are purchased from /payments/start."""
+    if not plan_exists(body.plan, db=db):
         raise HTTPException(status_code=400, detail="پلن نامعتبر است")
-    price = int(plan_limits(body.plan).get("price_irr") or 0)
-    if price > 0:
+    if body.plan != auth.org.plan:
         raise HTTPException(
             status_code=400,
-            detail="برای ارتقا یا تمدید پلن پولی از صفحه اشتراک (/billing) و پرداخت استفاده کنید",
+            detail="تغییر مستقیم پلن غیرفعال است؛ نرم‌افزار یا عضویت ماهانه را از صفحه مالی تهیه کنید",
         )
-    from app.services.payment_flow import extend_subscription
-
-    auth.org.plan = body.plan
-    extend_subscription(auth.org, plan=body.plan)
-    db.add(auth.org)
-    db.commit()
     return _org_out(auth.org)

@@ -153,6 +153,9 @@ def _compose_follow_up_text(
                 f"دستور: {instruction}"
             ),
             temperature=0.4,
+            db=db,
+            org_id=org_id,
+            source="follow_up",
         )
         text = str(result.get("reply") or "").strip()
         return text[:500] if text else fallback

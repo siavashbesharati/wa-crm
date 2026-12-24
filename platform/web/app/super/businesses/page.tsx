@@ -31,7 +31,7 @@ export default function SuperBusinessesPage() {
   const [planOpts, setPlanOpts] = useState<PlanOpt[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [plan, setPlan] = useState("growth");
+  const [plan, setPlan] = useState("software_lifetime");
   const [doomed, setDoomed] = useState<Business | null>(null);
   const [typedName, setTypedName] = useState("");
 
@@ -46,9 +46,9 @@ export default function SuperBusinessesPage() {
       ]);
       setRows(biz);
       const opts = (plansRes.plans || []).filter((p) => p.is_active !== false);
-      setPlanOpts(opts.length ? opts : [{ id: "starter", label: "Starter" }]);
+      setPlanOpts(opts.length ? opts : [{ id: "software_lifetime", label: "مجوز مادام‌العمر" }]);
       setPlan((prev) =>
-        opts.some((p) => p.id === prev) ? prev : opts[0]?.id || "starter"
+        opts.some((p) => p.id === prev) ? prev : opts[0]?.id || "software_lifetime"
       );
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");

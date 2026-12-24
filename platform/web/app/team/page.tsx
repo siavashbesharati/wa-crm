@@ -24,6 +24,10 @@ type Org = {
   plan: string;
   plan_label?: string;
   limits: Record<string, unknown>;
+  license_active?: boolean;
+  membership_active?: boolean;
+  trial_active?: boolean;
+  membership_days_remaining?: number;
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -49,12 +53,12 @@ export default function TeamPage() {
   async function load() {
     setLoading(true);
     try {
-      const [memberRows, currentOrg] = await Promise.all([
+      const [memberRows, me] = await Promise.all([
         api<Member[]>("/orgs/members"),
-        api<Org>("/orgs/current")
+        api<{ org: Org }>("/auth/me")
       ]);
       setMembers(memberRows);
-      setOrg(currentOrg);
+      setOrg(me.org);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -87,7 +91,14 @@ export default function TeamPage() {
   }
 
   const seatsLimit = Number(org?.limits?.max_seats || 0);
-  const planLabel = org?.plan_label || org?.plan || "—";
+  const membershipLabel = org?.membership_active
+    ? `عضویت ماهانه فعال · ${faNum(Number(org.membership_days_remaining || 0))} روز باقی‌مانده`
+    : org?.trial_active
+      ? "دوره آزمایشی ۲۴ ساعته فعال"
+      : "عضویت ماهانه غیرفعال";
+  const licenseLabel = org?.license_active
+    ? "مجوز مادام‌العمر نرم‌افزار فعال"
+    : "مجوز مادام‌العمر نرم‌افزار غیرفعال";
 
   return (
     <Shell title="اعضای تیم" sub="مدیریت اعضا، نقش‌ها و دسترسی‌ها">
@@ -99,13 +110,15 @@ export default function TeamPage() {
             <div className="team-head-copy">
               <h2>{org?.name || "سازمان"}</h2>
               <p>
-                پلن {planLabel}
+                {membershipLabel}
+                {" · "}
+                {licenseLabel}
                 {seatsLimit > 0 ? ` · حداکثر ${faNum(seatsLimit)} عضو` : ""}
                 {` · ${faNum(members.length)} عضو فعلی`}
               </p>
             </div>
             <Link className="btn secondary sm" href="/billing">
-              تمدید / ارتقای اشتراک
+              مدیریت مجوز و عضویت
             </Link>
           </header>
 
