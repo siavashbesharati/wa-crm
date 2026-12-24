@@ -792,18 +792,27 @@ def ai_playground(
     db: Session = Depends(get_db),
     _auth: SuperAuthContext = Depends(get_super_auth),
 ):
-    """Test platform Gemini config (optional: attach a business knowledge base)."""
+    """Test platform LLM config (optional: attach a business knowledge base).
+
+    Always returns the captured LLM request/response trace so the super-admin can
+    monitor the exact HTTP exchange — including the failure that stopped the call.
+    """
     import time
 
+    from app.services import llm_trace
     from app.services.ai_reply import playground_reply
 
     org_id = (body.org_id or "").strip() or None
+    org_name = ""
     if org_id:
         org = db.get(Organization, org_id)
         if not org:
             raise HTTPException(status_code=404, detail="کسب‌وکار یافت نشد")
+        org_name = org.name or ""
 
+    llm_trace.start()
     started = time.perf_counter()
+    error = ""
     try:
         result = playground_reply(
             db,
@@ -817,11 +826,36 @@ def ai_playground(
             temperature=float(body.temperature),
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+        error = str(e)
+    except HTTPException as e:
+        error = e.detail if isinstance(e.detail, str) else str(e.detail)
+    except Exception as e:  # noqa: BLE001
+        error = str(e)[:400]
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
+    trace = llm_trace.snapshot()
+
+    if error:
+        return {
+            "ok": False,
+            "error": error,
+            "reply": "",
+            "confidence": 0.0,
+            "sources": [],
+            "provider": "",
+            "model": "",
+            "system_prompt_used": "",
+            "knowledge_hits": 0,
+            "history_messages": 0,
+            "org_id": org_id or "",
+            "org_name": org_name,
+            "elapsed_ms": elapsed_ms,
+            "llm_trace": trace,
+        }
+
     return {
         "ok": True,
+        "error": "",
         "reply": result["reply"],
         "confidence": result["confidence"],
         "sources": result.get("sources") or [],
@@ -831,8 +865,9 @@ def ai_playground(
         "knowledge_hits": int(result.get("knowledge_hits") or 0),
         "history_messages": int(result.get("history_messages") or 0),
         "org_id": result.get("org_id") or "",
-        "org_name": (db.get(Organization, org_id).name if org_id else ""),
+        "org_name": org_name,
         "elapsed_ms": elapsed_ms,
+        "llm_trace": trace,
     }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -9,6 +10,8 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
+
+from app.services import llm_trace
 
 logger = logging.getLogger("openai_compat")
 
@@ -129,6 +132,17 @@ def chat_completion(
         "Content-Type": "application/json",
     }
 
+    llm_trace.emit(
+        "request",
+        provider="openai_compatible",
+        model=model_id,
+        method="POST",
+        url=url,
+        timeout_s=float(timeout),
+        headers={"Authorization": "Bearer [REDACTED]", "Content-Type": "application/json"},
+        payload=json.dumps(payload, ensure_ascii=False, indent=2),
+    )
+
     try:
         logger.info("openai_compat.client_create timeout_seconds=%s", timeout)
         with httpx.Client(timeout=timeout) as client:
@@ -144,6 +158,16 @@ def chat_completion(
                 try:
                     res = client.post(url, headers=headers, json=payload)
                 except Exception as exc:
+                    llm_trace.emit(
+                        "error",
+                        attempt=attempt_number,
+                        max_attempts=RATE_LIMIT_RETRIES,
+                        phase="chat_completion",
+                        duration_ms=round((time.perf_counter() - attempt_started) * 1000, 2),
+                        error_type=type(exc).__name__,
+                        message=_redact_log_text(str(exc), key),
+                        hint="ارتباط با سرویس LLM برقرار نشد",
+                    )
                     logger.error(
                         "openai_compat.attempt_exception attempt=%s/%s duration_ms=%.2f "
                         "exception_type=%s message=%s",
@@ -161,6 +185,15 @@ def chat_completion(
                     res.status_code,
                     (time.perf_counter() - attempt_started) * 1000,
                 )
+                llm_trace.emit(
+                    "response",
+                    attempt=attempt_number,
+                    max_attempts=RATE_LIMIT_RETRIES,
+                    phase="chat_completion",
+                    status_code=res.status_code,
+                    duration_ms=round((time.perf_counter() - attempt_started) * 1000, 2),
+                    body=_redact_log_text((res.text or "")[:2000], key),
+                )
                 # Some gateways reject unknown fields — retry without reasoning_effort
                 if res.status_code >= 400 and effort and "reasoning" in (res.text or "").lower():
                     logger.warning(
@@ -170,6 +203,12 @@ def chat_completion(
                     )
                     payload.pop("reasoning_effort", None)
                     fallback_started = time.perf_counter()
+                    llm_trace.emit(
+                        "retry",
+                        attempt=attempt_number,
+                        reason="unsupported_reasoning_effort",
+                        hint="حذف reasoning_effort و تلاش دوباره",
+                    )
                     logger.info(
                         "openai_compat.attempt_started attempt=%s/%s phase=without_reasoning_effort",
                         attempt_number,
@@ -178,6 +217,15 @@ def chat_completion(
                     try:
                         res = client.post(url, headers=headers, json=payload)
                     except Exception as exc:
+                        llm_trace.emit(
+                            "error",
+                            attempt=attempt_number,
+                            phase="without_reasoning_effort",
+                            duration_ms=round((time.perf_counter() - fallback_started) * 1000, 2),
+                            error_type=type(exc).__name__,
+                            message=_redact_log_text(str(exc), key),
+                            hint="ارتباط با سرویس LLM برقرار نشد",
+                        )
                         logger.error(
                             "openai_compat.attempt_exception attempt=%s/%s "
                             "duration_ms=%.2f exception_type=%s message=%s",
@@ -196,10 +244,25 @@ def chat_completion(
                         res.status_code,
                         (time.perf_counter() - fallback_started) * 1000,
                     )
+                    llm_trace.emit(
+                        "response",
+                        attempt=attempt_number,
+                        phase="without_reasoning_effort",
+                        status_code=res.status_code,
+                        duration_ms=round((time.perf_counter() - fallback_started) * 1000, 2),
+                        body=_redact_log_text((res.text or "")[:2000], key),
+                    )
                 if res.status_code == 429 and attempt < RATE_LIMIT_RETRIES - 1:
                     wait = _parse_retry_seconds(res.text or "")
                     if not wait:
                         wait = min(8.0, 1.5 * (attempt + 1))
+                    llm_trace.emit(
+                        "retry",
+                        attempt=attempt_number,
+                        max_attempts=RATE_LIMIT_RETRIES,
+                        reason="rate_limit",
+                        wait_s=round(wait, 2),
+                    )
                     logger.warning(
                         "openai_compat.retry_scheduled attempt=%s/%s reason=rate_limit sleep_seconds=%.1f",
                         attempt_number,
@@ -219,6 +282,12 @@ def chat_completion(
                     continue
                 break
     except httpx.HTTPError as e:
+        llm_trace.emit(
+            "error",
+            error_type=type(e).__name__,
+            message=_redact_log_text(str(e), key),
+            hint="ارتباط با سرویس AI برقرار نشد",
+        )
         logger.error(
             "openai_compat.network_error exception_type=%s message=%s",
             type(e).__name__,
@@ -226,6 +295,11 @@ def chat_completion(
         )
         raise HTTPException(status_code=502, detail="ارتباط با سرویس AI برقرار نشد") from e
     except Exception as e:
+        llm_trace.emit(
+            "error",
+            error_type=type(e).__name__,
+            message=_redact_log_text(str(e), key),
+        )
         logger.error(
             "openai_compat.unexpected_exception exception_type=%s message=%s",
             type(e).__name__,
@@ -235,15 +309,19 @@ def chat_completion(
 
     assert res is not None
     if res.status_code >= 400:
+        detail = _provider_error_detail(res.status_code, res.text or "")
+        llm_trace.emit(
+            "error",
+            status_code=res.status_code,
+            message=_redact_log_text(res.text[:500], key),
+            hint=detail,
+        )
         logger.error(
             "openai_compat.provider_error status_code=%s response=%s",
             res.status_code,
             _redact_log_text(res.text[:500], key),
         )
-        raise HTTPException(
-            status_code=502,
-            detail=_provider_error_detail(res.status_code, res.text or ""),
-        )
+        raise HTTPException(status_code=502, detail=detail)
 
     data = res.json()
     try:
@@ -254,9 +332,17 @@ def chat_completion(
             # rare: some models put text in refusal / reasoning fields
             text = (msg.get("reasoning") or choice.get("text") or "").strip()
     except (KeyError, IndexError, TypeError):
+        llm_trace.emit(
+            "error",
+            status_code=res.status_code,
+            message=(res.text or "")[:500],
+            hint="پاسخ نامعتبر از سرویس AI (ساختار choices یافت نشد)",
+        )
         logger.error("openai-compat unexpected response status_code=%s", res.status_code)
         raise HTTPException(status_code=502, detail="پاسخ نامعتبر از سرویس AI")
 
     if not text:
+        llm_trace.emit("error", status_code=res.status_code, hint="سرویس AI پاسخ خالی برگرداند")
         raise HTTPException(status_code=502, detail="سرویس AI پاسخ خالی برگرداند")
+    llm_trace.emit("done", status_code=res.status_code, reply_chars=len(text))
     return text

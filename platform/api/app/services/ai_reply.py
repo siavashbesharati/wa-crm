@@ -16,7 +16,7 @@ from app.models import (
     PlatformSetting,
     SenderType,
 )
-from app.services import gemini, openai_compat
+from app.services import gemini, llm_trace, openai_compat
 from app.services.channel_labels import format_channel_awareness_for_prompt
 
 AI_DEFAULTS_KEY = "ai_defaults"
@@ -215,6 +215,18 @@ def generate_llm_text(
     """Call configured provider. Returns {reply, provider, model}. Raises on provider errors."""
     provider = (platform.get("provider") or "openai_compatible").strip().lower()
     temp = float(temperature if temperature is not None else platform.get("temperature") or 0.4)
+
+    key_value = platform.get("gemini_api_key") if provider == "gemini" else platform.get("api_key")
+    llm_trace.emit(
+        "config",
+        provider=provider,
+        model=resolve_model(platform),
+        base_url=str(platform.get("base_url") or ""),
+        temperature=temp,
+        max_tokens=int(platform.get("max_tokens") or 0) or None,
+        top_p=float(platform.get("top_p") if platform.get("top_p") is not None else 1.0),
+        api_key_configured=bool(str(key_value or "").strip()),
+    )
 
     if get_settings().is_desktop:
         from app.services import entitlement_keeper, router_client
@@ -580,6 +592,14 @@ def playground_reply(
         platform = get_platform_ai_settings(db)
 
     if not llm_is_configured(platform):
+        llm_trace.emit(
+            "config",
+            provider=str(platform.get("provider") or ""),
+            model=resolve_model(platform),
+            base_url=str(platform.get("base_url") or ""),
+            api_key_configured=False,
+            hint="کلید و Base URL را در تنظیمات AI ذخیره کنید",
+        )
         raise ValueError("سرویس AI پیکربندی نشده — کلید و Base URL را در تنظیمات AI ذخیره کنید")
 
     if system_prompt_override is not None and system_prompt_override.strip():

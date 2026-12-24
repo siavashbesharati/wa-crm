@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -9,6 +10,8 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
+
+from app.services import llm_trace
 
 logger = logging.getLogger("gemini")
 
@@ -59,6 +62,17 @@ def generate_text(
     if sys:
         payload["system_instruction"] = {"parts": [{"text": sys}]}
 
+    llm_trace.emit(
+        "request",
+        provider="gemini",
+        model=model_id,
+        method="POST",
+        url=url,
+        timeout_s=float(REQUEST_TIMEOUT_SECONDS),
+        headers={"Content-Type": "application/json", "x-goog-api-key": "[REDACTED] · ?key=[REDACTED]"},
+        payload=json.dumps(payload, ensure_ascii=False, indent=2),
+    )
+
     try:
         logger.info("gemini.client_create timeout_seconds=%s", REQUEST_TIMEOUT_SECONDS)
         with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
@@ -67,6 +81,15 @@ def generate_text(
             try:
                 res = client.post(url, params={"key": key}, json=payload)
             except Exception as exc:
+                llm_trace.emit(
+                    "error",
+                    attempt=1,
+                    max_attempts=1,
+                    duration_ms=round((time.perf_counter() - attempt_started) * 1000, 2),
+                    error_type=type(exc).__name__,
+                    message=_redact_log_text(str(exc), key),
+                    hint="ارتباط با Gemini برقرار نشد",
+                )
                 logger.error(
                     "gemini.attempt_exception attempt=1/1 duration_ms=%.2f "
                     "exception_type=%s message=%s",
@@ -80,7 +103,21 @@ def generate_text(
                 res.status_code,
                 (time.perf_counter() - attempt_started) * 1000,
             )
+            llm_trace.emit(
+                "response",
+                attempt=1,
+                max_attempts=1,
+                status_code=res.status_code,
+                duration_ms=round((time.perf_counter() - attempt_started) * 1000, 2),
+                body=_redact_log_text((res.text or "")[:2000], key),
+            )
     except httpx.HTTPError as e:
+        llm_trace.emit(
+            "error",
+            error_type=type(e).__name__,
+            message=_redact_log_text(str(e), key),
+            hint="ارتباط با Gemini برقرار نشد",
+        )
         logger.error(
             "gemini.network_error exception_type=%s message=%s",
             type(e).__name__,
@@ -88,6 +125,11 @@ def generate_text(
         )
         raise HTTPException(status_code=502, detail="ارتباط با Gemini برقرار نشد") from e
     except Exception as e:
+        llm_trace.emit(
+            "error",
+            error_type=type(e).__name__,
+            message=_redact_log_text(str(e), key),
+        )
         logger.error(
             "gemini.unexpected_exception exception_type=%s message=%s",
             type(e).__name__,
@@ -96,6 +138,12 @@ def generate_text(
         raise
 
     if res.status_code >= 400:
+        llm_trace.emit(
+            "error",
+            status_code=res.status_code,
+            message=_redact_log_text(res.text[:500], key),
+            hint="خطا از سرویس Gemini — کلید/مدل را بررسی کنید",
+        )
         logger.error(
             "gemini.provider_error status_code=%s response=%s",
             res.status_code,
@@ -111,9 +159,17 @@ def generate_text(
         parts = data["candidates"][0]["content"]["parts"]
         text = "".join(str(p.get("text") or "") for p in parts).strip()
     except (KeyError, IndexError, TypeError):
+        llm_trace.emit(
+            "error",
+            status_code=res.status_code,
+            message=(res.text or "")[:500],
+            hint="پاسخ نامعتبر از Gemini (ساختار candidates یافت نشد)",
+        )
         logger.error("gemini unexpected response status_code=%s", res.status_code)
         raise HTTPException(status_code=502, detail="پاسخ نامعتبر از Gemini")
 
     if not text:
+        llm_trace.emit("error", status_code=res.status_code, hint="Gemini پاسخ خالی برگرداند")
         raise HTTPException(status_code=502, detail="Gemini پاسخ خالی برگرداند")
+    llm_trace.emit("done", status_code=res.status_code, reply_chars=len(text))
     return text

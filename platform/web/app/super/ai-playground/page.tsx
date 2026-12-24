@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import SuperShell from "@/components/SuperShell";
 import { api } from "@/lib/api";
@@ -31,8 +31,15 @@ type Business = {
   status: string;
 };
 
+type TraceEvent = {
+  stage: string;
+  at_ms: number;
+  [key: string]: unknown;
+};
+
 type PlayResult = {
   ok: boolean;
+  error?: string;
   reply: string;
   confidence: number;
   sources: string[];
@@ -43,9 +50,109 @@ type PlayResult = {
   org_id: string;
   org_name: string;
   elapsed_ms: number;
+  llm_trace?: TraceEvent[];
 };
 
 const STAGES = ["جدید", "پیگیری", "پیشنهاد", "خرید", "بسته"];
+
+const TRACE_TONES: Record<string, "default" | "accent" | "success" | "danger"> = {
+  config: "default",
+  request: "accent",
+  attempt: "default",
+  response: "success",
+  retry: "accent",
+  done: "success",
+  error: "danger"
+};
+
+function traceTone(stage: string): "default" | "accent" | "success" | "danger" {
+  return TRACE_TONES[stage] || "default";
+}
+
+const preStyle: CSSProperties = {
+  margin: "6px 0 0",
+  padding: 10,
+  borderRadius: 8,
+  background: "var(--surface, #fff)",
+  border: "1px solid var(--border, #e2e8f0)",
+  overflow: "auto",
+  maxHeight: 240,
+  fontSize: 12,
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word"
+};
+
+function LlmTraceLog({ events }: { events: TraceEvent[] }) {
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      {events.map((ev, i) => {
+        const body = typeof ev.body === "string" ? ev.body : "";
+        const payload = typeof ev.payload === "string" ? ev.payload : "";
+        const message = typeof ev.message === "string" ? ev.message : "";
+        const hint = typeof ev.hint === "string" ? ev.hint : "";
+        const url = typeof ev.url === "string" ? ev.url : "";
+        const method = typeof ev.method === "string" ? ev.method : "";
+        const errorType = typeof ev.error_type === "string" ? ev.error_type : "";
+        return (
+          <div
+            key={`${i}-${ev.stage}-${ev.at_ms}`}
+            style={{
+              border: "1px solid var(--border, #e2e8f0)",
+              borderRadius: 10,
+              padding: 10,
+              background: "var(--surface-2, #f8fafc)"
+            }}
+          >
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <Badge tone={traceTone(ev.stage)}>{ev.stage}</Badge>
+              <span className="hint" dir="ltr">
+                +{ev.at_ms}ms
+              </span>
+              {ev.status_code != null ? <Badge>{String(ev.status_code)}</Badge> : null}
+              {ev.duration_ms != null ? (
+                <span className="hint" dir="ltr">
+                  {String(ev.duration_ms)} ms
+                </span>
+              ) : null}
+              {ev.attempt != null ? (
+                <span className="hint" dir="ltr">
+                  attempt {String(ev.attempt)}
+                  {ev.max_attempts != null ? `/${String(ev.max_attempts)}` : ""}
+                </span>
+              ) : null}
+              {ev.reason != null ? <span className="hint" dir="ltr">{String(ev.reason)}</span> : null}
+              {ev.wait_s != null ? (
+                <span className="hint" dir="ltr">
+                  wait {String(ev.wait_s)}s
+                </span>
+              ) : null}
+            </div>
+            <div dir="ltr" style={{ marginTop: 6, fontSize: 12 }}>
+              {method || url ? (
+                <div style={{ wordBreak: "break-all" }}>
+                  <strong>{method}</strong> {url}
+                </div>
+              ) : null}
+              {errorType ? <div>{errorType}</div> : null}
+              {message ? <div style={{ color: "var(--danger, #dc2626)" }}>{message}</div> : null}
+              {hint ? <div>{hint}</div> : null}
+              {ev.provider != null ? (
+                <div className="hint">
+                  provider={String(ev.provider)} model={String(ev.model ?? "")}
+                </div>
+              ) : null}
+              {ev.headers ? (
+                <pre style={preStyle}>{JSON.stringify(ev.headers, null, 2)}</pre>
+              ) : null}
+              {payload ? <pre style={preStyle}>{payload}</pre> : null}
+              {body ? <pre style={preStyle}>{body}</pre> : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function SuperAiPlaygroundPage() {
   const toast = useToast();
@@ -109,6 +216,9 @@ export default function SuperAiPlaygroundPage() {
         })
       });
       setResult(res);
+      if (res.ok === false) {
+        toast.push(res.error || "درخواست LLM ناموفق بود", "err");
+      }
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -295,12 +405,40 @@ export default function SuperAiPlaygroundPage() {
             </div>
           </Card>
 
-          {result ? (
+          {result && result.ok === false ? (
+            <Card
+              title="درخواست ناموفق"
+              help={{
+                title: "خطا",
+                body: "درخواست به سرویس LLM انجام نشد. جزئیات دقیق در لاگ پایین آمده است."
+              }}
+            >
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+                <Badge tone="danger">ناموفق</Badge>
+                <Badge>{result.elapsed_ms.toLocaleString("fa-IR")} ms</Badge>
+                {result.org_name ? <Badge>{result.org_name}</Badge> : null}
+              </div>
+              <div
+                style={{
+                  whiteSpace: "pre-wrap",
+                  padding: 14,
+                  borderRadius: 12,
+                  background: "var(--surface-2, #f1f5f9)",
+                  lineHeight: 1.7,
+                  color: "var(--danger, #dc2626)"
+                }}
+              >
+                {result.error || "خطای نامشخص"}
+              </div>
+            </Card>
+          ) : null}
+
+          {result && result.ok ? (
             <Card
               title="نتیجه"
               help={{
                 title: "نتیجه",
-                body: "پاسخ واقعی Gemini با تنظیمات فعال. منابع از دانش کسب‌وکار انتخاب‌شده می‌آیند."
+                body: "پاسخ واقعی مدل با تنظیمات فعال. منابع از دانش کسب‌وکار انتخاب‌شده می‌آیند."
               }}
               actions={
                 <Button variant="secondary" onClick={() => setShowPrompt((v) => !v)}>
@@ -362,6 +500,23 @@ export default function SuperAiPlaygroundPage() {
                   {result.system_prompt_used || "—"}
                 </pre>
               ) : null}
+            </Card>
+          ) : null}
+
+          {result?.llm_trace?.length ? (
+            <Card
+              title="لاگ درخواست LLM"
+              help={{
+                title: "لاگ دقیق",
+                body: "هر مرحله از تماس با سرویس LLM: پیکربندی، بدنه درخواست، پاسخ، تلاش‌های دوباره و خطا. کلید API به‌صورت [REDACTED] نمایش داده می‌شود."
+              }}
+              actions={
+                <Button variant="secondary" onClick={() => setResult(null)}>
+                  پاک کردن لاگ
+                </Button>
+              }
+            >
+              <LlmTraceLog events={result.llm_trace} />
             </Card>
           ) : null}
         </div>
