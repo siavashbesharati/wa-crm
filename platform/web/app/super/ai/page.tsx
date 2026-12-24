@@ -47,6 +47,9 @@ export default function SuperAiPage() {
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [pineconeKeyInput, setPineconeKeyInput] = useState("");
   const [reindexBusy, setReindexBusy] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsHint, setModelsHint] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -64,6 +67,7 @@ export default function SuperAiPage() {
         setApiKeyInput("");
         setGeminiKeyInput("");
         setPineconeKeyInput("");
+        if (data.llm_configured) void fetchModels({ silent: true });
       } catch (e) {
         toast.push(e instanceof Error ? e.message : "خطا", "err");
       } finally {
@@ -71,6 +75,40 @@ export default function SuperAiPage() {
       }
     })();
   }, [toast]);
+
+  /** Load the model ids the saved (or just typed) key is allowed to call. */
+  async function fetchModels(opts: { baseUrl?: string; apiKey?: string; silent?: boolean } = {}) {
+    const provider = (form?.provider || "openai_compatible").toLowerCase();
+    setModelsBusy(true);
+    setModelsHint("");
+    try {
+      const res = await api<{ ok: boolean; provider: string; models: string[] }>(
+        "/admin/ai-models",
+        {
+          method: "POST",
+          platform: true,
+          body: JSON.stringify({
+            base_url: (opts.baseUrl ?? form?.base_url ?? "").trim(),
+            api_key: (opts.apiKey ?? (provider === "gemini" ? geminiKeyInput : apiKeyInput)).trim()
+          })
+        }
+      );
+      const list = res.models || [];
+      setModels(list);
+      setModelsHint(
+        list.length
+          ? `${list.length.toLocaleString("fa-IR")} مدل بارگذاری شد`
+          : "مدلی برای این کلید برنگشت"
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا در بارگذاری مدل‌ها";
+      setModels([]);
+      setModelsHint(msg);
+      if (!opts.silent) toast.push(msg, "err");
+    } finally {
+      setModelsBusy(false);
+    }
+  }
 
   function applyPreset(key: string) {
     if (!form?.presets?.[key]) return;
@@ -171,12 +209,14 @@ export default function SuperAiPage() {
                 نوع اتصال
                 <SearchSelect
                   value={form.provider}
-                  onChange={(value) =>
+                  onChange={(value) => {
                     setForm({
                       ...form,
                       provider: value === "gemini" ? "gemini" : "openai_compatible"
-                    })
-                  }
+                    });
+                    setModels([]);
+                    setModelsHint("");
+                  }}
                   ariaLabel="نوع اتصال"
                 >
                   <option value="openai_compatible">
@@ -245,15 +285,41 @@ export default function SuperAiPage() {
                     style={{ textAlign: "left" }}
                   />
                 </label>
-                <label>
+                <label className="full">
                   مدل
-                  <input
-                    value={form.model || ""}
-                    onChange={(e) => setForm({ ...form, model: e.target.value })}
-                    placeholder="llama-3.3-70b-versatile"
-                    dir="ltr"
-                    style={{ textAlign: "left" }}
-                  />
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <SearchSelect
+                        value={form.model || ""}
+                        onChange={(value) => setForm({ ...form, model: value })}
+                        placeholder="انتخاب مدل"
+                        ariaLabel="مدل"
+                        searchPlaceholder="جستجوی مدل…"
+                        emptyText={modelsBusy ? "در حال بارگذاری…" : "مدلی بارگذاری نشده"}
+                      >
+                        {Array.from(
+                          new Set([...(form.model ? [form.model] : []), ...models])
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </SearchSelect>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      loading={modelsBusy}
+                      onClick={() => void fetchModels()}
+                      title="بارگذاری مدل‌ها از Base URL و کلید"
+                    >
+                      <i className="fa-solid fa-rotate" aria-hidden /> بارگذاری مدل‌ها
+                    </Button>
+                  </div>
+                  {modelsHint ? (
+                    <span className="hint" style={{ display: "block", marginTop: 6 }}>
+                      {modelsHint}
+                    </span>
+                  ) : null}
                 </label>
                 <label>
                   Temperature
@@ -332,13 +398,41 @@ export default function SuperAiPage() {
                     autoComplete="off"
                   />
                 </label>
-                <label>
+                <label className="full">
                   مدل Gemini
-                  <input
-                    value={form.gemini_model || ""}
-                    onChange={(e) => setForm({ ...form, gemini_model: e.target.value })}
-                    placeholder="gemini-2.0-flash"
-                  />
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <SearchSelect
+                        value={form.gemini_model || ""}
+                        onChange={(value) => setForm({ ...form, gemini_model: value })}
+                        placeholder="انتخاب مدل"
+                        ariaLabel="مدل Gemini"
+                        searchPlaceholder="جستجوی مدل…"
+                        emptyText={modelsBusy ? "در حال بارگذاری…" : "مدلی بارگذاری نشده"}
+                      >
+                        {Array.from(
+                          new Set([...(form.gemini_model ? [form.gemini_model] : []), ...models])
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </SearchSelect>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      loading={modelsBusy}
+                      onClick={() => void fetchModels()}
+                      title="بارگذاری مدل‌ها از کلید Gemini"
+                    >
+                      <i className="fa-solid fa-rotate" aria-hidden /> بارگذاری مدل‌ها
+                    </Button>
+                  </div>
+                  {modelsHint ? (
+                    <span className="hint" style={{ display: "block", marginTop: 6 }}>
+                      {modelsHint}
+                    </span>
+                  ) : null}
                 </label>
               </div>
             </Card>
