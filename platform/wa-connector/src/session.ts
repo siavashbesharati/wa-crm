@@ -4,8 +4,11 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   isJidBroadcast,
   makeCacheableSignalKeyStore,
+  type CacheStore,
+  type proto,
   type WASocket,
   type WAMessage,
+  type WAMessageKey,
 } from "@whiskeysockets/baileys";
 import QRCode from "qrcode";
 import pino from "pino";
@@ -37,10 +40,40 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
   let sock: WASocket | null = null;
   let stopped = false;
   let connected = false;
-  let restarting = false;
   let pairingCodeRequested = false;
   let authFlush: (() => Promise<void>) | null = null;
   const subscribedPresence = new Set<string>();
+  /**
+   * Recent messages (v7 `getMessage` contract): serves retry resends of our
+   * outbound messages and message-secret fallbacks for inbound poll votes /
+   * reactions. Key includes fromMe so both directions resolve independently.
+   */
+  const messageStore = new Map<string, proto.IMessage>();
+  const MESSAGE_STORE_MAX = 512;
+  const storeKey = (key: WAMessageKey) =>
+    `${key.remoteJid || ""}:${key.id || ""}:${key.fromMe ? "me" : "them"}`;
+  const rememberMessage = (
+    key: WAMessageKey | undefined | null,
+    message: proto.IMessage | undefined | null
+  ) => {
+    if (!key?.id || !message) return;
+    const k = storeKey(key);
+    messageStore.delete(k);
+    messageStore.set(k, message);
+    if (messageStore.size > MESSAGE_STORE_MAX) {
+      const oldest = messageStore.keys().next().value;
+      if (oldest) messageStore.delete(oldest);
+    }
+  };
+  // Survives socket recreation within this session handle (7.2.2: retry
+  // counters only persist across reconnects when the same cache is reused).
+  const msgRetryCounter = new Map<string, number>();
+  const msgRetryCounterCache = {
+    get: (key: string) => msgRetryCounter.get(key),
+    set: (key: string, value: number) => {
+      msgRetryCounter.set(key, value);
+    },
+  } as CacheStore;
   /** Keep "typing…" alive while AI prepares a reply (presence expires ~10s). */
   const composingTimers = new Map<string, ReturnType<typeof setInterval>>();
   const composingStartedAt = new Map<string, number>();
@@ -128,7 +161,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     }
   };
 
-  const boot = async () => {
+  const createSocket = async () => {
     if (stopped) return;
     pairingCodeRequested = false;
     const { state, saveCreds, flush, hasPersistedSession } = await loadAuthState(accountId);
@@ -146,6 +179,13 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       syncFullHistory: false,
       markOnlineOnConnect: false,
       generateHighQualityLinkPreview: false,
+      // v7 lifecycle: create the socket idle, then await connect() once.
+      // Baileys itself handles reconnection for transient closes.
+      autoConnect: false,
+      // Serves retry resends of our outbound messages and message-secret
+      // fallbacks for inbound poll votes / reactions.
+      getMessage: async (key) => messageStore.get(storeKey(key)),
+      msgRetryCounterCache,
     });
 
     sock.ev.on("creds.update", async () => {
@@ -272,8 +312,9 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           }
           return;
         }
-        // Transient close (network / 408 / etc): mark offline so the panel can alert,
-        // then auto-reconnect. Keep auth — user does not need to re-scan unless loggedOut.
+        // Transient close (network / 408 / etc): mark offline so the panel can alert.
+        // Baileys' reconnect policy retries with backoff — no manual reboot here
+        // (a second socket on the same account causes connectionReplaced loops).
         try {
           await api.putPairState(accountId, {
             pairing_state: "reconnecting",
@@ -281,13 +322,6 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           });
         } catch {
           /* ignore */
-        }
-        if (!stopped && !restarting) {
-          restarting = true;
-          setTimeout(() => {
-            restarting = false;
-            void boot();
-          }, 3000);
         }
       }
     });
@@ -301,6 +335,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
 
     async function processInbound(msg: WAMessage, suppressAutoReply = false) {
       try {
+        rememberMessage(msg.key, msg.message);
         const jid = msg.key.remoteJid || "";
         if (!jid || isJidBroadcast(jid)) return;
         const fromMe = !!msg.key?.fromMe;
@@ -435,9 +470,18 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         log.warn({ err, accountId }, "presence report failed");
       }
     });
+
+    // v7 lifecycle: socket is created idle (autoConnect:false) — connect once.
+    // Resolves when logged in; rejects only when no reconnect follows
+    // (loggedOut / unpaired) — the close handler above already updated panel state.
+    try {
+      await sock.connect();
+    } catch (err) {
+      log.warn({ err, accountId }, "initial connect rejected — no reconnect follows");
+    }
   };
 
-  await boot();
+  await createSocket();
 
   return {
     accountId,
@@ -457,7 +501,9 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         /* ignore */
       }
       try {
-        sock?.end(undefined);
+        // destroy() releases the socket permanently (end() would let Baileys
+        // try to reconnect a session we are deliberately stopping).
+        sock?.destroy();
       } catch {
         /* ignore */
       }
@@ -469,6 +515,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       // AI reply ready (or manual send): stop typing indicator, then deliver
       await stopComposing(jid);
       const sent = await sock.sendMessage(jid, { text });
+      rememberMessage(sent?.key, sent?.message);
       // Stay offline-ish so the phone still gets push notifications
       try {
         await sock.sendPresenceUpdate("unavailable");
