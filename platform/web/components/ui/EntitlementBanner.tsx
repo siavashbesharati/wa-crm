@@ -10,9 +10,16 @@ import {
   type EntitlementState
 } from "@/lib/entitlement";
 
+/** The desktop app has no payment gateway of its own — paying happens on the website. */
+const BILLING_WEB_URL = "https://bidar-app.ir/billing";
+
 /**
  * The one number this machine must not get wrong: is it still allowed to use Bidar.
  * The desktop API keeps the answer fresh (app/services/entitlement_keeper.py); this only reads it.
+ *
+ * A refused number may not use the panel at all — a brand-new customer pays on the website first,
+ * and the same block lifts on the next check once that payment lands as a `licences` row. The
+ * softer reasons (signed out, not yet verified) stay a banner: neither is a refusal.
  */
 export default function EntitlementBanner() {
   const [state, setState] = useState<EntitlementState | null>(null);
@@ -48,8 +55,45 @@ export default function EntitlementBanner() {
   if (!notice) return null;
 
   const banned = BANNED_REASONS.includes(notice.reason);
+
+  if (banned) {
+    return (
+      <div
+        className="update-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="entitlement-block-title"
+      >
+        <div className="update-modal">
+          <h2 id="entitlement-block-title" className="update-modal-title">
+            دسترسی فعال نیست
+          </h2>
+          <p className="update-modal-text">{notice.text}</p>
+          <p className="update-modal-text">
+            برای فعالسازی، اشتراک را در سایت بیدار پرداخت کنید؛ بعد از پرداخت همینجا
+            «بررسی دوباره» را بزنید.
+          </p>
+          <div className="update-modal-actions">
+            <button type="button" className="btn" onClick={() => void recheck()} disabled={busy}>
+              {busy ? "در حال بررسی…" : "بررسی دوباره"}
+            </button>
+            <a
+              className="btn secondary"
+              href={BILLING_WEB_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
+              پرداخت در سایت بیدار
+            </a>
+          </div>
+          <p className="update-modal-foot">شماره: {state?.phone || "—"}</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className={`entitlement-banner ${banned ? "is-banned" : "is-soft"}`} role="status">
+    <div className="entitlement-banner is-soft" role="status">
       <span className="entitlement-banner-dot" aria-hidden />
       <span className="entitlement-banner-label">{notice.label}</span>
       <span className="entitlement-banner-text">{notice.text}</span>

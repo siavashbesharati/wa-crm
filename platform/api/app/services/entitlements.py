@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Licence
-from app.plans import plan_exists
+from app.plans import plan_exists, plan_limits
 from app.services.phone import normalize_phone_for_storage, phone_aliases
 
 logger = logging.getLogger("entitlements")
@@ -159,6 +159,53 @@ def grant(
     db.commit()
     db.refresh(row)
     logger.info("allowlist granted phone=%s plan=%s holder=%s", row.phone, row.plan, row.holder)
+    return row
+
+
+def renew_from_payment(db: Session, *, phone: str, plan: str, days: int = 30) -> Licence | None:
+    """A website payment is the act of selling: it writes the allowlist row the desktop polls.
+
+    The customer who pays on the site is the same person who installs the exe (no cloud tier), so
+    a number that was never on the allowlist **gets a row here** — that is how a self-serve buyer
+    is unblocked without the operator touching /super. A free plan is not a sale and is ignored,
+    so a demo payment can never hand out the paid app. A perpetual row stays perpetual; a dated
+    one is extended from the later of now and its own expiry. A revoked row is revived — the
+    customer paid, exactly the "renewed row supersedes a revoked one" case `_candidates` allows.
+    """
+    slug = (plan or "").strip().lower()
+    if not slug or not plan_exists(slug, db=db):
+        return None
+    if int(plan_limits(slug, db=db).get("price_irr") or 0) <= 0:
+        return None
+    stored = normalize_phone_for_storage(phone or "") or (phone or "").strip()
+    if not stored:
+        return None
+    now = datetime.utcnow()
+    rows = _candidates(db, stored)
+    if not rows:
+        row = Licence(
+            phone=stored,
+            plan=slug,
+            status="active",
+            expires_at=now + timedelta(days=days),
+            note="خرید از سایت بیدار",
+            llm_calls=0,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        logger.info("allowlist created by payment phone=%s plan=%s", row.phone, row.plan)
+        return row
+    row = rows[0]
+    row.status = "active"
+    row.plan = slug
+    if row.expires_at is not None:
+        base = row.expires_at if row.expires_at > now else now
+        row.expires_at = base + timedelta(days=days)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    logger.info("allowlist renewed by payment phone=%s plan=%s", row.phone, row.plan)
     return row
 
 

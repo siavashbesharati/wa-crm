@@ -11,6 +11,11 @@ import { PageLoading } from "@/components/ui/Spinner";
 import { TrustStrip } from "@/components/ui/TrustStrip";
 import { api, getSession } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
+import { ENTITLEMENT_POLL_MS, type EntitlementState } from "@/lib/entitlement";
+import { IS_DESKTOP } from "@/lib/build-target";
+
+/** The desktop app has no payment gateway of its own — paying happens on the website. */
+const BILLING_WEB_URL = "https://bidar-app.ir/billing";
 
 type Plan = {
   id: string;
@@ -108,6 +113,35 @@ function BillingPageInner() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const orgPlanRef = useRef("");
+  useEffect(() => {
+    orgPlanRef.current = org?.plan || "";
+  }, [org?.plan]);
+
+  /**
+   * Desktop: the payment itself happens on the website, so the only thing left here is to read
+   * the result back. This forces the entitlement keeper to ask the router now (instead of waiting
+   * for its 30-minute timer) and reloads the org when the plan actually changed.
+   */
+  const syncEntitlement = useCallback(async () => {
+    try {
+      const st = await api<EntitlementState>("/desktop/entitlement/check", { method: "POST" });
+      if (st.valid && st.plan && st.plan !== orgPlanRef.current) {
+        toast.push(`اشتراک روی سرور به‌روز شد — پلن ${st.plan}`, "ok");
+        await load();
+      }
+    } catch {
+      /* offline or not signed in yet — the entitlement banner owns that wording */
+    }
+  }, [load, toast]);
+
+  useEffect(() => {
+    if (!IS_DESKTOP || loading) return;
+    void syncEntitlement();
+    const id = window.setInterval(() => void syncEntitlement(), ENTITLEMENT_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [loading, syncEntitlement]);
 
   useEffect(() => {
     if (paidHandled.current || loading) return;
@@ -255,7 +289,21 @@ function BillingPageInner() {
               ))}
             </div>
 
-            {isOwner ? (
+            {IS_DESKTOP ? (
+              <div className="wizard-actions" style={{ marginTop: 16 }}>
+                <a
+                  className="btn wizard-btn"
+                  href={BILLING_WEB_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  پرداخت / تمدید در سایت بیدار
+                </a>
+                <span className="hint">
+                  پرداخت در سایت انجام می‌شود — نتیجه به‌طور خودکار همین‌جا اعمال می‌گردد.
+                </span>
+              </div>
+            ) : isOwner ? (
               <div className="wizard-actions" style={{ marginTop: 16 }}>
                 <Button className="wizard-btn" loading={busy} onClick={pay}>
                   {payLabel()}

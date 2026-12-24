@@ -11467,49 +11467,81 @@ a.btn.wizard-btn.secondary:hover {
   padding: 8px 16px 2px;
 }
 
-/* Update banner — fixed bottom card when a desktop update is available */
-.update-banner {
+/* Update modal — full-screen blocking popup while a desktop update must be installed */
+.update-modal-backdrop {
   position: fixed;
-  inset-inline: 16px;
-  bottom: 16px;
-  z-index: 400;
+  inset: 0;
+  z-index: 1000;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--accent);
-  border-radius: 12px;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+}
+.update-modal {
+  width: min(440px, 100%);
+  padding: 24px 22px 20px;
+  border: 1px solid var(--border, #e5eaf3);
+  border-radius: 16px;
   background: var(--surface, #fff);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  text-align: center;
+}
+.update-modal-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 800;
+}
+.update-modal-text {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--text-muted, #4b5b7a);
+}
+.update-modal-progress {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
   font-size: 13px;
-}
-.update-banner-text {
-  flex: 1;
-  min-width: 0;
-}
-.update-banner-btn {
-  flex-shrink: 0;
-  padding: 7px 16px;
-  font-size: 12.5px;
-  font-weight: 700;
-}
-.update-banner-progress {
-  flex-shrink: 0;
-  font-size: 12px;
   font-weight: 600;
   color: var(--accent);
 }
-.update-banner-close {
-  flex-shrink: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: 13px;
-  opacity: 0.55;
-  padding: 4px;
+.update-modal-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e8eefb;
 }
-.update-banner-close:hover {
-  opacity: 1;
+.update-modal-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #60a5fa);
+  transition: width 200ms var(--ease, ease);
+}
+.update-modal-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12.5px;
+  line-height: 1.9;
+  text-align: right;
+}
+.update-modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+.update-modal-actions .btn {
+  min-width: 120px;
+}
+.update-modal-foot {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  opacity: 0.6;
 }
 
 /* ——— آنبوردینگ گفتگومحور: کارت‌های داخل حباب ——— */

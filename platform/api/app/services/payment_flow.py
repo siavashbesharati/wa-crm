@@ -46,12 +46,19 @@ def apply_paid_plan(
     create_seat: bool = False,
 ) -> str | None:
     """Apply plan after successful payment. create_seat is ignored (extension removed)."""
-    _ = (user, create_seat)
+    _ = create_seat
     org.plan = plan
     extend_subscription(org, plan=plan)
     if purpose == "onboarding":
         org.onboarding_step = "ai_settings"
     db.add(org)
+    # A desktop licence is a `licences` row, not the org plan; a payment here would otherwise
+    # never reach the exe that keeps polling /router/session/check. No-op for anyone who is not
+    # already on that allowlist (i.e. every hosted subscriber).
+    if user is not None and (user.phone or "").strip():
+        from app.services.entitlements import renew_from_payment
+
+        renew_from_payment(db, phone=user.phone, plan=plan)
     return None
 
 
