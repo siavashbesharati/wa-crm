@@ -103,7 +103,8 @@ export async function loadAuthState(accountId: string): Promise<{
           const value = keys[type]?.[id];
           if (value == null) continue;
           if (type === "app-state-sync-key") {
-            data[id] = proto.Message.AppStateSyncKeyData.fromObject(
+            // v7: proto helpers keep only .create()/.encode()/.decode() — fromObject was removed
+            data[id] = proto.Message.AppStateSyncKeyData.create(
               value as object
             ) as unknown as SignalDataTypeMap[typeof type];
           } else {
