@@ -44,31 +44,48 @@ def start_phone_auth(phone: str) -> dict[str, Any]:
     phone_int = normalize_iranian_phone(phone)
     try:
         from bale import auth as bale_auth
+        from bale import bale_pb2 as pb
     except ImportError as exc:
         raise BaleAuthError(
             "کتابخانه بله روی سرور نصب نیست (bale-sdk)",
             status_code=503,
         ) from exc
 
+    # Mirror web.bale.ai/login: the real web client sends options
+    # [TELEGRAM_GATEWAY=0, SIX_DIGIT_OTP=1]. Without SIX_DIGIT_OTP the server
+    # falls back to a legacy flow whose SMS tells the user to update Bale.
+    import uuid
+
+    req = pb.StartPhoneAuthRequest()
+    req.phoneNumber = phone_int
+    req.appId = 4
+    req.apiKey = bale_auth.WEB_API_KEY
+    req.deviceHash = str(uuid.uuid4()).encode("ascii")
+    req.deviceTitle = "Chrome_148.0.0.0, macOS"
+    req.sendCodeType = 1
+    req.options.extend([0, 1])
+
     try:
-        session = bale_auth.start_phone_auth(phone_int)
-    except ValueError as exc:
-        raise BaleAuthError("شماره موبایل نامعتبر است") from exc
+        data, _ = bale_auth._post_grpc_web(
+            "/bale.auth.v1.Auth/StartPhoneAuth", req.SerializeToString()
+        )
+        resp = pb.StartPhoneAuthResponse()
+        resp.ParseFromString(data)
     except Exception as exc:  # noqa: BLE001
         log.warning("[Bale] OTP request failed: %s", _safe_exc_text(exc))
         raise BaleAuthError("ارسال کد ورود ناموفق بود", status_code=502) from exc
 
-    tx = getattr(session, "transaction_hash", "") or ""
+    tx = str(resp.transactionHash or "").strip()
     if not tx:
         raise BaleAuthError("پاسخ احراز هویت بله ناقص است", status_code=502)
 
-    sent_code_type = int(getattr(session, "sent_code_type", 0) or 0)
+    sent_code_type = int(resp.sentCodeType or 0)
     log.info("[Bale] OTP requested phone=%s sent_code_type=%s", format_phone_display(phone_int), sent_code_type)
     return {
         "phone": format_phone_display(phone_int),
         "transaction_hash": tx,
-        "is_registered": bool(getattr(session, "is_registered", False)),
-        "activation_type": int(getattr(session, "activation_type", 0) or 0),
+        "is_registered": bool(resp.isRegistered),
+        "activation_type": int(resp.activationType or 0),
         "sent_code_type": sent_code_type,
     }
 
@@ -76,8 +93,8 @@ def start_phone_auth(phone: str) -> dict[str, Any]:
 def validate_code(pending: dict[str, Any], code: str) -> dict[str, Any]:
     """Complete OTP. Returns session blob — caller must encrypt; never log token."""
     code = (code or "").translate(_PERSIAN_DIGITS).strip()
-    if not re.fullmatch(r"^\d{5}$", code):
-        raise BaleAuthError("کد ورود باید ۵ رقم باشد")
+    if not re.fullmatch(r"^\d{5,6}$", code):
+        raise BaleAuthError("کد ورود باید ۵ یا ۶ رقم باشد")
     tx = str((pending or {}).get("transaction_hash") or "").strip()
     if not tx:
         raise BaleAuthError("ابتدا شماره را ارسال کنید")
