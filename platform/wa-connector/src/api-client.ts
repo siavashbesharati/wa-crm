@@ -135,6 +135,21 @@ export const api = {
     accountId: string,
     payload: { external_message_id: string; status: string | number }
   ) => request("POST", `/internal/wa/sessions/${accountId}/message-status`, payload),
+  /** Push a WhatsApp Business chat-assignment change so the CRM mirrors it. */
+  ingestAssignment: (
+    accountId: string,
+    payload: {
+      account_id: string;
+      external_chat_id: string;
+      agent_id: string;
+      agent_name?: string;
+    }
+  ) =>
+    request<{ ok: boolean; lead_id?: string; assignee_id?: string | null }>(
+      "POST",
+      `/internal/wa/chat-assignment`,
+      payload
+    ),
   reportPresence: (
     accountId: string,
     payload: { chat_jid: string; state: string; ttl_sec?: number; last_seen?: number }

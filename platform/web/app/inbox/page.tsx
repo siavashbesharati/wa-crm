@@ -43,11 +43,13 @@ type Thread = {
     lead_score?: number;
     bot_paused?: boolean;
     notes?: string;
+    assignee_id?: string | null;
     ai_meta?: {
       sentiment?: string;
       suggested_stage?: string;
       confidence?: number;
       escalation?: boolean;
+      wa_agent?: { id?: string; name?: string };
     };
   };
   accounts: {
@@ -83,9 +85,19 @@ function threadLead(t: Thread): Lead {
     stage: t.lead.stage,
     tags: t.lead.tags || [],
     notes: t.lead.notes || "",
-    assignee_id: null
+    assignee_id: t.lead.assignee_id || null
   };
 }
+
+type WaAgentRow = {
+  id: string;
+  name: string;
+  device_id: number;
+  is_me: boolean;
+  deleted: boolean;
+  member_id: string;
+  member_name: string;
+};
 
 type Message = {
   id: string;
@@ -401,6 +413,11 @@ function InboxPageInner() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
+  // WhatsApp Business chat assignment
+  const [waAssignOpen, setWaAssignOpen] = useState(false);
+  const [waAgents, setWaAgents] = useState<WaAgentRow[]>([]);
+  const [waAgentsLoading, setWaAgentsLoading] = useState(false);
+  const [waAgentsError, setWaAgentsError] = useState("");
   // Location editor (map pin / request customer's location)
   const [locEditorOpen, setLocEditorOpen] = useState(false);
   const [locMode, setLocMode] = useState<"pin" | "request">("pin");
@@ -556,6 +573,7 @@ function InboxPageInner() {
     setActionBarFor(null);
     setSelectedProduct(null);
     setCatalogOpen(false);
+    setWaAssignOpen(false);
     setLocEditorOpen(false);
     setLocationDraft(null);
     setPollEditorOpen(false);
@@ -1029,6 +1047,53 @@ function InboxPageInner() {
     setCatalogOpen(false);
   }
 
+  async function openWaAssign() {
+    if (!active) return;
+    setWaAssignOpen(true);
+    setWaAgentsError("");
+    setWaAgentsLoading(true);
+    try {
+      const res = await api<{ ok: boolean; agents: WaAgentRow[]; error: string }>(
+        `/messages/wa-agents?lead_id=${encodeURIComponent(active.lead.id)}`
+      );
+      if (!res.ok) {
+        setWaAgentsError(res.error || "خواندن عامل‌های واتساپ ناموفق بود");
+        setWaAgents([]);
+      } else {
+        setWaAgents((res.agents || []).filter((a) => !a.deleted));
+      }
+    } catch (e) {
+      setWaAgentsError(e instanceof Error ? e.message : "خطا در خواندن عامل‌های واتساپ");
+    } finally {
+      setWaAgentsLoading(false);
+    }
+  }
+
+  async function assignWaAgent(agentId: string) {
+    if (!active) return;
+    try {
+      await api("/messages/wa-assign", {
+        method: "POST",
+        body: JSON.stringify({ lead_id: active.lead.id, agent_id: agentId })
+      });
+      toast.push(agentId ? "چت اختصاص یافت" : "اختصاص حذف شد");
+      setWaAssignOpen(false);
+      await openThread(active, { quiet: true });
+      await load({ quiet: true });
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در اختصاص چت", "err");
+    }
+  }
+
+  const activeAssigneeName = (() => {
+    if (!active) return "";
+    const waAgent = active.lead.ai_meta?.wa_agent?.name?.trim();
+    const member = members.find((m) => m.user_id === active.lead.assignee_id);
+    if (member) return member.display_name || member.phone;
+    if (waAgent) return waAgent;
+    return active.lead.assignee_id ? "مسئول" : "";
+  })();
+
   async function requestSuggest() {
     if (!active) return;
     const lastInbound = chronological.filter((m) => m.direction === "inbound").slice(-1)[0];
@@ -1262,6 +1327,19 @@ function InboxPageInner() {
                             شروع ربات
                           </Button>
                         </>
+                      ) : null}
+                      {isWaThread ? (
+                        <button
+                          type="button"
+                          className={`chat-assign-chip${activeAssigneeName ? " assigned" : ""}`}
+                          title="اختصاص چت به عامل واتساپ"
+                          aria-label="اختصاص چت"
+                          onClick={() => void openWaAssign()}
+                        >
+                          👤 {activeAssigneeName || "اختصاص مسئول"}
+                        </button>
+                      ) : activeAssigneeName ? (
+                        <span className="chat-assign-chip assigned">👤 {activeAssigneeName}</span>
                       ) : null}
                     </div>
                     {activeTags.length > 0 || activeSentiment ? (
@@ -1911,6 +1989,75 @@ function InboxPageInner() {
                           ))}
                         </div>
                       )}
+                    </div>
+                  </div>
+                ) : null}
+                {waAssignOpen ? (
+                  <div className="chat-catalog-overlay" onClick={() => setWaAssignOpen(false)}>
+                    <div
+                      className="chat-catalog-modal chat-assign-modal"
+                      role="dialog"
+                      aria-label="اختصاص چت"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="chat-catalog-head">
+                        <strong>اختصاص چت به عامل</strong>
+                        <button
+                          type="button"
+                          className="chat-catalog-close"
+                          aria-label="بستن"
+                          onClick={() => setWaAssignOpen(false)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      {waAgentsLoading ? (
+                        <PageLoading label="خواندن عامل‌ها…" variant="compact" />
+                      ) : waAgentsError ? (
+                        <p className="chat-catalog-error">{waAgentsError}</p>
+                      ) : waAgents.length === 0 ? (
+                        <p className="chat-catalog-error">
+                          عامل واتساپی یافت نشد — این قابلیت به حساب WhatsApp Business با
+                          دسترسی اختصاص چت نیاز دارد.
+                        </p>
+                      ) : (
+                        <div className="chat-assign-list">
+                          {waAgents.map((a) => {
+                            const current = active?.lead.ai_meta?.wa_agent?.id === a.id;
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                className={`chat-assign-item${current ? " current" : ""}`}
+                                onClick={() => void assignWaAgent(a.id)}
+                              >
+                                <span className="chat-assign-name" dir="auto">
+                                  {a.name || a.id}
+                                  {a.is_me ? " (خودم)" : ""}
+                                </span>
+                                {a.member_name ? (
+                                  <span className="chat-assign-member">
+                                    همکار: {a.member_name}
+                                  </span>
+                                ) : null}
+                                {current ? <span className="chat-assign-current">فعلی</span> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {!waAgentsLoading ? (
+                        <div className="chat-assign-footer">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void assignWaAgent("")}
+                          >
+                            حذف اختصاص
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}

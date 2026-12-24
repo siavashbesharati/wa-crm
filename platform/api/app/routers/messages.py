@@ -30,10 +30,13 @@ from app.schemas import (
     OutboundJobOut,
     ProductOutboundIn,
     SendMessageIn,
+    WaAgentOut,
+    WaAssignIn,
 )
 from app.services.bot_commands import BOT_ACK_START, ack_for_command, parse_bot_command
 from app.services.reply_trace import get_trace_events, trace_event
 from app.services.queue import enqueue
+from app.services.wa_assignment import agent_member_info, apply_wa_assignment, match_org_member
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -1625,6 +1628,41 @@ def _connector_catalog(account_id: str) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _connector_agents(account_id: str) -> dict:
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.get(
+            f"{wa_connector_base_url()}/agents/{account_id}",
+            timeout=15.0,
+        )
+        if r.status_code >= 400:
+            return {"ok": False, "error": r.text}
+        return r.json() if r.content else {"ok": False, "error": "empty response"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _connector_assign(account_id: str, jid: str, agent_id: str) -> dict:
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.post(
+            f"{wa_connector_base_url()}/assign/{account_id}",
+            json={"jid": jid, "agent_id": agent_id},
+            timeout=15.0,
+        )
+        if r.status_code >= 400:
+            return {"ok": False, "error": r.text}
+        return r.json() if r.content else {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 def _wa_message_for_action(
     message_id: str,
     auth: AuthContext,
@@ -1822,6 +1860,97 @@ def get_wa_catalog(
             "error": result.get("error") or "کاتالوگ خوانده نشد",
         }
     return {"ok": True, "products": result.get("products") or [], "error": ""}
+
+
+@router.get("/wa-agents")
+def list_wa_agents(
+    lead_id: str | None = None,
+    account_id: str | None = None,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """WhatsApp Business agents (chat assignment) — matched to CRM members."""
+    if lead_id:
+        _lead, acc, _link, _jid = _wa_link_and_jid(
+            db=db, org_id=auth.org.id, lead_id=lead_id, account_id=account_id
+        )
+    elif account_id:
+        acc = (
+            db.query(ChannelAccount)
+            .filter(ChannelAccount.id == account_id, ChannelAccount.org_id == auth.org.id)
+            .first()
+        )
+        if not acc:
+            raise HTTPException(status_code=404, detail="اکانت واتساپ یافت نشد")
+    else:
+        acc = (
+            db.query(ChannelAccount)
+            .filter(
+                ChannelAccount.org_id == auth.org.id,
+                ChannelAccount.connector_type == "baileys",
+            )
+            .first()
+        )
+        if not acc:
+            raise HTTPException(status_code=404, detail="اکانت واتساپ یافت نشد")
+    result = _connector_agents(acc.id)
+    if not result.get("ok"):
+        return {"ok": False, "agents": [], "error": result.get("error") or "خواندن عامل‌ها ناموفق بود"}
+    out = []
+    for a in result.get("agents") or []:
+        if not isinstance(a, dict):
+            continue
+        agent_id = str(a.get("id") or "")
+        if not agent_id:
+            continue
+        member_id, member_name = agent_member_info(db, auth.org.id, agent_id)
+        out.append(
+            WaAgentOut(
+                id=agent_id,
+                name=str(a.get("name") or ""),
+                device_id=int(a.get("deviceId") or 0),
+                is_me=bool(a.get("isMe")),
+                deleted=bool(a.get("deleted")),
+                member_id=member_id,
+                member_name=member_name,
+            )
+        )
+    return {"ok": True, "agents": out, "error": ""}
+
+
+@router.post("/wa-assign")
+def assign_wa_chat(
+    body: WaAssignIn,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Assign a WhatsApp chat to a business agent ("" clears). Mirrors onto the lead."""
+    lead, acc, _link, jid = _wa_link_and_jid(db=db, org_id=auth.org.id, lead_id=body.lead_id)
+    if "@g.us" in jid:
+        raise HTTPException(status_code=400, detail="اختصاص چت گروهی پشتیبانی نمی‌شود")
+    agent_id = (body.agent_id or "").strip()
+    agent_name = ""
+    if agent_id:
+        # Resolve the display name from the connector's agent list when possible
+        result = _connector_agents(acc.id)
+        for a in result.get("agents") or []:
+            if isinstance(a, dict) and str(a.get("id") or "") == agent_id:
+                agent_name = str(a.get("name") or "")
+                break
+    result = _connector_assign(acc.id, jid, agent_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error") or "اختصاص چت ناموفق بود")
+    member = match_org_member(db, auth.org.id, agent_id) if agent_id else None
+    apply_wa_assignment(lead, agent_id, agent_name, member)
+    db.add(lead)
+    db.commit()
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "member_id": member.id if member else "",
+        "assignee_id": lead.assignee_id,
+    }
 
 
 @router.get("/inbox", response_model=list[MessageOut])

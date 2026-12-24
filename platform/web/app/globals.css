@@ -4263,6 +4263,76 @@ a.btn.wizard-btn:hover {
   font-size: 13.5px;
   margin: 8px 0;
 }
+.chat-assign-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  border: 1px dashed rgba(11, 20, 26, 0.25);
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+}
+.chat-assign-chip.assigned {
+  border-style: solid;
+  border-color: transparent;
+  background: rgba(11, 20, 26, 0.06);
+  color: var(--text, #111b21);
+  cursor: default;
+}
+button.chat-assign-chip.assigned { cursor: pointer; }
+.chat-assign-modal { max-width: 360px; }
+.chat-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-bottom: 4px;
+}
+.chat-assign-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: inherit;
+  text-align: start;
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+.chat-assign-item:hover {
+  border-color: var(--wa-out, #dcf8c6);
+  box-shadow: 0 1px 3px rgba(11, 20, 26, 0.08);
+}
+.chat-assign-item.current {
+  border-color: var(--wa-out, #25d366);
+  background: rgba(37, 211, 102, 0.07);
+}
+.chat-assign-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #111b21;
+}
+.chat-assign-member {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.chat-assign-current {
+  font-size: 11px;
+  color: #128c7e;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.chat-assign-footer {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-start;
+}
 .chat-catalog-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

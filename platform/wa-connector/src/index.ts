@@ -263,6 +263,61 @@ function startHealthServer() {
       })();
       return;
     }
+    // GET /agents/:accountId — linked WhatsApp Business agents (chat assignment)
+    if (req.url?.startsWith("/agents/") && req.method === "GET") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const agents = await session.listAgents();
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, agents }));
+        } catch (err) {
+          log.warn({ err }, "agents read failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
+    // POST /assign/:accountId  { jid, agent_id } — agent_id "" clears assignment
+    if (req.url?.startsWith("/assign/") && req.method === "POST") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const body = await readJsonBody(req);
+          const jid = String(body.jid || "").trim();
+          const agentId = String(body.agent_id || "").trim();
+          if (!jid) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "jid required" }));
+            return;
+          }
+          if (agentId) await session.assignChat(jid, agentId);
+          else await session.unassignChat(jid);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, jid, agent_id: agentId }));
+        } catch (err) {
+          log.warn({ err }, "assign failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
     if (req.url?.startsWith("/groups/") && req.method === "GET") {
       void (async () => {
         try {

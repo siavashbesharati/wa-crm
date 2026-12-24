@@ -14,6 +14,8 @@ from app.models import (
     ChannelType,
     ConnectorRole,
     ConnectorSession,
+    Lead,
+    LeadAccountLink,
     Message,
     OutboundJob,
     OutboundStatus,
@@ -24,11 +26,13 @@ from app.schemas import (
     MessageIngestOut,
     WaAuthStateIn,
     WaAuthStateOut,
+    WaChatAssignmentIn,
     WaPairStateIn,
 )
 from app.services.reply_trace import job_trace_id, trace_event
 from app.services.wa_crypto import decrypt_text, encrypt_text
 from app.services.phone import ascii_digits, normalize_phone_for_storage, to_cc_digits
+from app.services.wa_assignment import apply_wa_assignment, match_org_member
 
 router = APIRouter(prefix="/internal/wa", tags=["wa-connector-internal"])
 
@@ -546,6 +550,39 @@ def message_status(
         except Exception:  # noqa: BLE001
             pass
     return {"ok": True, "delivery_status": nxt, "message_id": msg.id}
+
+
+@router.post("/chat-assignment")
+def chat_assignment_update(
+    body: WaChatAssignmentIn,
+    _: None = Depends(require_connector_key),
+    db: Session = Depends(get_db),
+):
+    """Baileys chat-assignment.update → mirror onto the lead (ai_meta + assignee)."""
+    acc = _baileys_account(db, body.account_id)
+    chat = (body.external_chat_id or "").strip()
+    if not chat:
+        return {"ok": False, "reason": "missing_chat"}
+    # Connector sends bare phone digits for PN chats
+    link = (
+        db.query(LeadAccountLink)
+        .filter(
+            LeadAccountLink.org_id == acc.org_id,
+            LeadAccountLink.account_id == acc.id,
+            LeadAccountLink.external_chat_id == chat,
+        )
+        .first()
+    )
+    if not link:
+        return {"ok": True, "lead_id": None}
+    lead = db.get(Lead, link.lead_id)
+    if not lead:
+        return {"ok": True, "lead_id": None}
+    member = match_org_member(db, acc.org_id, body.agent_id) if body.agent_id else None
+    apply_wa_assignment(lead, body.agent_id.strip(), (body.agent_name or "").strip(), member)
+    db.add(lead)
+    db.commit()
+    return {"ok": True, "lead_id": lead.id, "assignee_id": lead.assignee_id}
 
 
 @router.post("/sessions/{account_id}/presence")

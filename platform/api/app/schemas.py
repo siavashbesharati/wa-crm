@@ -237,6 +237,32 @@ class WaGroupParticipantsOut(BaseModel):
     participants: list[dict] = Field(default_factory=list)
 
 
+class WaChatAssignmentIn(BaseModel):
+    """Connector → API: a WhatsApp Business chat assignment changed."""
+    account_id: str
+    external_chat_id: str
+    agent_id: str = ""
+    agent_name: str = ""
+
+
+class WaAgentOut(BaseModel):
+    """A WhatsApp Business agent available for chat assignment."""
+    id: str
+    name: str
+    device_id: int = 0
+    is_me: bool = False
+    deleted: bool = False
+    # CRM member matched by phone (may be empty)
+    member_id: str = ""
+    member_name: str = ""
+
+
+class WaAssignIn(BaseModel):
+    """Panel → API: assign a WhatsApp chat to a business agent ("" clears)."""
+    lead_id: str
+    agent_id: str = ""
+
+
 class HeartbeatIn(BaseModel):
     account_id: str
     device_id: str

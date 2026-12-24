@@ -6,6 +6,7 @@ import makeWASocket, {
   isJidBroadcast,
   makeCacheableSignalKeyStore,
   updateMessageWithPollUpdate,
+  type BusinessAgent,
   type CacheStore,
   type NativeFlowButton,
   type proto,
@@ -63,6 +64,12 @@ export type SessionHandle = {
   sendPoll: (jid: string, name: string, values: string[], selectableCount?: number) => Promise<string>;
   /** Schedule a text message — WhatsApp posts it at the given unix time. */
   sendScheduledText: (jid: string, text: string, scheduledAtSec: number) => Promise<string>;
+  /** Linked WhatsApp Business agents available for chat assignment. */
+  listAgents: () => Promise<BusinessAgent[]>;
+  /** Assign a chat to a business agent (agent id as string). */
+  assignChat: (jid: string, agentId: string) => Promise<void>;
+  /** Clear a chat's business-agent assignment. */
+  unassignChat: (jid: string) => Promise<void>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -277,6 +284,14 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     }
   };
   const lastPollResults = new Map<string, string>();
+  // WhatsApp Business agent directory — kept fresh by agent.update events so
+  // chat-assignment ingests can name the agent without an extra fetch.
+  const agentDir = new Map<string, BusinessAgent>();
+  const rememberAgent = (agent: BusinessAgent) => {
+    if (!agent?.id) return;
+    agentDir.delete(agent.id);
+    agentDir.set(agent.id, agent);
+  };
 
   const createSocket = async () => {
     if (stopped) return;
@@ -408,6 +423,15 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           },
           "WhatsApp connected"
         );
+        // Warm the business-agent directory (chat assignment). Needs a
+        // WhatsApp Business account with the feature enabled — failures are
+        // normal for regular accounts, so best-effort only.
+        try {
+          const agents = await sock?.getAgents();
+          for (const a of agents || []) rememberAgent(a);
+        } catch (err) {
+          log.debug({ err, accountId }, "agent directory sync unavailable");
+        }
       }
       if (connection === "close") {
         connected = false;
@@ -608,6 +632,39 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         } catch (err) {
           log.warn({ err, accountId }, "message status report failed");
         }
+      }
+    });
+
+    // Business-agent directory changes (chat assignment feature)
+    sock.ev.on("agent.update", (agent) => {
+      try {
+        const row = agent as BusinessAgent & { removed?: boolean };
+        if (!row?.id) return;
+        if (row.removed) agentDir.delete(row.id);
+        else rememberAgent(row);
+      } catch (err) {
+        log.debug({ err, accountId }, "agent.update handling failed");
+      }
+    });
+
+    // A chat's business-agent assignment changed (panel or WhatsApp app) —
+    // push it so the API can mirror it onto the lead.
+    sock.ev.on("chat-assignment.update", async ({ jid, agentId }: { jid: string; agentId: string }) => {
+      try {
+        if (!jid || !isPnJid(jid) || jid.endsWith("@g.us") || jid.endsWith("@broadcast")) return;
+        const agent = agentId ? agentDir.get(agentId) : undefined;
+        await api.ingestAssignment(accountId, {
+          account_id: accountId,
+          external_chat_id: jid,
+          agent_id: agentId || "",
+          agent_name: agent?.name || "",
+        });
+        log.info(
+          { accountId, chat: jid, agentId: agentId || "(none)" },
+          "chat assignment update pushed"
+        );
+      } catch (err) {
+        log.warn({ err, accountId }, "chat assignment push failed");
       }
     });
 
@@ -971,6 +1028,29 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     },
     subscribePresence: async (jid: string) => {
       await ensurePresenceSub(jid);
+    },
+    listAgents: async () => {
+      if (!sock || !connected) return [];
+      try {
+        const agents = await sock.getAgents();
+        for (const a of agents || []) rememberAgent(a);
+        return agents || [];
+      } catch (err) {
+        log.warn({ err, accountId }, "getAgents failed");
+        return [...agentDir.values()];
+      }
+    },
+    assignChat: async (jid, agentId) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const id = (agentId || "").trim();
+      if (!id) throw new Error("agent id required");
+      await sock.assignChat(jid, id);
+      log.info({ accountId, jid, agentId: id }, "chat assigned");
+    },
+    unassignChat: async (jid) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      await sock.unassignChat(jid);
+      log.info({ accountId, jid }, "chat unassigned");
     },
     sendPresence: async (state: string, jid?: string) => {
       await broadcastPresence(state, jid);
