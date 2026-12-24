@@ -228,9 +228,9 @@ export default function ShellChrome({
         if (cancelled) return;
         const needsSetup =
           me.needs_onboarding || (me.onboarding_step && me.onboarding_step !== "done");
-        // Setup runs inside the coach chat; never bounce away from the page we send the user to.
-        if (needsSetup && !window.location.pathname.startsWith("/ai-coach")) {
-          router.replace("/ai-coach");
+        // Onboarding runs on its own page; never bounce away from the page we send the user to.
+        if (needsSetup && !window.location.pathname.startsWith("/on-boarding")) {
+          router.replace("/on-boarding");
           return;
         }
         const next = profileFromMe(me);

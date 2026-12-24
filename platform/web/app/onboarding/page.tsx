@@ -10,13 +10,13 @@ function Redirect() {
 
   useEffect(() => {
     const q = params.toString();
-    router.replace(q ? `/ai-coach?${q}` : "/ai-coach");
+    router.replace(q ? `/on-boarding?${q}` : "/on-boarding");
   }, [router, params]);
 
   return <PageLoading variant="compact" />;
 }
 
-/** Onboarding now runs inside the coach chat; old links and payment callbacks land there. */
+/** Legacy onboarding URL redirect; keeps old links and payment callbacks working. */
 export default function OnboardingRedirect() {
   return (
     <Suspense fallback={<PageLoading variant="compact" />}>

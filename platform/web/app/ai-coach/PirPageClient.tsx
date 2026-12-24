@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/Card";
@@ -154,6 +154,7 @@ function CoachAvatar({ size = 36 }: { size?: number }) {
 }
 
 export default function PirPageClient() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const wantChat = searchParams.get("chat") === "1";
   const replay = searchParams.get("replay") === "1";
@@ -220,6 +221,7 @@ export default function PirPageClient() {
 
   async function load() {
     setLoading(true);
+    let redirecting = false;
     try {
       const [p, threadList, ob] = await Promise.all([
         api<PirProfile>("/ai/pir/profile").catch(() => blankProfile()),
@@ -230,49 +232,19 @@ export default function PirPageClient() {
       setOnb(ob);
       void threadList;
 
-      if (ob?.active) {
-        // The onboarding thread is the entry point — open it instead of a blank chat.
-        const tid = ob.thread_id || "";
-        setActiveTitle("راه‌اندازی ایجنت");
-        setIsDraftChat(false);
-        if (tid) {
-          setActiveId(tid);
-          setThreadLoading(true);
-          const res = await api<{ messages: CoachMsg[] }>(
-            `/ai/pir/messages?thread_id=${encodeURIComponent(tid)}`
-          ).catch(() => ({ messages: [] as CoachMsg[] }));
-          const rows = Array.isArray(res.messages) ? res.messages : [];
-          setMessages(rows);
-          setThreadLoading(false);
-          if (rows.length === 0 || replay) {
-            const started = await api<TurnOut>("/ai/pir/onboarding/start", {
-              method: "POST",
-              body: JSON.stringify({ force: replay })
-            });
-            if (replay) setMessages([]);
-            setMessages((m) => [...m, started.message]);
-            if (started.onboarding && started.thread_id) {
-              setActiveId(started.thread_id);
-            }
-          }
-        } else {
-          const fresh = newThreadId();
-          setActiveId(fresh);
-          const started = await api<TurnOut>("/ai/pir/onboarding/start", {
-            method: "POST",
-            body: JSON.stringify({ force: false })
-          });
-          setMessages([started.message]);
-          if (started.thread_id) setActiveId(started.thread_id);
-        }
-        void loadThreads();
-      } else if (wantChat) {
+      if (replay || ob?.active) {
+        // Onboarding lives on its own clean page, never inside the chat shell.
+        redirecting = true;
+        router.replace(replay ? "/on-boarding?replay=1" : "/on-boarding");
+        return;
+      }
+      if (wantChat) {
         startNewChat();
       }
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
-      setLoading(false);
+      if (!redirecting) setLoading(false);
     }
   }
 
@@ -774,7 +746,7 @@ export default function PirPageClient() {
               تنظیمات AI
             </Link>
             {onb && !onb.active && onb.role === "owner" ? (
-              <Link href="/ai-coach?replay=1" className="btn" onClick={() => setInfoOpen(false)}>
+              <Link href="/on-boarding?replay=1" className="btn" onClick={() => setInfoOpen(false)}>
                 شروع دوباره آنبوردینگ
               </Link>
             ) : null}

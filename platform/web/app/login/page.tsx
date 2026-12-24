@@ -48,7 +48,7 @@ export default function BusinessLoginPage() {
         if (me.needs_onboarding || (me.onboarding_step && me.onboarding_step !== "done")) {
           setEnterCopy({ title: "ورود موفق", sub: "در حال باز کردن راه‌اندازی…" });
           setEntering(true);
-          router.replace("/ai-coach");
+          router.replace("/on-boarding");
           return;
         }
         setEnterCopy({ title: "ورود موفق", sub: "در حال باز کردن میز کار…" });
@@ -183,7 +183,7 @@ export default function BusinessLoginPage() {
           : "وارد پنل شدید",
         "ok"
       );
-      router.replace(toOnboarding ? "/ai-coach" : "/home");
+      router.replace(toOnboarding ? "/on-boarding" : "/home");
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
       bumpShake();

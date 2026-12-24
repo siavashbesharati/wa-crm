@@ -33,7 +33,7 @@ class PaymentStartIn(BaseModel):
 
 def _post_pay_path(purpose: str) -> str:
     if purpose == "onboarding":
-        return "ai-coach"
+        return "on-boarding"
     return "billing"
 
 
@@ -263,7 +263,7 @@ def zibal_callback(
     tid = (trackId or track_id or "").strip()
     if not tid:
         q = urlencode({"paid": "0", "error": "missing_track"})
-        return RedirectResponse(f"{web}/onboarding?{q}", status_code=302)
+        return RedirectResponse(f"{web}/on-boarding?{q}", status_code=302)
 
     payment = (
         db.query(Payment)
@@ -273,7 +273,7 @@ def zibal_callback(
     )
     if not payment:
         q = urlencode({"paid": "0", "error": "payment_not_found"})
-        return RedirectResponse(f"{web}/onboarding?{q}", status_code=302)
+        return RedirectResponse(f"{web}/on-boarding?{q}", status_code=302)
 
     payment.raw_callback = json.dumps(
         {"trackId": tid, "success": success, "status": status},
@@ -286,7 +286,7 @@ def zibal_callback(
     user = db.get(User, payment.user_id) if payment.user_id else None
     if not org:
         q = urlencode({"paid": "0", "error": "org_not_found"})
-        return RedirectResponse(f"{web}/onboarding?{q}", status_code=302)
+        return RedirectResponse(f"{web}/on-boarding?{q}", status_code=302)
 
     if payment.status == "paid":
         dest = _post_pay_path(payment.purpose)
