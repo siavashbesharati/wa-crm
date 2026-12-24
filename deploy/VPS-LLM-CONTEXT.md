@@ -12,7 +12,7 @@ Developer machine (this layout): **`D:\projects\mine\VPS\`**
 
 | Local folder (PC) | GitHub remote (typical) | Path on VPS | Public URL(s) |
 |-------------------|-------------------------|-------------|----------------|
-| **`wa-crm/`** (Bidar) | `git@github-wacrm:siavashbesharati/wa-crm.git` | `/var/www/wa-crm` | https://bidar-app.ir |
+| **`wa-crm/`** (Bidar) | `https://github.com/siavashbesharati/wa-crm.git` (HTTPS + `gh` helper) | `/var/www/bidar` (`/var/www/wa-crm` symlink) | https://bidar-app.ir |
 | **`iranroom.ir/`** | `git@github.com:siavashbesharati/iranroom.ir.git` | `/var/www/iranexpedia-platform` | https://iran-room.ir , https://app.iran-room.ir |
 | **`iranexpedia/`** | `https://github.com/siavashbesharati/iranexpedia.ir.git` | `/var/www/iranexpedia-platform/site` | https://iranexpedia.ir |
 
@@ -37,34 +37,21 @@ Example:
 ssh root@87.107.110.202
 ```
 
-### Git over SSH from the VPS
+### Git authentication from the VPS (updated 2026-12-24)
 
-GitHub is reached on **port 443** (`ssh.github.com`) because outbound 22 may be blocked.
+The active verified path is **HTTPS with the `gh` credential helper**:
 
-| SSH host alias | Identity file | Used for |
-|----------------|---------------|----------|
-| `github.com` | `/root/.ssh/github_iranroom_deploy` | Clone/pull **iran-room** (`iranroom.ir`) |
-| `github-wacrm` | `/root/.ssh/github_wacrm_deploy` | Clone/pull **bidar-app** (`wa-crm`) |
+- `gh auth status` → logged in to `github.com` as `siavashbesharati` via `/root/.config/gh/hosts.yml`
+  (token auto-refreshes; never print or paste the token).
+- Repo config: `credential.helper = !gh auth git-credential`.
+- Bidar (`wa-crm`) remote: `origin  https://github.com/siavashbesharati/wa-crm.git`.
+- On 2026-12-24 push to `master` and deletion of 42 remote branches succeeded through this helper.
 
-Config: `/root/.ssh/config.d/99-github-deploy.conf` (includes `IdentitiesOnly yes`).
-
-**bidar-app** remote on server:
-
-```text
-origin  git@github-wacrm:siavashbesharati/wa-crm.git
-```
-
-**iran-room** remote on server:
-
-```text
-origin  git@github.com:siavashbesharati/iranroom.ir.git
-```
-
-**iranexpedia** (`site/`) uses HTTPS origin to `iranexpedia.ir` (nested under the same parent folder as iran-room on VPS; separate git root).
-
+**Do not assume the old SSH aliases or deploy keys exist.** As of 2026-12-24 `/root/.ssh` contains only
+`authorized_keys` and `known_hosts`; `/root/.ssh/config` and the previously documented private key files
+(`github_wacrm_deploy`, `github_iranroom_deploy`, `id_ed25519_github_deploy`, etc.) are absent on disk.
+Historical notes may still mention `git@github-wacrm:...`; that path is not the working Bidar path now.
 Do not commit deploy keys, `.env`, or `/etc/iranexpedia/*.env` into any repo.
-
----
 
 ## 3. Nginx — one listener, many vhosts
 
@@ -120,7 +107,7 @@ Connectors (WA, Divar, Bale) listen **inside** Docker only (`8090`–`8092`), no
 
 ## 5. bidar-app — Docker stack
 
-**Directory:** `/var/www/wa-crm`  
+**Directory:** `/var/www/bidar` (the old `/var/www/wa-crm` path is a symlink to it)
 **Compose files:** `docker-compose.yml` + server-only `docker-compose.override.yml`  
 **Project name:** `iranexpedia` (Compose `name:` field)
 
@@ -151,33 +138,66 @@ Redis: `redis:7-alpine`, volume `redisdata`.
 - Defaults in `docker-compose.yml` (`PUBLIC_BASE_URL`, `CORS_ORIGINS`, … → `https://bidar-app.ir`)
 - Optional overrides: copy `.env.example` → `.env` in repo root on VPS
 
-### Deploy commands
+### Deploy commands (updated 2026-12-24)
 
-There is **no release pipeline and no CI**. The CircleCI tooling (`.circleci/`,
-`platform/desktop/ci/`) is removed and `.github/workflows/` is deleted — nothing on any hosted
-runner builds this app. The `bidar-app.D<commit-count>.exe` is built on the operator's own Windows
-machine and pushed by hand; see `platform/desktop/README.md`.
+There is **no release pipeline and no CI**. The Windows desktop exe (`bidar-app.D<commit-count>.exe`)
+is built on the operator's Windows machine and pushed by hand; see `platform/desktop/README.md`.
 
-Manual deploy of server code (web/API):
+Server/web/API deploy is driven from the repo root on `master` with `deploy.sh`:
 
 ```bash
-cd /var/www/wa-crm
-git pull   # via git@github-wacrm:…
-bash platform/desktop/deploy-server.sh
+cd /var/www/bidar                 # branch master; only master remains on local + origin
+bash deploy.sh --dry              # print git/docker steps without running
+bash deploy.sh                    # commit staged work with -m, fetch/ff, push, build/recreate, verify
+bash deploy.sh --no-push          # build/deploy local HEAD without pushing
 ```
 
-One-liner from your PC:
+`deploy.sh` refuses uncommitted edits or untracked files (if needed pass `-m "message"` for staged work),
+fast-forwards from `origin/master`, pushes, calls `platform/desktop/deploy-server.sh`, and verifies that
+the running web bundle contains `<commit-count>-<short-sha>` and `/api/health` returns `"ok":true`.
+Latest verified deploy: commit `3da1d79` → served **`361-3da1d79`**; PR #6 merged `master` at `b9652bc`
+(count **362**, same tree). A post-merge redeploy, if desired, will stamp `362-b9652bc`.
 
-```bash
-ssh root@87.107.110.202 "cd /var/www/wa-crm && bash platform/desktop/deploy-server.sh"
-```
+Before schema/build work take a DB dump and keep rollback references. Latest pre-deploy dump:
+`/root/brain-backups/20261224-0713/db/crm-before-commercial-trial.dump` (277 objects readable with
+container `pg_restore`), with prior images tagged `iranexpedia-{api,web}:pre-deploy-20261224-0713`.
+Never run `docker compose down -v` (deletes volumes).
 
 Health:
 
 ```bash
 curl -sS https://bidar-app.ir/api/health
-# {"ok":true,"env":"production",...}
+# {"ok":true,"env":"production","edition":"server",...}
 ```
+
+### Commercial model, BYOK and web trial (2026-12-24)
+
+- **Two independent products** (`platform/api/app/plans.py`):
+  - `software_lifetime` — 50,000,000 IRR (5,000,000 toman), one-time perpetual software licence
+    (`Licence`, keyed by normalized phone, `expires_at=None`); no licence renewal; ending monthly
+    membership does not revoke it.
+  - `membership_monthly` — 20,000,000 IRR (2,000,000 toman) per 30-day period
+    (`CustomerMembership` + `MembershipPeriod`); includes VPN fixed IP, 3000 Server-AI calls/month,
+    support, business/AI courses, and software updates while active.
+- **AI billing separation:** Server AI uses platform infrastructure/keys with quota counted from
+  `AiUsageEvent` where `membership_id` matches, `mode=server`, `billing_scope=platform`, `success=true`
+  inside the active period. BYOK uses customer-supplied OpenAI-compatible/Gemini config with encrypted
+  storage, HTTPS/SSRF checks, redacted keys, connection test and `/models` fetch; BYOK rows use
+  `billing_scope=customer` and never consume membership or trial quota. Assistant settings/KB survive
+  provider switches; web and desktop paths stay aligned.
+- **Web-only trial:** `CustomerTrial` is a separate one-time record unique per normalized phone and
+  `user_id`/org, server UTC 24h, default quota 3000 (`PricingPlan.trial_enabled/trial_hours/trial_ai_quota`).
+  `GET /api/trial/status` and `POST /api/trial/start` (web owner only; desktop returns 404; admin/demo
+  and membership-history accounts blocked; IP rate limited; repeated start never extends; transitions
+  active → expired|converted are one-way). `AiUsageEvent.trial_id` tracks usage; web entitlement paths
+  (`web_billing_status`/`require_web_server_ai`) include active trial with paid membership priority,
+  while desktop router/entitlement checks remain paid-only. Trial includes web Server AI, AI
+  settings/KB/playground and support/courses flags; **VPN, updates, software, lifetime licence and
+  desktop access are intentionally excluded**. `grant_membership` marks an active trial `converted`
+  and links the membership/period without disturbing settings or data.
+- **Migrations/UI:** `_ensure_db_columns` adds the plan trial columns and `ai_usage_events.trial_id`;
+  UI covers billing trial countdown/CTA, effective web entitlements, AI-settings quota state,
+  shell plan label, super-admin plan controls and Playground.
 
 ### One-time nginx (Bidar)
 
@@ -232,7 +252,7 @@ Do not stop or repurpose port 3000 when deploying Bidar.
 | `/var/www/bidar-soon` | Old static «به‌زودی» HTML (replaced by live Bidar app on nginx) |
 | `/var/www/certbot` | ACME challenges |
 | `/etc/iranexpedia/` | Iran Room production env |
-| `/root/.ssh/` | Deploy keys and GitHub SSH config |
+| `/root/.ssh/` | Host SSH access (`authorized_keys`, `known_hosts`); no GitHub deploy-key files or `config` as of 2026-12-24 |
 
 ---
 
@@ -246,7 +266,7 @@ ss -tlnp
 nginx -t && systemctl reload nginx
 
 # Bidar containers
-cd /var/www/wa-crm && docker compose ps
+cd /var/www/bidar && docker compose ps
 
 # Iran Room services
 systemctl status iranexpedia-landing iranexpedia-app
@@ -275,6 +295,7 @@ certbot certificates
 | `deploy/nginx-bidar.example.conf` | Cloudflare Origin CA variant |
 | `deploy/docker-compose.override.example.yml` | Host port 3010 for web |
 | `deploy/bootstrap-vps.sh` | One-shot Docker + nginx helper (customize before use) |
+| `deploy.sh` | Commit/push/build/deploy/verify wrapper (`-m`, `--no-push`, `--dry`, `--to-master`) |
 | `docker-compose.yml` | Full Bidar stack |
 | `.env.example` | Optional production overrides |
 
@@ -282,4 +303,4 @@ For Iran Room-only changes, prefer `iran-room` repo `deploy/DEPLOY.md` and `depl
 
 ---
 
-*Last aligned with production: Bidar on https://bidar-app.ir via nginx → 3010/8000; iran-room on 8787/8790; iranexpedia.ir on 3000.*
+*Last aligned with production: 2026-12-24 — Bidar on https://bidar-app.ir via nginx → 3010/8000; master `b9652bc` (live stamp `361-3da1d79`); only `master` branch remains; iran-room on 8787/8790; iranexpedia.ir on 3000.*
