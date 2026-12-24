@@ -1,8 +1,9 @@
-"""Commercial catalog — two independent products plus hidden legacy/fallback rows.
+"""Commercial catalog — two products plus an internally purchasable one-payment bundle.
 
 - software_lifetime: one-time purchase, perpetual software licence (no renewal).
 - membership_monthly: optional 30-day membership: 3000 Server-AI calls/month, VPN, support,
   courses and software updates while the period is active.
+- software_plus_club: hidden checkout product that pays both in one gateway transaction.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 SOFTWARE_PRODUCT = "software_lifetime"
 MEMBERSHIP_PRODUCT = "membership_monthly"
+BUNDLE_PRODUCT = "software_plus_club"
 
 DEFAULT_PLANS: dict[str, dict[str, Any]] = {
     "starter": {
@@ -105,6 +107,12 @@ DEFAULT_PLANS: dict[str, dict[str, Any]] = {
 }
 
 _LEGACY_IDS = ("starter", "growth", "scale")
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _fa_price_label(price_irr: int, suffix: str = "") -> str:
+    toman = max(0, round(int(price_irr or 0) / 10))
+    return f"{format(toman, ',').translate(_FA_DIGITS)} تومان{suffix}"
 
 
 def _session() -> Session:
@@ -237,6 +245,43 @@ def ensure_default_plans(db: Session | None = None) -> None:
             session.close()
 
 
+def _bundle_meta(plans: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    software = plans.get(SOFTWARE_PRODUCT) or _normalize_meta(
+        {**DEFAULT_PLANS[SOFTWARE_PRODUCT], "id": SOFTWARE_PRODUCT}
+    )
+    club = plans.get(MEMBERSHIP_PRODUCT) or _normalize_meta(
+        {**DEFAULT_PLANS[MEMBERSHIP_PRODUCT], "id": MEMBERSHIP_PRODUCT}
+    )
+    amount = int(software.get("price_irr") or 0) + int(club.get("price_irr") or 0)
+    features = list(dict.fromkeys(
+        [str(x) for x in (software.get("features") or []) if str(x).strip()]
+        + [str(x) for x in (club.get("features") or []) if str(x).strip()]
+    ))
+    return _normalize_meta(
+        {
+            **software,
+            "id": BUNDLE_PRODUCT,
+            "label": "نرم‌افزار بیدار + اولین ماه باشگاه مشتریان",
+            "product_type": "bundle",
+            "duration_days": int(club.get("duration_days") or 30),
+            "ai_monthly_quota": int(club.get("ai_monthly_quota") or 0),
+            "vpn_included": bool(club.get("vpn_included", True)),
+            "support_included": bool(club.get("support_included", True)),
+            "updates_included": bool(club.get("updates_included", True)),
+            "courses_included": bool(club.get("courses_included", True)),
+            "message_retention_days": max(
+                int(software.get("message_retention_days") or 0),
+                int(club.get("message_retention_days") or 0),
+            ),
+            "price_irr": amount,
+            "price_label": _fa_price_label(amount, " — یک‌باره (نرم‌افزار + اولین ماه باشگاه)"),
+            "features": features,
+            "sort_order": 15,
+            "is_active": False,
+        }
+    )
+
+
 def load_plans(*, active_only: bool = False, db: Session | None = None) -> dict[str, dict[str, Any]]:
     from app.models import PricingPlan
 
@@ -249,8 +294,12 @@ def load_plans(*, active_only: bool = False, db: Session | None = None) -> dict[
             q = q.filter(PricingPlan.is_active.is_(True))
         rows = q.all()
         if not rows and not active_only:
-            return {k: _normalize_meta({**v, "id": k}) for k, v in DEFAULT_PLANS.items()}
-        return {r.id: row_to_meta(r) for r in rows}
+            plans = {k: _normalize_meta({**v, "id": k}) for k, v in DEFAULT_PLANS.items()}
+        else:
+            plans = {r.id: row_to_meta(r) for r in rows}
+        if not active_only:
+            plans[BUNDLE_PRODUCT] = _bundle_meta(plans)
+        return plans
     finally:
         if owns:
             session.close()
@@ -283,6 +332,8 @@ def list_plans_public(*, db: Session | None = None) -> list[dict[str, Any]]:
 def list_plans_admin(*, db: Session | None = None) -> list[dict[str, Any]]:
     out = []
     for key, meta in load_plans(active_only=False, db=db).items():
+        if key == BUNDLE_PRODUCT:
+            continue
         item = dict(meta)
         item["id"] = key
         out.append(item)

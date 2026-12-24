@@ -136,6 +136,48 @@ type PayHistory = {
 };
 
 const PRODUCT_ORDER = ["software_lifetime", "membership_monthly"];
+const SOFTWARE_PLAN_ID = "software_lifetime";
+const CLUB_PLAN_ID = "membership_monthly";
+const BUNDLE_PLAN_ID = "software_plus_club";
+
+const FALLBACK_SOFTWARE: Product = {
+  id: SOFTWARE_PLAN_ID,
+  label: "خرید نرم‌افزار بیدار",
+  product_type: "software",
+  duration_days: 0,
+  ai_monthly_quota: 0,
+  max_seats: 5,
+  price_irr: 50_000_000,
+  price_label: "۵٬۰۰۰٬۰۰۰ تومان — یک‌باره",
+  features: ["پرداخت یک‌باره", "مجوز مادام‌العمر"]
+};
+
+const FALLBACK_CLUB: Product = {
+  id: CLUB_PLAN_ID,
+  label: "باشگاه مشتریان بیدار",
+  product_type: "membership",
+  duration_days: 30,
+  ai_monthly_quota: 3000,
+  max_seats: 5,
+  price_irr: 20_000_000,
+  price_label: "۲٬۰۰۰٬۰۰۰ تومان / ماه",
+  features: [
+    "VPN با IP ثابت",
+    "۳۰۰۰ مکالمه هوش مصنوعی در ماه",
+    "پشتیبانی",
+    "آموزش‌های کسب‌وکار و هوش مصنوعی",
+    "به‌روزرسانی نرم‌افزار"
+  ]
+};
+
+const PRODUCT_FEATURES = [
+  { icon: "fa-inbox", label: "اینباکس مشترک", detail: "واتساپ، تلگرام و دیوار در یک گفتگو" },
+  { icon: "fa-user-check", label: "لید و پیگیری", detail: "مشتری‌ها گم نمی‌شوند؛ یادآوری خودکار می‌گیرد" },
+  { icon: "fa-bullhorn", label: "کمپین و گروه‌ها", detail: "ارسال منظم، بدون بهم‌ریختگی پیام‌ها" },
+  { icon: "fa-wand-magic-sparkles", label: "ایجنت هوش مصنوعی", detail: "پاسخ، خلاصه، گزارش و دستیار کسب‌وکار" },
+  { icon: "fa-book-open-reader", label: "دانش سازمانی", detail: "FAQ و اطلاعات کسب‌وکار در یک جا" },
+  { icon: "fa-key", label: "BYOK شخصی", detail: "هر زمان API Key خود را وصل کنید" }
+];
 
 function faDate(value?: string | null) {
   if (!value) return "—";
@@ -148,6 +190,24 @@ function faDate(value?: string | null) {
 
 function statusTone(active: boolean): "success" | "danger" {
   return active ? "success" : "danger";
+}
+
+function formatToman(priceIrr: number) {
+  const toman = Math.max(0, Math.round((Number(priceIrr) || 0) / 10));
+  return `${toman.toLocaleString("fa-IR")} تومان`;
+}
+
+function purposeLabel(purpose: string) {
+  const labels: Record<string, string> = {
+    purchase: "خرید",
+    software: "نرم‌افزار",
+    membership: "باشگاه مشتریان",
+    software_membership: "نرم‌افزار + باشگاه",
+    renew: "تمدید باشگاه",
+    upgrade: "ارتقا",
+    onboarding: "راه‌اندازی"
+  };
+  return labels[purpose] || purpose;
 }
 
 function formatTrialCountdown(seconds: number) {
@@ -177,7 +237,7 @@ export default function BillingPage() {
   return (
     <Suspense
       fallback={
-        <Shell title="نرم‌افزار و عضویت" sub="خرید نرم‌افزار و عضویت ماهانه اختیاری">
+        <Shell title="پرداخت و باشگاه مشتریان" sub="یک انتخاب ساده: نرم‌افزار مادام‌العمر و عضویت اختیاری باشگاه">
           <PageLoading />
         </Shell>
       }
@@ -206,6 +266,7 @@ function BillingPageInner() {
   } | null>(null);
   const [history, setHistory] = useState<PayHistory[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [includeClub, setIncludeClub] = useState(false);
 
   const load = useCallback(async () => {
     if (!getSession()) {
@@ -290,10 +351,10 @@ function BillingPageInner() {
     if (paid === "1") {
       toast.push(ref ? `پرداخت موفق — رسید ${ref}` : "پرداخت موفق", "ok");
       if (ref) setLastReceipt({ ref, label: "", amount_irr: 0 });
-      void load();
     } else {
       toast.push(error ? `پرداخت ناموفق: ${error}` : "پرداخت ناموفق", "err");
     }
+    void load();
     router.replace("/billing");
   }, [loading, load, router, searchParams, toast]);
 
@@ -316,6 +377,15 @@ function BillingPageInner() {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [trialActive]);
+
+  const requestClubOnLoad = searchParams.get("club") === "1";
+  useEffect(() => {
+    if (requestClubOnLoad) setIncludeClub(true);
+  }, [requestClubOnLoad]);
+
+  useEffect(() => {
+    if (membershipActive || ent?.membership) setIncludeClub(true);
+  }, [membershipActive, ent?.membership]);
 
   async function startTrial() {
     if (IS_DESKTOP) return;
@@ -341,72 +411,133 @@ function BillingPageInner() {
     }
   }
 
-  async function buy(product: Product) {
-    if (!isOwner) {
-      toast.push("فقط مالک می‌تواند پرداخت کند", "err");
+  const softwareProduct =
+    plans.find((p) => p.id === SOFTWARE_PLAN_ID || p.product_type === "software") ||
+    FALLBACK_SOFTWARE;
+  const clubProduct =
+    plans.find((p) => p.id === CLUB_PLAN_ID || p.product_type === "membership") ||
+    FALLBACK_CLUB;
+  const needSoftware = !licenseActive;
+  const checkoutMode = !isOwner
+    ? "none"
+    : needSoftware
+      ? includeClub
+        ? "bundle"
+        : "software"
+      : includeClub
+        ? membershipActive
+          ? "renew"
+          : "club"
+        : "done";
+  const softwareTerms: string[] =
+    softwareProduct.features && softwareProduct.features.length > 0
+      ? softwareProduct.features
+      : FALLBACK_SOFTWARE.features || [];
+  const clubBenefits: string[] =
+    clubProduct.features && clubProduct.features.length > 0
+      ? clubProduct.features
+      : FALLBACK_CLUB.features || [];
+  const bundleProduct: Product = {
+    ...softwareProduct,
+    id: BUNDLE_PLAN_ID,
+    label: "نرم‌افزار بیدار + اولین ماه باشگاه مشتریان",
+    product_type: "bundle",
+    duration_days: clubProduct.duration_days,
+    ai_monthly_quota: clubProduct.ai_monthly_quota,
+    price_irr: softwareProduct.price_irr + clubProduct.price_irr,
+    price_label: `${formatToman(softwareProduct.price_irr + clubProduct.price_irr)} — یک‌باره`,
+    features: clubBenefits
+  };
+  const checkoutTotalIrr =
+    checkoutMode === "bundle"
+      ? bundleProduct.price_irr
+      : checkoutMode === "software"
+        ? softwareProduct.price_irr
+        : checkoutMode === "club" || checkoutMode === "renew"
+          ? clubProduct.price_irr
+          : 0;
+  const checkoutPriceNote =
+    checkoutMode === "bundle"
+      ? "یک پرداخت برای نرم‌افزار مادام‌العمر و اولین ماه باشگاه مشتریان"
+      : checkoutMode === "software"
+        ? "پرداخت یک‌باره · بدون نیاز به تمدید مجوز"
+        : checkoutMode === "club"
+          ? "فعال‌سازی اولین ماه باشگاه مشتریان"
+          : checkoutMode === "renew"
+            ? "تمدید ماهانه خدمات باشگاه مشتریان"
+            : "وضعیت فعلی حساب شما کامل است";
+  const checkoutLabel =
+    IS_DESKTOP
+      ? checkoutMode === "renew"
+        ? "تمدید باشگاه در سایت بیدار"
+        : checkoutMode === "club"
+          ? "فعال‌سازی باشگاه در سایت بیدار"
+          : checkoutMode === "bundle"
+            ? "خرید پکیج در سایت بیدار"
+            : "پرداخت در سایت بیدار"
+      : checkoutMode === "bundle"
+        ? `خرید نرم‌افزار و باشگاه در یک پرداخت${provider === "zibal" ? " با زیبال" : ""}`
+        : checkoutMode === "software"
+          ? `خرید نرم‌افزار${provider === "zibal" ? " با زیبال" : ""}`
+          : checkoutMode === "club"
+            ? `فعال‌سازی باشگاه مشتریان${provider === "zibal" ? " با زیبال" : ""}`
+            : checkoutMode === "renew"
+              ? `تمدید باشگاه مشتریان${provider === "zibal" ? " با زیبال" : ""}`
+              : "همه محصولات فعال‌اند";
+
+  async function startProductPayment(product: Product, purpose: string) {
+    const res = await api<{
+      paid?: boolean;
+      payment_url?: string;
+      receipt?: { ref: string; label: string; amount_irr: number };
+    }>("/payments/start", {
+      method: "POST",
+      body: JSON.stringify({ purpose, plan: product.id })
+    });
+    if (res.payment_url) {
+      window.location.href = res.payment_url;
+      return true;
+    }
+    if (res.receipt) setLastReceipt(res.receipt);
+    return false;
+  }
+
+  async function checkout() {
+    if (!isOwner || checkoutMode === "none" || checkoutMode === "done") {
+      if (!isOwner) toast.push("فقط مالک می‌تواند پرداخت کند", "err");
       return;
     }
-    const purpose =
-      product.product_type === "software"
-        ? "software"
-        : membershipActive
-          ? "renew"
-          : "membership";
-    setBusy(product.id);
+    setBusy("checkout");
     try {
-      const res = await api<{
-        paid?: boolean;
-        payment_url?: string;
-        receipt?: { ref: string; label: string; amount_irr: number };
-      }>("/payments/start", {
-        method: "POST",
-        body: JSON.stringify({ purpose, plan: product.id })
-      });
-      if (res.payment_url) {
-        window.location.href = res.payment_url;
-        return;
+      const paymentTarget =
+        checkoutMode === "bundle"
+          ? { product: bundleProduct, purpose: "software_membership" }
+          : checkoutMode === "software"
+            ? { product: softwareProduct, purpose: "software" }
+            : { product: clubProduct, purpose: checkoutMode === "renew" ? "renew" : "membership" };
+      const redirected = await startProductPayment(paymentTarget.product, paymentTarget.purpose);
+      if (!redirected) {
+        toast.push(
+          checkoutMode === "bundle"
+            ? "نرم‌افزار و اولین ماه باشگاه مشتریان فعال شد"
+            : checkoutMode === "software"
+              ? "مجوز مادام‌العمر نرم‌افزار فعال شد"
+              : checkoutMode === "renew"
+                ? "باشگاه مشتریان تمدید شد"
+                : "باشگاه مشتریان فعال شد",
+          "ok"
+        );
+        await load();
       }
-      if (res.receipt) setLastReceipt(res.receipt);
-      toast.push(
-        product.product_type === "software"
-          ? "مجوز مادام‌العمر نرم‌افزار فعال شد"
-          : membershipActive
-            ? "عضویت ماهانه تمدید شد"
-            : "عضویت ماهانه فعال شد",
-        "ok"
-      );
-      await load();
     } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا", "err");
+      toast.push(e instanceof Error ? e.message : "خطا در شروع پرداخت", "err");
     } finally {
       setBusy("");
     }
   }
 
-  function productButtonLabel(p: Product) {
-    if (p.product_type === "software") {
-      return IS_DESKTOP
-        ? "خرید نرم‌افزار در سایت بیدار"
-        : provider === "zibal"
-          ? "خرید نرم‌افزار با زیبال"
-          : "خرید نرم‌افزار";
-    }
-    if (membershipActive) {
-      return IS_DESKTOP
-        ? "تمدید عضویت در سایت بیدار"
-        : provider === "zibal"
-          ? "تمدید عضویت با زیبال"
-          : "تمدید عضویت ماهانه";
-    }
-    return IS_DESKTOP
-      ? "فعال‌سازی عضویت در سایت بیدار"
-      : provider === "zibal"
-        ? "پرداخت عضویت ماهانه با زیبال"
-        : "فعال‌سازی عضویت ماهانه";
-  }
-
   return (
-    <Shell title="نرم‌افزار و عضویت" sub="خرید نرم‌افزار و عضویت ماهانه اختیاری">
+    <Shell title="پرداخت و باشگاه مشتریان" sub="یک انتخاب ساده: نرم‌افزار مادام‌العمر و عضویت اختیاری باشگاه">
       {loading || !billing ? (
         <PageLoading />
       ) : (
@@ -414,8 +545,8 @@ function BillingPageInner() {
           <Card
             title="وضعیت فعلی"
             help={{
-              title: "دو محصول مستقل",
-              body: "مجوز نرم‌افزار مادام‌العمر است و با پایان عضویت ماهانه لغو نمی‌شود. عضویت ماهانه اختیاری است و خدمات ماهانه و سهمیه ۳۰۰۰ مکالمه Server AI را فعال می‌کند."
+              title: "نرم‌افزار و باشگاه",
+              body: "مجوز نرم‌افزار مادام‌العمر است و با پایان باشگاه مشتریان لغو نمی‌شود. عضویت باشگاه اختیاری است و خدمات ماهانه و سهمیه ۳۰۰۰ مکالمه Server AI را فعال می‌کند."
             }}
           >
             <div className="plan-grid">
@@ -431,7 +562,7 @@ function BillingPageInner() {
                 </span>
               </div>
               <div className="plan-tile">
-                <strong>عضویت ماهانه خدمات</strong>
+                <strong>عضویت باشگاه مشتریان</strong>
                 <Badge tone={statusTone(membershipActive || trialActive)}>
                   {membershipActive
                     ? "فعال"
@@ -555,70 +686,152 @@ function BillingPageInner() {
             </Card>
           ) : null}
 
-          <Card
-            title="محصولات بیدار"
-            help={{
-              title: "خرید مستقل",
-              body: "خرید نرم‌افزار و عضویت ماهانه از هم مستقل‌اند. پرداخت از طریق درگاه انجام می‌شود و محصول بلافاصله فعال می‌گردد."
-            }}
-          >
-            <div className="plan-grid">
-              {plans.map((p) => {
-                const isSoftware = p.product_type === "software";
-                const already = isSoftware && licenseActive;
-                return (
-                  <div key={p.id} className="plan-tile">
-                    <strong>{p.label}</strong>
-                    <span className="hint">{p.price_label}</span>
+          <section className="buy-stage" dir="rtl" aria-labelledby="buy-stage-title">
+            <div className="buy-stage-aura" aria-hidden>
+              <span />
+              <span />
+              <span />
+            </div>
+
+            <div className="buy-stage-layout">
+              <div className="buy-copy">
+                <div className="buy-kicker">
+                  <i className="fa-solid fa-cube" aria-hidden />
+                  <span>معرفی محصول</span>
+                </div>
+                <h2 id="buy-stage-title">بیدار؛ فضای کاری هوشمند کسب‌وکار شما</h2>
+                <p>
+                  پیام‌های واتساپ، تلگرام و دیوار را در یک اینباکس منظم جمع کنید، مشتری‌ها را
+                  پیگیری کنید و با ایجنت هوش مصنوعی، کمپین و یادآوری، فروش را از دست ندهید.
+                </p>
+
+                <div className="buy-feature-grid">
+                  {PRODUCT_FEATURES.map((feature) => (
+                    <article className="buy-feature" key={feature.label}>
+                      <span className="buy-feature-ico" aria-hidden>
+                        <i className={`fa-solid ${feature.icon}`} />
+                      </span>
+                      <div>
+                        <strong>{feature.label}</strong>
+                        <p>{feature.detail}</p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                <div className="buy-terms">
+                  {softwareTerms.map((term) => (
+                    <span className="buy-term" key={term}>
+                      <i className="fa-solid fa-circle-check" aria-hidden />
+                      {term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <aside className="buy-choice">
+                <div className="buy-status" aria-label="وضعیت محصولات">
+                  <span className="buy-status-pill" data-on={licenseActive ? "true" : "false"}>
+                    <i className="fa-solid fa-lock" aria-hidden />
+                    نرم‌افزار {licenseActive ? "فعال" : "قابل خرید"}
+                  </span>
+                  <span
+                    className="buy-status-pill"
+                    data-on={membershipActive ? "true" : trialActive ? "trial" : "false"}
+                  >
+                    <i className="fa-solid fa-crown" aria-hidden />
+                    باشگاه {membershipActive ? "فعال" : trialActive ? "آزمایشی" : "اختیاری"}
+                  </span>
+                </div>
+
+                <div className="buy-total">
+                  <span>قابل پرداخت</span>
+                  <strong>{checkoutTotalIrr > 0 ? formatToman(checkoutTotalIrr) : "—"}</strong>
+                  <small>{checkoutPriceNote}</small>
+                </div>
+
+                <label className="buy-club-check">
+                  <input
+                    type="checkbox"
+                    checked={includeClub}
+                    onChange={(event) => setIncludeClub(event.target.checked)}
+                    disabled={!isOwner || membershipActive}
+                  />
+                  <span className="buy-checkmark" aria-hidden>
+                    <i className="fa-solid fa-check" />
+                  </span>
+                  <span className="buy-club-copy">
+                    <strong>عضویت در باشگاه مشتریان بیدار</strong>
+                    <span>VPN، Server AI، پشتیبانی، آموزش‌ها و به‌روزرسانی</span>
+                  </span>
+                  <em>
+                    {membershipActive
+                      ? "فعال — ماه بعد تمدید"
+                      : trialActive
+                        ? "آزمایشی"
+                        : `${formatToman(clubProduct.price_irr)} / ماه`}
+                  </em>
+                </label>
+
+                <div className="buy-club-panel" data-open={includeClub ? "true" : "false"}>
+                  <div className="buy-club-inner">
                     <ul>
-                      {(p.features || []).map((f) => (
-                        <li key={f}>{f}</li>
+                      {clubBenefits.map((benefit) => (
+                        <li key={benefit}>
+                          <span aria-hidden>✓</span>
+                          {benefit}
+                        </li>
                       ))}
                     </ul>
-                    {isSoftware ? (
-                      <p className="hint">
-                        {licenseActive
-                          ? "مجوز مادام‌العمر شما فعال است."
-                          : "پرداخت یک‌باره، بدون نیاز به تمدید مجوز."}
-                      </p>
-                    ) : (
-                      <p className="hint">
-                        {membershipActive
-                          ? `فعال تا ${faDate(membership?.period_end)}`
-                          : "بدون عضویت هم نرم‌افزار و BYOK در دسترس شماست."}
-                      </p>
-                    )}
-                    {IS_DESKTOP ? (
-                      <a
-                        className="btn wizard-btn"
-                        href={BILLING_WEB_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {productButtonLabel(p)}
-                      </a>
-                    ) : (
-                      <Button
-                        className="wizard-btn"
-                        loading={busy === p.id}
-                        disabled={!isOwner || already}
-                        onClick={() => void buy(p)}
-                      >
-                        {already ? "مجوز شما فعال است" : productButtonLabel(p)}
-                      </Button>
-                    )}
                   </div>
-                );
-              })}
+                </div>
+
+                {IS_DESKTOP ? (
+                  <a
+                    className="buy-cta"
+                    href={`${BILLING_WEB_URL}${includeClub ? "?club=1" : ""}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden />
+                    <span>{checkoutLabel}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="buy-cta"
+                    disabled={busy === "checkout" || checkoutMode === "none" || checkoutMode === "done"}
+                    onClick={() => void checkout()}
+                  >
+                    <i
+                      className={`fa-solid ${busy === "checkout" ? "fa-spinner fa-spin" : "fa-bolt"}`}
+                      aria-hidden
+                    />
+                    <span>{busy === "checkout" ? "در حال آماده‌سازی پرداخت…" : checkoutLabel}</span>
+                  </button>
+                )}
+
+                <p className="buy-note">
+                  {!isOwner
+                    ? "برای پرداخت با مالک سازمان هماهنگ کنید."
+                    : checkoutMode === "bundle"
+                      ? "هر دو محصول با همین یک پرداخت فعال می‌شوند؛ ماه بعد فقط تمدید باشگاه نمایش داده می‌شود."
+                      : checkoutMode === "renew"
+                        ? "این پرداخت فقط باشگاه مشتریان را تمدید می‌کند؛ مجوز نرم‌افزار بدون تغییر فعال می‌ماند."
+                      : checkoutMode === "done"
+                        ? "مجوز نرم‌افزار و باشگاه مشتریان شما در حال حاضر فعال است."
+                        : "پس از پرداخت موفق، محصول بلافاصله روی همین حساب فعال می‌شود."}
+                </p>
+
+                <ul className="buy-assurance">
+                  <li><i className="fa-solid fa-shield-halved" aria-hidden /> پرداخت امن</li>
+                  <li><i className="fa-solid fa-rotate-left" aria-hidden /> فعال‌سازی خودکار</li>
+                  <li><i className="fa-solid fa-headset" aria-hidden /> پشتیبانی انسانی</li>
+                </ul>
+              </aside>
             </div>
-            {IS_DESKTOP ? (
-              <p className="hint" style={{ marginTop: 12 }}>
-                پرداخت در سایت انجام می‌شود — وضعیت عضویت و مجوز به‌طور خودکار همین‌جا به‌روز
-                می‌گردد.
-              </p>
-            ) : null}
             <TrustStrip />
-          </Card>
+          </section>
 
           {history.length > 0 ? (
             <Card
@@ -643,7 +856,7 @@ function BillingPageInner() {
                     {history.slice(0, 30).map((h) => (
                       <tr key={h.id}>
                         <td>{h.label || h.plan}</td>
-                        <td>{h.purpose}</td>
+                        <td>{purposeLabel(h.purpose)}</td>
                         <td>{Math.round(h.amount_irr || 0).toLocaleString("fa-IR")} ریال</td>
                         <td>
                           <Badge
@@ -680,7 +893,7 @@ function BillingPageInner() {
                   {history.slice(0, 30).map((h) => (
                     <ListItem
                       key={h.id}
-                      title={`${h.label || h.plan} · ${h.purpose}`}
+                      title={`${h.label || h.plan} · ${purposeLabel(h.purpose)}`}
                       subtitle={`${Math.round(h.amount_irr || 0).toLocaleString("fa-IR")} ریال · ${
                         h.created_at
                           ? new Date(h.created_at).toLocaleString("fa-IR")

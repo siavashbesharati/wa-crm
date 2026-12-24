@@ -54,7 +54,7 @@ def apply_paid_plan(
     payment_id: str | None = None,
     create_seat: bool = False,
 ) -> dict:
-    """Apply a paid product: software -> lifetime licence; membership -> 30-day period."""
+    """Apply a paid product: software -> licence; membership -> period; bundle -> both."""
     _ = create_seat
     from app.services import membership_billing
 
@@ -66,7 +66,40 @@ def apply_paid_plan(
     holder = _holder(user)
     result: dict = {"product_type": product_type, "plan": plan}
 
-    if product_type == "software":
+    if product_type == "bundle":
+        current = membership_billing.billing_status(db, phone=phone, org_id=org.id)
+        license_already_active = bool((current.get("license") or {}).get("active"))
+        if not license_already_active:
+            membership_billing.grant_software_license(
+                db,
+                phone=phone,
+                holder=holder,
+                org_id=org.id,
+                payment_id=payment_id,
+                note="خرید پکیج نرم‌افزار و باشگاه مشتریان از سایت بیدار",
+            )
+        membership = membership_billing.grant_membership(
+            db,
+            phone=phone,
+            holder=holder,
+            org_id=org.id,
+            user_id=getattr(user, "id", None),
+            months=1,
+            payment_id=payment_id,
+            note="خرید پکیج نرم‌افزار و باشگاه مشتریان از سایت بیدار",
+        )
+        period = membership_billing.active_period(db, membership)
+        org.plan = MEMBERSHIP_PRODUCT
+        org.plan_expires_at = period.period_end if period else membership.current_period_end
+        result["license"] = not license_already_active
+        result["license_already_active"] = license_already_active
+        result["membership_id"] = membership.id
+        result["period_end"] = (
+            (period.period_end if period else membership.current_period_end).isoformat()
+            if (period or membership.current_period_end)
+            else None
+        )
+    elif product_type == "software":
         membership_billing.grant_software_license(
             db,
             phone=phone,

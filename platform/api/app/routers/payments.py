@@ -27,7 +27,10 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 
 
 class PaymentStartIn(BaseModel):
-    purpose: str = Field(default="purchase", pattern="^(purchase|software|membership|renew|upgrade|onboarding)$")
+    purpose: str = Field(
+        default="purchase",
+        pattern="^(purchase|software|membership|software_membership|renew|upgrade|onboarding)$",
+    )
     plan: str
 
 
@@ -46,7 +49,7 @@ def _product_meta(plan: str) -> dict:
     if not plan_exists(plan):
         raise HTTPException(status_code=400, detail="محصول نامعتبر است")
     meta = plan_limits(plan)
-    if meta.get("product_type") not in ("software", "membership"):
+    if meta.get("product_type") not in ("software", "membership", "bundle"):
         raise HTTPException(status_code=400, detail="این محصول قابل خرید آنلاین نیست")
     return meta
 
@@ -193,7 +196,7 @@ def start_payment(
     meta = _product_meta(plan)
     product_type = str(meta.get("product_type") or "")
     phone = _customer_phone(db, auth)
-    if product_type == "software":
+    if product_type in ("software", "bundle"):
         current = membership_billing.billing_status(db, phone=phone, org_id=auth.org.id)
         if (current.get("license") or {}).get("active"):
             raise HTTPException(status_code=400, detail="مجوز مادام‌العمر نرم‌افزار شما از قبل فعال است")
