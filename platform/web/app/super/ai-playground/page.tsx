@@ -172,6 +172,13 @@ export default function SuperAiPlaygroundPage() {
   const [result, setResult] = useState<PlayResult | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
 
+  const [baseUrlInput, setBaseUrlInput] = useState("");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [modelOverride, setModelOverride] = useState("");
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsHint, setModelsHint] = useState("");
+
   useEffect(() => {
     (async () => {
       setLoading(true);
@@ -182,6 +189,10 @@ export default function SuperAiPlaygroundPage() {
         ]);
         setCfg(ai);
         setBusinesses(biz || []);
+        setBaseUrlInput(ai.base_url || "");
+        if (ai.llm_configured || ai.api_key_configured || ai.gemini_api_key_configured) {
+          void fetchModels({ baseUrl: ai.base_url || "", silent: true });
+        }
       } catch (e) {
         toast.push(e instanceof Error ? e.message : "خطا", "err");
       } finally {
@@ -190,13 +201,51 @@ export default function SuperAiPlaygroundPage() {
     })();
   }, [toast]);
 
+  async function fetchModels(opts: { baseUrl?: string; apiKey?: string; silent?: boolean } = {}) {
+    setModelsBusy(true);
+    setModelsHint("");
+    try {
+      const res = await api<{ ok: boolean; provider: string; models: string[] }>(
+        "/admin/ai-models",
+        {
+          method: "POST",
+          platform: true,
+          body: JSON.stringify({
+            base_url: (opts.baseUrl ?? baseUrlInput).trim(),
+            api_key: (opts.apiKey ?? apiKeyInput).trim()
+          })
+        }
+      );
+      const list = res.models || [];
+      setModels(list);
+      setModelOverride((prev) => (prev && list.includes(prev) ? prev : ""));
+      setModelsHint(
+        list.length
+          ? `${list.length.toLocaleString("fa-IR")} مدل بارگذاری شد`
+          : "مدلی برای این کلید برنگشت"
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا در بارگذاری مدل‌ها";
+      setModels([]);
+      setModelsHint(msg);
+      if (!opts.silent) toast.push(msg, "err");
+    } finally {
+      setModelsBusy(false);
+    }
+  }
+
   async function run() {
     if (!message.trim()) {
       toast.push("پیام مشتری را وارد کنید", "err");
       return;
     }
-    if (!cfg?.llm_configured && !cfg?.gemini_api_key_configured && !cfg?.api_key_configured) {
-      toast.push("اول سرویس AI را در تنظیمات پیکربندی کنید", "err");
+    if (
+      !apiKeyInput.trim() &&
+      !cfg?.llm_configured &&
+      !cfg?.gemini_api_key_configured &&
+      !cfg?.api_key_configured
+    ) {
+      toast.push("اول کلید API را اینجا یا در تنظیمات AI وارد کنید", "err");
       return;
     }
     setBusy(true);
@@ -212,7 +261,10 @@ export default function SuperAiPlaygroundPage() {
           lead_stage: leadStage,
           agent_role_override: agentRole.trim(),
           system_prompt_override: useOverride ? systemOverride.trim() : "",
-          temperature
+          temperature,
+          base_url_override: baseUrlInput.trim(),
+          api_key_override: apiKeyInput.trim(),
+          model_override: modelOverride
         })
       });
       setResult(res);
@@ -287,6 +339,98 @@ export default function SuperAiPlaygroundPage() {
                 <Link href="/super/ai">تنظیمات AI</Link> کلید و Base URL را ذخیره کنید.
               </p>
             ) : null}
+          </Card>
+
+          <Card
+            title="اتصال و انتخاب مدل"
+            help={{
+              title: "بارگذاری مدل‌ها",
+              body: "کلید و Base URL را وارد کنید؛ لیست مدل‌های مجاز این کلید خودکار بارگذاری و در فهرست مدل نمایش داده می‌شود. خالی گذاشتن، از مقادیر ذخیره‌شده تنظیمات AI استفاده می‌کند."
+            }}
+            actions={
+              <Button
+                variant="secondary"
+                loading={modelsBusy}
+                onClick={() => void fetchModels({ silent: false })}
+              >
+                بارگذاری مدل‌ها
+              </Button>
+            }
+          >
+            <div className="form-grid">
+              {(cfg.provider || "openai_compatible").toLowerCase() === "gemini" ? (
+                <label className="full">
+                  کلید Gemini{" "}
+                  {cfg.gemini_api_key_configured ? (
+                    <span className="hint">
+                      (ذخیره‌شده: <code>{cfg.gemini_api_key_masked}</code> — خالی = استفاده از همان)
+                    </span>
+                  ) : null}
+                  <input
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="AIza…"
+                    autoComplete="off"
+                    dir="ltr"
+                    style={{ textAlign: "left" }}
+                  />
+                </label>
+              ) : (
+                <>
+                  <label className="full">
+                    Base URL
+                    <input
+                      value={baseUrlInput}
+                      onChange={(e) => setBaseUrlInput(e.target.value)}
+                      placeholder="https://api.groq.com/openai/v1"
+                      dir="ltr"
+                      style={{ textAlign: "left" }}
+                    />
+                  </label>
+                  <label className="full">
+                    API Key{" "}
+                    {cfg.api_key_configured ? (
+                      <span className="hint">
+                        (ذخیره‌شده: <code>{cfg.api_key_masked}</code> — خالی = استفاده از همان)
+                      </span>
+                    ) : null}
+                    <input
+                      type="password"
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                      placeholder="gsk_… / sk-…"
+                      autoComplete="off"
+                      dir="ltr"
+                      style={{ textAlign: "left" }}
+                    />
+                  </label>
+                </>
+              )}
+              <label className="full">
+                مدل
+                <SearchSelect
+                  value={modelOverride}
+                  onChange={setModelOverride}
+                  placeholder={cfg.model || cfg.gemini_model || "پیش‌فرض تنظیمات"}
+                  ariaLabel="انتخاب مدل"
+                >
+                  <option value="">
+                    پیش‌فرض تنظیمات ({cfg.model || cfg.gemini_model || "—"})
+                  </option>
+                  {models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </SearchSelect>
+              </label>
+              {modelsHint ? (
+                <p className="full hint" style={{ margin: 0 }}>
+                  {modelsHint}
+                </p>
+              ) : null}
+            </div>
           </Card>
 
           <Card

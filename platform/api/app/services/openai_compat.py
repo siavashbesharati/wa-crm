@@ -85,6 +85,34 @@ def _redact_log_text(value: str, api_key: str) -> str:
     )
 
 
+def list_models(*, api_key: str, base_url: str, timeout: float = 20.0) -> list[str]:
+    """GET {base_url}/models — the ids the key is allowed to use."""
+    key = (api_key or "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="کلید API تنظیم نشده است")
+    root = _normalize_base_url(base_url)
+    url = f"{root}/models"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            res = client.get(url, headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail="ارتباط با سرویس AI برقرار نشد") from e
+    if res.status_code >= 400:
+        raise HTTPException(
+            status_code=502, detail=_provider_error_detail(res.status_code, res.text or "")
+        )
+    try:
+        items = res.json().get("data") or []
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=502, detail="پاسخ نامعتبر از سرویس AI") from None
+    ids = [
+        str(m.get("id")).strip()
+        for m in items
+        if isinstance(m, dict) and str(m.get("id") or "").strip()
+    ]
+    return sorted(set(ids))
+
+
 def chat_completion(
     *,
     api_key: str,

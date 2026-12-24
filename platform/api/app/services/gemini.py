@@ -31,6 +31,41 @@ def _redact_log_text(value: str, api_key: str) -> str:
     )
 
 
+def list_models(*, api_key: str, timeout: float = 20.0) -> list[str]:
+    """GET v1beta/models — the model ids this key can call with generateContent."""
+    key = (api_key or "").strip()
+    if not key:
+        raise HTTPException(
+            status_code=503,
+            detail="کلید Gemini تنظیم نشده — از سوپر ادمین → تنظیمات AI وارد کنید",
+        )
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            res = client.get(url, params={"key": key, "pageSize": 200})
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail="ارتباط با Gemini برقرار نشد") from e
+    if res.status_code >= 400:
+        raise HTTPException(
+            status_code=502, detail="خطا از سرویس Gemini — کلید را بررسی کنید"
+        )
+    try:
+        items = res.json().get("models") or []
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=502, detail="پاسخ نامعتبر از Gemini") from None
+    names: list[str] = []
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        methods = m.get("supportedGenerationMethods") or []
+        if methods and "generateContent" not in methods:
+            continue
+        name = str(m.get("name") or "").split("/", 1)[-1].strip()
+        if name:
+            names.append(name)
+    return sorted(set(names))
+
+
 def generate_text(
     *,
     api_key: str,

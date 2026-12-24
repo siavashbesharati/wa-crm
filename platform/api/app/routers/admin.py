@@ -775,6 +775,38 @@ def reindex_crm(
     return {"ok": True, "orgs": out}
 
 
+class AiModelsIn(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+
+
+@router.post("/ai-models")
+def ai_models(
+    body: AiModelsIn,
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """List the models the given key/base URL can call (falls back to saved config)."""
+    from app.services import gemini as gemini_svc
+    from app.services import openai_compat
+
+    current = _get_ai_defaults(db)
+    provider = (current.get("provider") or "openai_compatible").strip().lower()
+    key = (body.api_key or "").strip()
+
+    if provider == "gemini":
+        models = gemini_svc.list_models(
+            api_key=key or (current.get("gemini_api_key") or "")
+        )
+    else:
+        models = openai_compat.list_models(
+            api_key=key or (current.get("api_key") or ""),
+            base_url=(body.base_url or "").strip()
+            or (current.get("base_url") or openai_compat.DEFAULT_BASE_URL),
+        )
+    return {"ok": True, "provider": provider, "models": models}
+
+
 class AiPlaygroundIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     org_id: str = ""
@@ -784,6 +816,9 @@ class AiPlaygroundIn(BaseModel):
     system_prompt_override: str = ""
     agent_role_override: str = ""
     temperature: float = Field(default=0.4, ge=0.0, le=1.5)
+    base_url_override: str = ""
+    api_key_override: str = ""
+    model_override: str = ""
 
 
 @router.post("/ai-playground")
@@ -824,6 +859,9 @@ def ai_playground(
             system_prompt_override=(body.system_prompt_override or "").strip() or None,
             agent_role_override=(body.agent_role_override or "").strip() or None,
             temperature=float(body.temperature),
+            base_url_override=(body.base_url_override or "").strip() or None,
+            api_key_override=(body.api_key_override or "").strip() or None,
+            model_override=(body.model_override or "").strip() or None,
         )
     except ValueError as e:
         error = str(e)

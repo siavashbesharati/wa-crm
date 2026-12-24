@@ -566,6 +566,9 @@ def playground_reply(
     system_prompt_override: str | None = None,
     agent_role_override: str | None = None,
     temperature: float = 0.4,
+    base_url_override: str | None = None,
+    api_key_override: str | None = None,
+    model_override: str | None = None,
 ) -> dict:
     """Super-admin playground — same prompt stack as production auto-reply."""
     policy: AiPolicy | None = None
@@ -590,6 +593,18 @@ def playground_reply(
                 )
     else:
         platform = get_platform_ai_settings(db)
+
+    # Playground-only overrides (never persisted) so a candidate key/base/model can
+    # be tested before saving it in AI settings.
+    if base_url_override:
+        platform = {**platform, "base_url": base_url_override.strip()}
+    active_provider = (platform.get("provider") or "openai_compatible").strip().lower()
+    if model_override:
+        field = "gemini_model" if active_provider == "gemini" else "model"
+        platform = {**platform, field: model_override.strip()}
+    if api_key_override:
+        field = "gemini_api_key" if active_provider == "gemini" else "api_key"
+        platform = {**platform, field: api_key_override.strip()}
 
     if not llm_is_configured(platform):
         llm_trace.emit(
