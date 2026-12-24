@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 
@@ -33,6 +34,56 @@ _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
     re.I,
 )
+
+# Outbound media / buttons are WhatsApp (baileys) only — other connectors
+# send plain text and would silently drop the attachment.
+_OUTBOUND_MEDIA_TYPES = {"image", "video", "audio", "document", "sticker"}
+_MEDIA_URL_MAX_CHARS = 30_000_000  # ~22 MB binary as base64 data URL
+
+
+def _sanitize_media_outbound(acc: ChannelAccount, body: SendMessageIn) -> tuple[str, str, str]:
+    media_type = (body.media_type or "").strip().lower()
+    media_url = (body.media_url or "").strip()
+    media_name = (body.media_name or "").strip()[:200]
+    if not media_type and not media_url:
+        return "", "", ""
+    if (acc.connector_type or "") != "baileys":
+        raise HTTPException(status_code=400, detail="ارسال رسانه در این کانال فعال نیست")
+    if media_type not in _OUTBOUND_MEDIA_TYPES or not media_url.startswith("data:"):
+        raise HTTPException(status_code=400, detail="پیوست نامعتبر است")
+    if len(media_url) > _MEDIA_URL_MAX_CHARS:
+        raise HTTPException(status_code=400, detail="حجم فایل بیش از حد مجاز است (حداکثر ۲۲ مگابایت)")
+    return media_type, media_url, media_name
+
+
+def _sanitize_buttons_outbound(acc: ChannelAccount, body: SendMessageIn) -> str:
+    buttons = body.buttons or []
+    if not buttons:
+        return ""
+    if (acc.connector_type or "") != "baileys":
+        raise HTTPException(status_code=400, detail="دکمه در این کانال فعال نیست")
+    if len(buttons) > 3:
+        raise HTTPException(status_code=400, detail="حداکثر ۳ دکمه مجاز است")
+    out = []
+    for b in buttons:
+        btype = (b.type or "").strip().lower()
+        label = (b.label or "").strip()[:60]
+        value = (b.value or "").strip()
+        if not label:
+            raise HTTPException(status_code=400, detail="برچسب دکمه الزامی است")
+        if btype == "url":
+            if not value.lower().startswith(("http://", "https://")):
+                raise HTTPException(status_code=400, detail="لینک دکمه نامعتبر است")
+        elif btype == "copy":
+            value = value[:60]
+            if not value:
+                raise HTTPException(status_code=400, detail="کد دکمه الزامی است")
+        elif btype == "reply":
+            value = ""
+        else:
+            raise HTTPException(status_code=400, detail="نوع دکمه نامعتبر است")
+        out.append({"type": btype, "label": label, "value": value})
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _looks_like_phone(value: str | None) -> bool:
@@ -1531,6 +1582,8 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
             )
 
     target_jid = resolve_target_jid(lead, link, account_channel=channel_type_label(acc))
+    media_type, media_url, media_name = _sanitize_media_outbound(acc, body)
+    buttons_json = _sanitize_buttons_outbound(acc, body)
     job = OutboundJob(
         org_id=auth.org.id,
         account_id=body.account_id,
@@ -1538,6 +1591,10 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         target_name=body.target_name,
         target_jid=target_jid,
         body=body.body,
+        media_type=media_type,
+        media_url=media_url,
+        media_name=media_name,
+        buttons_json=buttons_json,
         sender_type=SenderType(body.sender_type),
         created_by_id=auth.user.id,
         status=OutboundStatus.queued,
@@ -1554,6 +1611,8 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
                 direction=MessageDirection.outbound,
                 sender_type=SenderType(body.sender_type),
                 body=body.body,
+                media_type=media_type,
+                media_url=media_url,
                 agent_id=auth.user.id if body.sender_type == "agent" else None,
                 delivery_status="pending",
                 source=Message.SOURCE_APP,

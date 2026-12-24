@@ -96,8 +96,22 @@ type Message = {
   sender_name?: string;
   created_at: string;
   media_type?: string;
+  media_url?: string;
+  media_name?: string;
   delivery_status?: string;
   wa_message_id?: string;
+};
+
+type Attachment = {
+  media_type: string;
+  media_name: string;
+  media_url: string;
+};
+
+type OutboundButtonDraft = {
+  type: "url" | "copy" | "reply";
+  label: string;
+  value: string;
 };
 
 type ChannelFilter = "all" | "whatsapp" | "divar" | "bale";
@@ -304,11 +318,18 @@ function InboxPageInner() {
   const [contactModalLead, setContactModalLead] = useState<Lead | null>(null);
   const [editContactOnOpen, setEditContactOnOpen] = useState(false);
   const [detailTask, setDetailTask] = useState<CrmTask | null>(null);
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [buttons, setButtons] = useState<OutboundButtonDraft[]>([]);
+  const [btnEditorOpen, setBtnEditorOpen] = useState(false);
+  const [btnType, setBtnType] = useState<OutboundButtonDraft["type"]>("url");
+  const [btnLabel, setBtnLabel] = useState("");
+  const [btnValue, setBtnValue] = useState("");
   const { busy, run } = useMutation();
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const contactMenuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimer = useRef<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const suppressClickTimer = useRef<number | null>(null);
@@ -425,6 +446,8 @@ function InboxPageInner() {
   }, [threads, q, channelFilter]);
 
   const chronological = useMemo(() => [...messages].reverse(), [messages]);
+  // Media + interactive buttons ship over the WhatsApp connector only
+  const isWaThread = !!active && channelOf(active) === "whatsapp";
 
   useEffect(() => {
     const el = scroller.current;
@@ -595,7 +618,8 @@ function InboxPageInner() {
   }, [active?.lead.id]);
 
   async function send() {
-    if (!active || !text.trim()) return;
+    if (!active) return;
+    if (!text.trim() && !attachment) return;
     if (!activeAccountId) {
       toast.push("اکانت کانال برای این گفتگو موجود نیست", "err");
       return;
@@ -613,7 +637,15 @@ function InboxPageInner() {
             lead_id: active.lead.id,
             target_name: leadDisplayName(threadLead(active)),
             body,
-            sender_type: "agent"
+            sender_type: "agent",
+            ...(attachment
+              ? {
+                  media_type: attachment.media_type,
+                  media_url: attachment.media_url,
+                  media_name: attachment.media_name
+                }
+              : {}),
+            ...(buttons.length ? { buttons } : {})
           })
         }),
       { success: "در صف ارسال قرار گرفت" }
@@ -621,10 +653,71 @@ function InboxPageInner() {
     if (ok) {
       setText("");
       setDraft(null);
+      setAttachment(null);
+      setButtons([]);
+      setBtnEditorOpen(false);
+      setBtnType("url");
+      setBtnLabel("");
+      setBtnValue("");
       if (inputRef.current) inputRef.current.style.height = "auto";
       await openThread(active, { quiet: true });
       await load({ quiet: true });
     }
+  }
+
+  const MEDIA_MAX_BYTES = 16 * 1024 * 1024;
+
+  function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MEDIA_MAX_BYTES) {
+      toast.push("حجم فایل حداکثر ۱۶ مگابایت است", "err");
+      return;
+    }
+    const mime = file.type || "";
+    const mediaType = mime.startsWith("image/")
+      ? "image"
+      : mime.startsWith("video/")
+        ? "video"
+        : mime.startsWith("audio/")
+          ? "audio"
+          : "document";
+    const reader = new FileReader();
+    reader.onerror = () => toast.push("خواندن فایل ناموفق بود", "err");
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      if (!dataUrl.startsWith("data:")) {
+        toast.push("خواندن فایل ناموفق بود", "err");
+        return;
+      }
+      setAttachment({ media_type: mediaType, media_name: file.name, media_url: dataUrl });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function addButtonDraft() {
+    const label = btnLabel.trim().slice(0, 60);
+    const value = btnValue.trim();
+    if (!label) {
+      toast.push("برچسب دکمه را وارد کنید", "err");
+      return;
+    }
+    if (btnType === "url" && !/^https?:\/\//i.test(value)) {
+      toast.push("لینک باید با http یا https شروع شود", "err");
+      return;
+    }
+    if (btnType === "copy" && !value) {
+      toast.push("کد دکمه را وارد کنید", "err");
+      return;
+    }
+    if (buttons.length >= 3) {
+      toast.push("حداکثر ۳ دکمه مجاز است", "err");
+      return;
+    }
+    setButtons((prev) => [...prev, { type: btnType, label, value }]);
+    setBtnLabel("");
+    setBtnValue("");
   }
 
   async function requestSuggest() {
@@ -912,12 +1005,37 @@ function InboxPageInner() {
                       const outbound = m.direction === "outbound";
                       const prev = chronological[i - 1];
                       const showDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+                      const mediaUrl = m.media_url || "";
+                      const inlineImage = mediaUrl.startsWith("data:image/");
+                      const inlineVideo = mediaUrl.startsWith("data:video/");
+                      const inlineAudio = mediaUrl.startsWith("data:audio/");
+                      const inlineMedia = inlineImage || inlineVideo || inlineAudio;
+                      const caption =
+                        m.body && !isPlaceholderBody(m.body, m.media_type)
+                          ? displayMessageBody(m.body, m.media_type)
+                          : "";
                       return (
                         <div key={m.id} className="chat-block">
                           {showDay ? <div className="chat-day">{dayLabel(m.created_at)}</div> : null}
                           <div className={`bubble-row ${outbound ? "out" : "in"}`}>
-                            <div className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) ? " media-log" : ""}`}>
-                              {isMediaLog(m.media_type) ? (
+                            <div className={`bubble ${outbound ? "out" : "in"}${isMediaLog(m.media_type) && !inlineMedia ? " media-log" : ""}`}>
+                              {inlineImage ? (
+                                <img className="bubble-media-img" src={mediaUrl} alt="" />
+                              ) : inlineVideo ? (
+                                <video className="bubble-media-img" src={mediaUrl} controls preload="metadata" />
+                              ) : inlineAudio ? (
+                                <audio className="bubble-media-audio" src={mediaUrl} controls preload="metadata" />
+                              ) : isMediaLog(m.media_type) && mediaUrl.startsWith("data:") ? (
+                                <a
+                                  className="bubble-media-download"
+                                  href={mediaUrl}
+                                  download={m.media_name || "file"}
+                                  dir="auto"
+                                >
+                                  <MediaLogIcon type={m.media_type} />
+                                  <span>{m.media_name || displayMessageBody(m.body, m.media_type)}</span>
+                                </a>
+                              ) : isMediaLog(m.media_type) ? (
                                 <div className="bubble-media-log" dir="auto">
                                   <MediaLogIcon type={m.media_type} />
                                   <p className="bubble-placeholder">{displayMessageBody(m.body, m.media_type)}</p>
@@ -932,6 +1050,11 @@ function InboxPageInner() {
                                     : linkifyMessageText(displayMessageBody(m.body, m.media_type))}
                                 </p>
                               )}
+                              {inlineMedia && caption ? (
+                                <p dir="auto" className="bubble-media-caption">
+                                  {linkifyMessageText(caption)}
+                                </p>
+                              ) : null}
                               <span className="bubble-meta">
                                 {outbound ? (
                                   <SenderBadge type={m.sender_type} name={m.sender_name} />
@@ -980,6 +1103,99 @@ function InboxPageInner() {
                     void send();
                   }}
                 >
+                  {attachment || buttons.length ? (
+                    <div className="chat-composer-extras">
+                      {attachment ? (
+                        <div className="chat-attach-chip">
+                          <span>
+                            {attachment.media_type === "image"
+                              ? "🖼"
+                              : attachment.media_type === "video"
+                                ? "🎬"
+                                : attachment.media_type === "audio"
+                                  ? "🎤"
+                                  : "📄"}{" "}
+                            {attachment.media_name || "پیوست"}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="حذف پیوست"
+                            onClick={() => setAttachment(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : null}
+                      {buttons.map((b, i) => (
+                        <div key={`${b.type}-${i}`} className="chat-attach-chip">
+                          <span>
+                            {b.type === "url" ? "🔗" : b.type === "copy" ? "📋" : "↩"} {b.label}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="حذف دکمه"
+                            onClick={() => setButtons((prev) => prev.filter((_, j) => j !== i))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {btnEditorOpen ? (
+                    <div className="chat-btn-editor">
+                      <select
+                        value={btnType}
+                        aria-label="نوع دکمه"
+                        onChange={(e) => setBtnType(e.target.value as OutboundButtonDraft["type"])}
+                      >
+                        <option value="url">لینک</option>
+                        <option value="copy">کد تخفیف</option>
+                        <option value="reply">پاسخ سریع</option>
+                      </select>
+                      <input
+                        value={btnLabel}
+                        onChange={(e) => setBtnLabel(e.target.value)}
+                        placeholder="برچسب دکمه"
+                        maxLength={60}
+                        dir="auto"
+                      />
+                      {btnType !== "reply" ? (
+                        <input
+                          value={btnValue}
+                          onChange={(e) => setBtnValue(e.target.value)}
+                          placeholder={btnType === "url" ? "https://…" : "کد"}
+                          maxLength={btnType === "url" ? 300 : 60}
+                          dir="ltr"
+                        />
+                      ) : null}
+                      <Button type="button" size="sm" onClick={addButtonDraft}>
+                        افزودن
+                      </Button>
+                    </div>
+                  ) : null}
+                  {isWaThread ? (
+                    <>
+                      <button
+                        type="button"
+                        className="chat-tool-btn"
+                        title="ارسال فایل"
+                        aria-label="ارسال فایل"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        📎
+                      </button>
+                      <button
+                        type="button"
+                        className={`chat-tool-btn${btnEditorOpen ? " active" : ""}`}
+                        title="دکمه تعاملی"
+                        aria-label="دکمه تعاملی"
+                        onClick={() => setBtnEditorOpen((v) => !v)}
+                      >
+                        دکمه
+                      </button>
+                    </>
+                  ) : null}
                   {allowSuggest ? (
                     <Button
                       type="button"
@@ -1016,7 +1232,14 @@ function InboxPageInner() {
                       }
                     }}
                   />
-                  <Button type="submit" loading={busy} disabled={!text.trim()}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    hidden
+                    accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip"
+                    onChange={onPickFile}
+                  />
+                  <Button type="submit" loading={busy} disabled={(!text.trim() && !attachment) || (!text.trim() && buttons.length > 0)}>
                     ارسال
                   </Button>
                 </form>

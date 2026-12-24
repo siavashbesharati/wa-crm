@@ -552,12 +552,23 @@ class MessageIngestOut(MessageOut):
     bot_command: str = ""  # stop | start | handoff | ""
 
 
+class OutboundButtonIn(BaseModel):
+    """One native-flow button on an outbound WhatsApp message."""
+    type: str  # url | copy | reply
+    label: str
+    value: str = ""
+
+
 class SendMessageIn(BaseModel):
     account_id: str
     lead_id: str | None = None
     target_name: str
     body: str
     sender_type: str = "agent"
+    media_type: str = ""  # image|video|audio|document|sticker
+    media_url: str = ""  # data: URL (or http(s))
+    media_name: str = ""
+    buttons: list[OutboundButtonIn] | None = None
 
 
 class OutboundJobOut(BaseModel):

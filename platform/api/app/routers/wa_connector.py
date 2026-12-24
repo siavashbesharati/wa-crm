@@ -32,6 +32,18 @@ from app.services.phone import ascii_digits, normalize_phone_for_storage, to_cc_
 router = APIRouter(prefix="/internal/wa", tags=["wa-connector-internal"])
 
 
+def _parse_job_buttons(raw: str) -> list[dict]:
+    import json
+
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    return data if isinstance(data, list) else []
+
+
 def require_connector_key(x_connector_key: str | None = Header(default=None, alias="X-Connector-Key")) -> None:
     settings = get_settings()
     expected = (settings.wa_connector_key or "").strip()
@@ -358,6 +370,10 @@ def claim_jobs(
                 "target_name": job.target_name,
                 "target_jid": getattr(job, "target_jid", "") or "",
                 "body": job.body,
+                "media_type": getattr(job, "media_type", "") or "",
+                "media_url": getattr(job, "media_url", "") or "",
+                "media_name": getattr(job, "media_name", "") or "",
+                "buttons": _parse_job_buttons(getattr(job, "buttons_json", "") or ""),
                 "sender_type": job.sender_type.value,
                 "status": job.status.value,
                 "trace_id": job_trace_id(job.id),

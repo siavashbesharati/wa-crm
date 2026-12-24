@@ -58,6 +58,23 @@ def main() -> None:
             sql = "ALTER TABLE outbound_jobs ADD COLUMN target_jid VARCHAR(200) DEFAULT ''"
             conn.execute(text(sql))
             print(sql)
+        if job_cols:
+            alters = []
+            if "media_type" not in job_cols:
+                alters.append(
+                    "ALTER TABLE outbound_jobs ADD COLUMN media_type VARCHAR(40) DEFAULT ''"
+                )
+            if "media_url" not in job_cols:
+                alters.append("ALTER TABLE outbound_jobs ADD COLUMN media_url TEXT DEFAULT ''")
+            if "media_name" not in job_cols:
+                alters.append(
+                    "ALTER TABLE outbound_jobs ADD COLUMN media_name VARCHAR(200) DEFAULT ''"
+                )
+            if "buttons_json" not in job_cols:
+                alters.append("ALTER TABLE outbound_jobs ADD COLUMN buttons_json TEXT DEFAULT ''")
+            for sql in alters:
+                conn.execute(text(sql))
+                print(sql)
 
         msg_cols = _cols("messages")
         if msg_cols:

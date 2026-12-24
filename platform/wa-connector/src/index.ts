@@ -9,12 +9,26 @@ const log = pino({ level: process.env.LOG_LEVEL || "info" });
 
 const sessions = new Map<string, SessionHandle>();
 const lastPairState = new Map<string, string>();
+// startSession awaits connect(), so overlapping sync ticks could otherwise
+// boot two sockets for the same account.
+const starting = new Set<string>();
 
 async function ensureSession(info: WaSessionInfo) {
-  if (sessions.has(info.id)) return;
+  if (sessions.has(info.id) || starting.has(info.id)) return;
+  starting.add(info.id);
   log.info({ accountId: info.id, label: info.label }, "starting session");
-  const handle = await startSession(info.id);
-  sessions.set(info.id, handle);
+  try {
+    const handle = await startSession(info.id);
+    if (sessions.has(info.id)) {
+      // Another tick finished first — drop the loser instead of keeping
+      // two sockets on one account.
+      await handle.stop();
+      return;
+    }
+    sessions.set(info.id, handle);
+  } finally {
+    starting.delete(info.id);
+  }
 }
 
 async function stopSession(accountId: string) {

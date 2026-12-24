@@ -16,6 +16,13 @@ export type AuthState = {
   keys_json: string;
 };
 
+export type OutboundButton = {
+  /** url | copy | reply */
+  type: string;
+  label: string;
+  value?: string;
+};
+
 export type ClaimedJob = {
   id: string;
   account_id: string;
@@ -26,6 +33,10 @@ export type ClaimedJob = {
   sender_type: string;
   status: string;
   trace_id?: string;
+  media_type?: string;
+  media_url?: string;
+  media_name?: string;
+  buttons?: OutboundButton[] | null;
 };
 
 async function request<T>(

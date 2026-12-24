@@ -658,6 +658,12 @@ class OutboundJob(Base):
     # Primary WhatsApp JID for Baileys send (e.g. 972…@s.whatsapp.net or …@g.us)
     target_jid: Mapped[str] = mapped_column(String(200), default="")
     body: Mapped[str] = mapped_column(Text, default="")
+    # Media outbound (data: URL from the composer, or an http(s) URL)
+    media_type: Mapped[str] = mapped_column(String(40), default="")
+    media_url: Mapped[str] = mapped_column(Text, default="")
+    media_name: Mapped[str] = mapped_column(String(200), default="")
+    # JSON array of {type: url|copy|reply, label, value} for interactive sends
+    buttons_json: Mapped[str] = mapped_column(Text, default="")
     sender_type: Mapped[SenderType] = mapped_column(Enum(SenderType), default=SenderType.agent)
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[OutboundStatus] = mapped_column(Enum(OutboundStatus), default=OutboundStatus.queued)

@@ -58,10 +58,24 @@ export async function claimAndSend(session: SessionHandle): Promise<number> {
     const jid = resolveJid(job);
     try {
       if (!jid) throw new Error(`no jid for job ${job.id} target=${job.target_name}`);
-      const waId = await session.sendText(jid, job.body || "");
+      const buttons = Array.isArray(job.buttons) ? job.buttons : [];
+      let waId: string;
+      if (job.media_type && job.media_url) {
+        waId = await session.sendMedia(jid, job.media_type, job.media_url, {
+          caption: job.body || "",
+          fileName: job.media_name || "",
+        });
+      } else if (buttons.length) {
+        waId = await session.sendButtons(jid, job.body || "", buttons);
+      } else {
+        waId = await session.sendText(jid, job.body || "");
+      }
       await api.completeJob(job.id, true, "", waId || "");
       lastOutboundAt.set(session.accountId, Date.now());
-      log.info({ accountId: session.accountId, jobId: job.id, jid, waId }, "sent");
+      log.info(
+        { accountId: session.accountId, jobId: job.id, jid, waId, kind: job.media_type ? job.media_type : buttons.length ? "buttons" : "text" },
+        "sent"
+      );
       sent += 1;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

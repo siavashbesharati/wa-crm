@@ -5,6 +5,7 @@ import makeWASocket, {
   isJidBroadcast,
   makeCacheableSignalKeyStore,
   type CacheStore,
+  type NativeFlowButton,
   type proto,
   type WASocket,
   type WAMessage,
@@ -12,7 +13,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import QRCode from "qrcode";
 import pino from "pino";
-import { api } from "./api-client.js";
+import { api, type OutboundButton } from "./api-client.js";
 import { loadAuthState } from "./auth-state.js";
 import { mapBaileysMessage } from "./inbound-mapper.js";
 import { maybeTranscribeAudio } from "./media.js";
@@ -26,6 +27,15 @@ export type SessionHandle = {
   connected: boolean;
   stop: () => Promise<void>;
   sendText: (jid: string, text: string) => Promise<string>;
+  /** Send image/video/audio/document/sticker. mediaUrl is a data: URL or http(s) URL. */
+  sendMedia: (
+    jid: string,
+    mediaType: string,
+    mediaUrl: string,
+    opts?: { caption?: string; fileName?: string }
+  ) => Promise<string>;
+  /** Send text with native-flow buttons (cta_url / cta_copy / quick_reply). */
+  sendButtons: (jid: string, text: string, buttons: OutboundButton[]) => Promise<string>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -161,6 +171,61 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     }
   };
 
+  const dataUrlToBuffer = (dataUrl: string): { buf: Buffer; mime: string } | null => {
+    const m = /^data:([^;,]+)(;charset=[^;,]+)?;base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataUrl.trim()
+    );
+    if (!m) return null;
+    try {
+      const buf = Buffer.from(m[3], "base64");
+      return buf.length ? { buf, mime: m[1].toLowerCase() } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const loadMedia = async (
+    mediaUrl: string
+  ): Promise<{ buf: Buffer; mime: string } | null> => {
+    const url = (mediaUrl || "").trim();
+    if (url.startsWith("data:")) return dataUrlToBuffer(url);
+    if (/^https?:\/\//i.test(url)) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) return null;
+        const mime = (res.headers.get("content-type") || "").split(";")[0].toLowerCase();
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.length ? { buf, mime: mime || "application/octet-stream" } : null;
+      } catch (err) {
+        log.warn({ err, accountId }, "media fetch failed");
+        return null;
+      }
+    }
+    return null;
+  };
+
+  /** Mixed quick_reply + cta sets make WhatsApp Web refuse the whole message. */
+  const toNativeButtons = (buttons: OutboundButton[]): NativeFlowButton[] => {
+    const list = (buttons || []).filter((b) => b && (b.label || "").trim());
+    const replies = list
+      .filter((b) => (b.type || "").toLowerCase() === "reply")
+      .slice(0, 10);
+    if (replies.length) {
+      return replies.map((b, i) => ({
+        type: "quick_reply",
+        id: (b.value || "").trim() || `btn_${i + 1}`,
+        text: b.label.trim().slice(0, 60),
+      }));
+    }
+    return list.slice(0, 3).map((b): NativeFlowButton => {
+      const t = (b.type || "").toLowerCase();
+      if (t === "copy") {
+        return { type: "cta_copy", text: b.label.trim().slice(0, 60), code: (b.value || "").trim().slice(0, 60) };
+      }
+      return { type: "cta_url", text: b.label.trim().slice(0, 60), url: (b.value || "").trim() };
+    });
+  };
+
   const createSocket = async () => {
     if (stopped) return;
     pairingCodeRequested = false;
@@ -241,6 +306,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         }
       }
       if (connection === "open") {
+        if (stopped) return;
         connected = true;
         pairingCodeRequested = false;
         try {
@@ -483,6 +549,23 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
 
   await createSocket();
 
+  const sendTextNow = async (jid: string, text: string) => {
+    if (!sock || !connected) throw new Error("socket not connected");
+    await ensurePresenceSub(jid);
+    // AI reply ready (or manual send): stop typing indicator, then deliver
+    await stopComposing(jid);
+    const sent = await sock.sendMessage(jid, { text });
+    rememberMessage(sent?.key, sent?.message);
+    // Stay offline-ish so the phone still gets push notifications
+    try {
+      await sock.sendPresenceUpdate("unavailable");
+    } catch {
+      /* optional */
+    }
+    const mid = sent?.key?.id || "";
+    return mid;
+  };
+
   return {
     accountId,
     get sock() {
@@ -509,12 +592,47 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       }
       sock = null;
     },
-    sendText: async (jid: string, text: string) => {
+    sendText: async (jid: string, text: string) => sendTextNow(jid, text),
+    sendMedia: async (jid, mediaType, mediaUrl, opts) => {
       if (!sock || !connected) throw new Error("socket not connected");
+      const media = await loadMedia(mediaUrl);
+      if (!media) throw new Error("media could not be loaded");
+      const type = (mediaType || "").toLowerCase();
+      const caption = (opts?.caption || "").trim();
       await ensurePresenceSub(jid);
-      // AI reply ready (or manual send): stop typing indicator, then deliver
       await stopComposing(jid);
-      const sent = await sock.sendMessage(jid, { text });
+      let sent: Awaited<ReturnType<WASocket["sendMessage"]>>;
+      if (type === "image") {
+        sent = await sock.sendMessage(jid, {
+          image: media.buf,
+          caption: caption || undefined,
+          mimetype: media.mime,
+        });
+      } else if (type === "video") {
+        sent = await sock.sendMessage(jid, {
+          video: media.buf,
+          caption: caption || undefined,
+          mimetype: media.mime,
+        });
+      } else if (type === "audio") {
+        // WhatsApp voice notes are ogg/opus — send those as push-to-talk so the
+        // recipient sees the waveform + mic bubble instead of a file player.
+        const voice = /ogg|opus|amr|3gp|aac/.test(media.mime);
+        sent = await sock.sendMessage(jid, {
+          audio: media.buf,
+          ptt: voice,
+          mimetype: media.mime,
+        });
+      } else if (type === "sticker") {
+        sent = await sock.sendMessage(jid, { sticker: media.buf });
+      } else {
+        sent = await sock.sendMessage(jid, {
+          document: media.buf,
+          mimetype: media.mime || "application/octet-stream",
+          fileName: (opts?.fileName || "").trim() || "file",
+          caption: caption || undefined,
+        });
+      }
       rememberMessage(sent?.key, sent?.message);
       // Stay offline-ish so the phone still gets push notifications
       try {
@@ -523,6 +641,26 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         /* optional */
       }
       const mid = sent?.key?.id || "";
+      log.info({ accountId, jid, type, bytes: media.buf.length }, "media sent");
+      return mid;
+    },
+    sendButtons: async (jid, text, buttons) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const nativeButtons = toNativeButtons(buttons || []);
+      if (!nativeButtons.length) return sendTextNow(jid, text);
+      await ensurePresenceSub(jid);
+      await stopComposing(jid);
+      const sent = await sock.sendMessage(jid, {
+        interactive: { body: text, nativeFlow: { buttons: nativeButtons } },
+      });
+      rememberMessage(sent?.key, sent?.message);
+      try {
+        await sock.sendPresenceUpdate("unavailable");
+      } catch {
+        /* optional */
+      }
+      const mid = sent?.key?.id || "";
+      log.info({ accountId, jid, buttons: nativeButtons.length }, "buttons sent");
       return mid;
     },
     subscribePresence: async (jid: string) => {
