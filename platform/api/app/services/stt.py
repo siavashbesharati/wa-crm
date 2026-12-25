@@ -42,7 +42,7 @@ MODEL_CATALOG = [
         "id": "whisper-1",
         "label": "Whisper 1 (OpenAI)",
         "maker": "openai",
-        "note": "همین حالا روی این کلید کار می‌کند",
+        "note": "روی این کلید کار می‌کند؛ در صوت مشتری یک‌بار خروجی ژاپنی داد و کنار گذاشته شد",
     },
     {
         "id": "scribe_v3",
@@ -82,6 +82,11 @@ _HALLUCINATIONS = (
     re.compile(r"(?i)subs? by "),
     re.compile(r"(?i)^ممنون از توجه(تان)?$"),
 )
+
+# With `language=fa` ignored by the gateway, whisper answered a Persian note with Japanese
+# (後悔は出しちゃう...). CJK output is a failed transcription, not content: it must never be
+# mirrored into `body` or fed to the auto-reply.
+_CJK = re.compile(r"[\u3005-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 
 
 def settings_for(platform: dict | None) -> dict:
@@ -172,9 +177,15 @@ def decode_audio(media_url: str, *, max_bytes: int = 8_000_000) -> tuple[bytes, 
     return raw, mime
 
 
+def looks_foreign_script(text: str) -> bool:
+    return bool(_CJK.search(text or ""))
+
+
 def clean_transcript(text: str) -> str:
     # ZWNJ (نیم‌فاصله) is deliberately kept: replacing it would split می‌خوام into two words.
     out = re.sub(r"\s+", " ", (text or "")).strip()
+    if looks_foreign_script(out):
+        return ""
     for pattern in _HALLUCINATIONS:
         if pattern.search(out):
             return ""
@@ -227,15 +238,26 @@ def transcribe(
         raise HTTPException(status_code=502, detail="پاسخ نامعتبر از سرویس گفتار به متن") from exc
 
     seconds = _audio_seconds(payload.get("usage") or {})
-    text = clean_transcript(str(payload.get("text") or ""))
+    spoken = str(payload.get("text") or "")
+    text = clean_transcript(spoken)
     return {
         "text": text,
+        "rejected": "" if text else _rejection_reason(spoken),
         "model": use_model,
         "seconds": seconds,
         "duration_ms": duration_ms,
         "cost_toman": estimate_cost_toman(cfg, use_model, seconds),
         "price_per_minute": price_per_minute(cfg, use_model),
     }
+
+
+def _rejection_reason(spoken: str) -> str:
+    """Why an otherwise successful call produced nothing usable — for the ledger, not the chat."""
+    if not spoken.strip():
+        return "empty_provider_reply"
+    if looks_foreign_script(spoken):
+        return "non_persian_script"
+    return "filtered_hallucination"
 
 
 def _audio_seconds(usage: dict) -> float:

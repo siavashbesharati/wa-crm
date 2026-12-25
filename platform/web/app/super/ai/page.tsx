@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import SuperShell from "@/components/SuperShell";
 import { api } from "@/lib/api";
+import { sttErrorLabel } from "@/lib/sttLabels";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
 import { PageLoading } from "@/components/ui/Spinner";
@@ -873,7 +874,7 @@ function SttCard() {
                       <td dir="ltr">{r.model}</td>
                       <td>{faNum(r.seconds, 1)}</td>
                       <td>{faNum(r.cost_toman, 2)}</td>
-                      <td>{r.success ? "متن نوشته شد" : r.error || "خطا"}</td>
+                      <td>{r.success ? "متن نوشته شد" : sttErrorLabel(r.error)}</td>
                     </tr>
                   ))}
                 </tbody>

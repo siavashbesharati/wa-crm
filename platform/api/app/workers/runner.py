@@ -243,10 +243,15 @@ def handle_transcribe(payload: dict) -> dict:
                 cost_toman=0.0,
                 duration_ms=int(out.get("duration_ms") or 0),
                 success=False,
-                error="empty_transcript",
+                error=str(out.get("rejected") or "empty_transcript"),
             )
-            trace_event(trace_id, "transcribe_empty", bytes_in=out.get("bytes_in", 0))
-            return {"status": "skipped", "reason": "empty_transcript"}
+            trace_event(
+                trace_id,
+                "transcribe_empty",
+                bytes_in=out.get("bytes_in", 0),
+                reason=out.get("rejected") or "empty_transcript",
+            )
+            return {"status": "skipped", "reason": str(out.get("rejected") or "empty_transcript")}
 
         msg.transcription = text
         body = (msg.body or "").strip()
@@ -297,7 +302,7 @@ def handle_transcribe(payload: dict) -> dict:
         return {"status": "transcribed", "chars": len(text), "cost_toman": out.get("cost_toman")}
     finally:
         db.close()
-        _release_lock_message(message_id)
+        _release_lock(message_id)
 
 
 def handle_auto_reply(payload: dict) -> dict:
