@@ -823,6 +823,7 @@ def _to_out(m: Message, sender_name: str | None = None) -> MessageOut:
         created_at=m.created_at,
         media_type=getattr(m, "media_type", "") or "",
         media_url=getattr(m, "media_url", "") or "",
+        transcription=getattr(m, "transcription", "") or "",
         delivery_status=getattr(m, "delivery_status", "") or "",
         wa_message_id=getattr(m, "wa_message_id", "") or "",
         source=getattr(m, "source", "") or "",
@@ -1481,6 +1482,40 @@ def _upsert_lead_from_ingest(db: Session, org_id: str, body: MessageIngestIn, ac
     return lead
 
 
+def _queue_voice_transcribe(
+    *, org_id: str, lead: Lead, msg: Message, trace_id: str
+) -> bool:
+    """Hand a voice note to the worker: transcription is a provider call, not an inline one.
+
+    Auto-reply runs inside the ingest request, so a 10-20 s whisper round trip here would stall
+    the connector's inbound handler. The worker transcribes, then queues the reply itself.
+    """
+    from app.database import SessionLocal
+    from app.services import stt as stt_service
+
+    probe = SessionLocal()
+    try:
+        if not stt_service.voice_note_pending(probe, msg):
+            return False
+    finally:
+        probe.close()
+
+    enqueue(
+        "transcribe",
+        {
+            "org_id": org_id,
+            "lead_id": lead.id,
+            "message_id": msg.id,
+            "trace_id": trace_id,
+            "chat_type": (lead.chat_type or "pv"),
+            "group_id": (lead.group_id or ""),
+            "external_chat_id": (lead.external_chat_id or ""),
+        },
+    )
+    trace_event(trace_id, "voice_transcribe_queued", message_id=msg.id, lead_id=lead.id)
+    return True
+
+
 def _maybe_auto_reply(
     *,
     org_id: str,
@@ -1497,6 +1532,9 @@ def _maybe_auto_reply(
     bot_cmd = parse_bot_command(body_text)
     if bot_cmd:
         return None
+
+    if _queue_voice_transcribe(org_id=org_id, lead=lead, msg=msg, trace_id=trace_id):
+        return {"status": "queued", "reason": "voice_transcribe", "job_id": ""}
 
     enrich_payload = {
         "org_id": org_id,

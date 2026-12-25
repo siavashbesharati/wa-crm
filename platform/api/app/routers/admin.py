@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -201,6 +201,40 @@ class AiDefaultsIn(BaseModel):
     openai_base_url: str = ""
     # Pinecone RAG
     pinecone_api_key: str = ""
+    # گفتار به متن — omit to keep the stored block untouched
+    stt: dict | None = None
+
+
+def _clean_stt(raw: dict | None, current: dict | None) -> dict:
+    """Whitelist the STT block; a missing payload must not silently disable voice notes."""
+    from app.services import stt as stt_service
+
+    if raw is None:
+        return dict(current or {})
+    prices = dict(stt_service.PRICES_TOMAN_PER_MIN)
+    for key, value in (raw.get("prices") or {}).items():
+        try:
+            price = float(value)
+        except (TypeError, ValueError):
+            continue
+        if price >= 0:
+            prices[str(key)[:80]] = round(price, 2)
+    try:
+        max_seconds = int(raw.get("max_seconds") or stt_service.DEFAULT_MAX_SECONDS)
+    except (TypeError, ValueError):
+        max_seconds = stt_service.DEFAULT_MAX_SECONDS
+    try:
+        timeout = float(raw.get("timeout_seconds") or stt_service.DEFAULT_TIMEOUT_SECONDS)
+    except (TypeError, ValueError):
+        timeout = stt_service.DEFAULT_TIMEOUT_SECONDS
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "model": (str(raw.get("model") or stt_service.DEFAULT_MODEL).strip() or stt_service.DEFAULT_MODEL)[:80],
+        "language": (str(raw.get("language") or stt_service.DEFAULT_LANGUAGE).strip() or "fa")[:10],
+        "max_seconds": max(5, min(600, max_seconds)),
+        "timeout_seconds": max(5.0, min(180.0, timeout)),
+        "prices": prices,
+    }
 
 
 def _mask_key(key: str) -> str:
@@ -656,6 +690,7 @@ def put_ai_defaults(
         "gemini_api_key": gemini_key,
         "gemini_model": gemini_model,
         "pinecone_api_key": pinecone_key,
+        "stt": _clean_stt(body.stt, current.get("stt") or {}),
         # keep legacy mirrors in sync
         "openai_model": model,
         "openai_base_url": base_url.rstrip("/"),
@@ -694,6 +729,227 @@ def put_ai_defaults(
     db.commit()
     out = _get_ai_defaults(db)
     return {**_ai_defaults_public(out), "saved": True}
+
+
+def _stt_ledger(db: Session, *, limit: int = 15) -> dict:
+    """Voice-note cost sheet: what the last N transcriptions actually cost."""
+    from sqlalchemy import case, func
+
+    from app.models import SttEvent
+
+    agg = (
+        db.query(
+            func.count(SttEvent.id),
+            func.coalesce(func.sum(SttEvent.seconds), 0.0),
+            func.coalesce(func.sum(SttEvent.cost_toman), 0.0),
+            func.coalesce(func.sum(case((SttEvent.success.is_(True), 1), else_=0)), 0),
+            func.max(SttEvent.created_at),
+        )
+        .one()
+    )
+    notes = int(agg[0] or 0)
+    ok_notes = int(agg[3] or 0)
+    seconds = float(agg[1] or 0.0)
+    cost = float(agg[2] or 0.0)
+    by_model = (
+        db.query(
+            SttEvent.model,
+            func.count(SttEvent.id),
+            func.coalesce(func.sum(SttEvent.seconds), 0.0),
+            func.coalesce(func.sum(SttEvent.cost_toman), 0.0),
+        )
+        .group_by(SttEvent.model)
+        .order_by(func.count(SttEvent.id).desc())
+        .all()
+    )
+    rows = db.query(SttEvent).order_by(SttEvent.created_at.desc()).limit(limit).all()
+    names = {}
+    if rows:
+        lead_ids = [r.lead_id for r in rows if r.lead_id]
+        if lead_ids:
+            names = {
+                lead.id: (lead.name or lead.phone or "")
+                for lead in db.query(Lead).filter(Lead.id.in_(lead_ids)).all()
+            }
+    return {
+        "notes": notes,
+        "notes_ok": ok_notes,
+        "seconds_total": round(seconds, 2),
+        "cost_toman_total": round(cost, 2),
+        "avg_seconds": round(seconds / ok_notes, 2) if ok_notes else 0.0,
+        "avg_cost_toman": round(cost / ok_notes, 2) if ok_notes else 0.0,
+        "last_at": agg[4].isoformat() if agg[4] else "",
+        "by_model": [
+            {
+                "model": str(m or ""),
+                "notes": int(n),
+                "seconds": round(float(s or 0.0), 2),
+                "cost_toman": round(float(c or 0.0), 2),
+            }
+            for m, n, s, c in by_model
+        ],
+        "recent": [
+            {
+                "id": r.id,
+                "created_at": r.created_at.isoformat() if r.created_at else "",
+                "model": r.model,
+                "lead": names.get(r.lead_id, ""),
+                "seconds": round(float(r.seconds or 0.0), 2),
+                "bytes_in": int(r.bytes_in or 0),
+                "cost_toman": round(float(r.cost_toman or 0.0), 2),
+                "duration_ms": int(r.duration_ms or 0),
+                "success": bool(r.success),
+                "error": r.error or "",
+                "is_test": not (r.message_id or ""),
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.get("/stt")
+def get_stt(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import stt as stt_service
+
+    platform = _get_ai_defaults(db)
+    cfg = stt_service.settings_for(platform)
+    return {
+        "settings": cfg,
+        "provider": {
+            "base_url": platform.get("base_url") or "",
+            "configured": bool((platform.get("api_key") or "").strip()),
+        },
+        "models": stt_service.list_transcription_models(
+            api_key=platform.get("api_key") or "", base_url=platform.get("base_url") or ""
+        ),
+        **_stt_ledger(db),
+    }
+
+
+class SttIn(BaseModel):
+    enabled: bool = False
+    model: str = ""
+    language: str = "fa"
+    max_seconds: int = 180
+    timeout_seconds: float = 45.0
+    prices: dict | None = None
+
+
+@router.put("/stt")
+def put_stt(
+    body: SttIn,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Patch only the `stt` block of ai_defaults — the chat settings are untouched."""
+    from app.services import stt as stt_service
+
+    row = db.get(PlatformSetting, AI_DEFAULTS_KEY)
+    raw = dict(row.value or {}) if row else {}
+    current = raw.get("stt") or {}
+    raw["stt"] = _clean_stt(body.model_dump(), current)
+    if row:
+        row.value = raw
+        row.updated_at = datetime.utcnow()
+        db.add(row)
+    else:
+        db.add(PlatformSetting(key=AI_DEFAULTS_KEY, value=raw))
+    db.commit()
+    audit.record(
+        db,
+        "stt.settings.update",
+        user_id=auth.user.id,
+        message=f"تنظیمات گفتار به متن — مدل {raw['stt'].get('model')}",
+        meta=audit.diff(current, raw["stt"]),
+    )
+    cfg = stt_service.settings_for(_get_ai_defaults(db))
+    return {"settings": cfg, "saved": True}
+
+
+@router.post("/stt/test")
+async def post_stt_test(
+    file: UploadFile = File(...),
+    model: str = Form(""),
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Transcribe one uploaded clip — the admin's A/B bench for comparing models by price."""
+    from app.services import stt as stt_service
+
+    platform = _get_ai_defaults(db)
+    cfg = stt_service.settings_for(platform)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="فایل صوتی خالی است")
+    if len(raw) > 8_000_000:
+        raise HTTPException(status_code=400, detail="حداکثر ۸ مگابایت")
+    out = stt_service.transcribe(
+        audio=raw,
+        mime=getattr(file, "content_type", "") or "audio/ogg",
+        api_key=platform.get("api_key") or "",
+        base_url=platform.get("base_url") or "",
+        cfg=cfg,
+        model=(model or "").strip(),
+    )
+    stt_service.record_event(
+        org_id="",
+        lead_id="",
+        message_id="",
+        model=out["model"],
+        seconds=out["seconds"],
+        bytes_in=len(raw),
+        cost_toman=out["cost_toman"],
+        duration_ms=out["duration_ms"],
+        success=bool(out["text"]),
+        error="" if out["text"] else "empty_transcript",
+    )
+    audit.record(
+        db,
+        "stt.test",
+        user_id=auth.user.id,
+        message=f"آزمون گفتار به متن با {out['model']}",
+        meta={"model": out["model"], "seconds": out["seconds"], "cost_toman": out["cost_toman"]},
+    )
+    return out
+
+
+@router.get("/ai-usage")
+def get_ai_usage(
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import provider_usage, stt as stt_service
+
+    platform = _get_ai_defaults(db)
+    cfg = stt_service.settings_for(platform)
+    return {
+        "report": provider_usage.report(db, days=days),
+        "live": provider_usage.live_totals(
+            api_key=platform.get("api_key") or "", base_url=platform.get("base_url") or ""
+        ),
+        "stt": _stt_ledger(db, limit=12),
+        "prices": cfg.get("prices") or {},
+    }
+
+
+@router.post("/ai-usage/sync")
+def post_ai_usage_sync(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    from app.services import provider_usage
+
+    platform = _get_ai_defaults(db)
+    out = provider_usage.sync(
+        db,
+        api_key=platform.get("api_key") or "",
+        base_url=platform.get("base_url") or "",
+    )
+    return {**out, "report": provider_usage.report(db)}
 
 
 @router.post("/ai/reindex-knowledge")

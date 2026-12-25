@@ -481,6 +481,8 @@ export default function SuperAiPage() {
             </div>
           </Card>
 
+          <SttCard />
+
           <Card
             title="سیستم‌پرامپت و پیش‌فرض‌ها"
             help={{
@@ -551,5 +553,342 @@ export default function SuperAiPage() {
         </div>
       )}
     </SuperShell>
+  );
+}
+
+type SttModel = { id: string; label: string; maker?: string; note?: string; listed?: boolean };
+type SttSettings = {
+  enabled: boolean;
+  model: string;
+  language: string;
+  max_seconds: number;
+  timeout_seconds: number;
+  prices: Record<string, number>;
+};
+type SttLedgerRow = {
+  id: string;
+  created_at: string;
+  model: string;
+  lead: string;
+  seconds: number;
+  cost_toman: number;
+  duration_ms: number;
+  success: boolean;
+  error: string;
+  is_test: boolean;
+};
+type SttData = {
+  settings: SttSettings;
+  provider: { base_url: string; configured: boolean };
+  models: SttModel[];
+  notes: number;
+  notes_ok: number;
+  seconds_total: number;
+  cost_toman_total: number;
+  avg_seconds: number;
+  avg_cost_toman: number;
+  by_model: { model: string; notes: number; seconds: number; cost_toman: number }[];
+  recent: SttLedgerRow[];
+};
+type SttTestResult = {
+  text: string;
+  model: string;
+  seconds: number;
+  duration_ms: number;
+  cost_toman: number;
+};
+
+const faNum = (value: number, digits = 0) =>
+  (Number.isFinite(value) ? value : 0).toLocaleString("fa-IR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  });
+
+/** گفتار به متن — model picker, A/B cost test and the voice-note spend ledger. */
+function SttCard() {
+  const toast = useToast();
+  const [data, setData] = useState<SttData | null>(null);
+  const [cfg, setCfg] = useState<SttSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [result, setResult] = useState<SttTestResult | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const d = await api<SttData>("/admin/stt", { platform: true });
+        setData(d);
+        setCfg(d.settings);
+      } catch (e) {
+        toast.push(e instanceof Error ? e.message : "خطا در بارگذاری تنظیمات صوت", "err");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [toast]);
+
+  async function save() {
+    if (!cfg) return;
+    setSaving(true);
+    try {
+      const res = await api<{ settings: SttSettings }>("/admin/stt", {
+        method: "PUT",
+        platform: true,
+        body: JSON.stringify(cfg)
+      });
+      setCfg(res.settings);
+      setData((prev) => (prev ? { ...prev, settings: res.settings } : prev));
+      toast.push("تنظیمات صوت ذخیره شد", "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در ذخیره", "err");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runTest() {
+    if (!file || !cfg) return;
+    setTesting(true);
+    setError("");
+    setResult(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("model", cfg.model);
+      const res = await api<SttTestResult>("/admin/stt/test", {
+        method: "POST",
+        platform: true,
+        body: form
+      });
+      setResult(res);
+      const d = await api<SttData>("/admin/stt", { platform: true });
+      setData(d);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "آزمون ناموفق بود");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const price = (id: string) => Number(cfg?.prices?.[id] ?? 0);
+  const picked = (data?.models || []).find((m) => m.id === cfg?.model);
+  const modelNote = picked?.note || "";
+
+  return (
+    <Card
+      title="گفتار به متن (پیام صوتی)"
+      help={{
+        title: "چطور کار می‌کند",
+        body: "صوت مشتری روی سرور خودتان ذخیره می‌شود؛ سرور آن را به مسیر /v1/audio/transcriptions همان ارائه‌دهنده AI می‌فرستد و متن فارسی را در پیام می‌نشاند تا ربات همان چیزی را که مشتری گفته پاسخ دهد.",
+        tips: [
+          "هزینه به دقیقهٔ صوت حساب می‌شود؛ با «آزمون» همان فایل را با دو مدل بزنید و مقایسه کنید.",
+          "مدل را که انتخاب می‌کنید روی همهٔ کسب‌وکارهایی که override محلی ندارند اثر می‌گذارد."
+        ]
+      }}
+    >
+      {loading || !cfg ? (
+        <PageLoading />
+      ) : (
+        <div className="form-grid">
+          <Switch
+            full
+            label="تبدیل پیام‌های صوتی مشتری به متن و پاسخ خودکار"
+            checked={cfg.enabled}
+            onChange={(v) => setCfg({ ...cfg, enabled: v })}
+          />
+          <label className="full">
+            مدل گفتار به متن{" "}
+            <span className="hint">
+              {(data?.models || []).length
+                ? `${faNum((data?.models || []).length)} مدل در دسترس`
+                : "فهرست مدل‌ها نخوانده شد"}
+            </span>
+            <SearchSelect
+              value={cfg.model}
+              onChange={(v) => setCfg({ ...cfg, model: v })}
+              ariaLabel="انتخاب مدل گفتار به متن"
+              placeholder="whisper-1"
+              searchPlaceholder="جستجوی مدل…"
+              emptyText="مدلی خوانده نشد"
+            >
+              {(data?.models || []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {`${m.label || m.id} — ${faNum(price(m.id))} تومان/دقیقه`}
+                </option>
+              ))}
+            </SearchSelect>
+            {modelNote ? <span className="hint">{modelNote}</span> : null}
+          </label>
+          <label>
+            حداکثر طول صوت (ثانیه)
+            <input
+              type="number"
+              min={5}
+              max={600}
+              value={cfg.max_seconds}
+              onChange={(e) => setCfg({ ...cfg, max_seconds: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            مهلت درخواست (ثانیه)
+            <input
+              type="number"
+              min={5}
+              max={180}
+              value={cfg.timeout_seconds}
+              onChange={(e) => setCfg({ ...cfg, timeout_seconds: Number(e.target.value) })}
+            />
+          </label>
+          <label className="full">
+            قیمت هر دقیقه (تومان) — برای برآورد هزینه، نه صورتحساب ارائه‌دهنده
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {(data?.models || []).map((m) => (
+                <span
+                  key={m.id}
+                  style={{
+                    display: "inline-flex",
+                    gap: 6,
+                    alignItems: "center",
+                    fontSize: 12,
+                    padding: "4px 8px",
+                    border: "1px solid rgba(0,0,0,.10)",
+                    borderRadius: 8
+                  }}
+                >
+                  {m.id}
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    style={{ width: 84 }}
+                    value={price(m.id)}
+                    onChange={(e) =>
+                      setCfg({
+                        ...cfg,
+                        prices: { ...cfg.prices, [m.id]: Number(e.target.value) }
+                      })
+                    }
+                  />
+                </span>
+              ))}
+            </div>
+          </label>
+          <div className="full" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button loading={saving} onClick={() => void save()}>
+              ذخیره تنظیمات صوت
+            </Button>
+            {!data?.provider?.configured ? (
+              <span className="hint">کلید ارائه‌دهنده تنظیم نشده — آزمون کار نمی‌کند</span>
+            ) : null}
+          </div>
+
+          <label className="full">
+            آزمون با یک فایل صوتی
+            <input
+              type="file"
+              accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+            />
+          </label>
+          <div className="full" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <Button variant="secondary" loading={testing} disabled={!file} onClick={() => void runTest()}>
+              تبدیل و سنجش هزینه
+            </Button>
+            {result ? (
+              <Badge tone="success">
+                {faNum(result.seconds, 1)} ثانیه · {faNum(result.cost_toman, 2)} تومان ·{" "}
+                {faNum(result.duration_ms)} ms
+              </Badge>
+            ) : null}
+          </div>
+          {result ? (
+            <p dir="auto" className="full" style={{ margin: 0, fontSize: 13, lineHeight: 1.9 }}>
+              {result.text || "متنی برنگشت (سکوت یا نویز)"}
+            </p>
+          ) : null}
+          {error ? <p className="full" style={{ color: "crimson", margin: 0, fontSize: 13 }}>{error}</p> : null}
+
+          <div className="full dash-kpi-grid" style={{ marginTop: 4 }}>
+            <div className="dash-kpi">
+              <small>یادداشت‌های صوتی</small>
+              <strong>{faNum(data?.notes || 0)}</strong>
+              <em>{faNum(data?.notes_ok || 0)} با متن برگشتی</em>
+            </div>
+            <div className="dash-kpi">
+              <small>مجموع ثانیه</small>
+              <strong>{faNum(data?.seconds_total || 0, 1)}</strong>
+              <em>میانگین {faNum(data?.avg_seconds || 0, 1)} ثانیه</em>
+            </div>
+            <div className="dash-kpi accent">
+              <small>مجموع هزینه</small>
+              <strong>{faNum(data?.cost_toman_total || 0, 0)}</strong>
+              <em>تومان</em>
+            </div>
+            <div className="dash-kpi">
+              <small>میانگین هر صوت</small>
+              <strong>{faNum(data?.avg_cost_toman || 0, 1)}</strong>
+              <em>تومان</em>
+            </div>
+          </div>
+
+          {(data?.by_model || []).length > 1 ? (
+            <div className="full">
+              <div className="camp-report-kpis">
+                {(data?.by_model || []).map((m) => (
+                  <div key={m.model} className="camp-kpi">
+                    <span className="camp-kpi-label" dir="ltr">
+                      {m.model}
+                    </span>
+                    <span className="camp-kpi-value">{faNum(m.cost_toman, 0)}</span>
+                    <span className="camp-kpi-sub">
+                      {faNum(m.notes)} صوت · {faNum(m.seconds, 0)} ثانیه · تومان
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {(data?.recent || []).length ? (
+            <div className="full">
+              <table>
+                <thead>
+                  <tr>
+                    <th>زمان</th>
+                    <th>منبع</th>
+                    <th>مدل</th>
+                    <th>ثانیه</th>
+                    <th>هزینه</th>
+                    <th>نتیجه</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data?.recent || []).map((r) => (
+                    <tr key={r.id}>
+                      <td>{new Date(r.created_at).toLocaleString("fa-IR")}</td>
+                      <td>{r.is_test ? "آزمون" : r.lead || "مشتری"}</td>
+                      <td dir="ltr">{r.model}</td>
+                      <td>{faNum(r.seconds, 1)}</td>
+                      <td>{faNum(r.cost_toman, 2)}</td>
+                      <td>{r.success ? "متن نوشته شد" : r.error || "خطا"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="full hint" style={{ margin: 0 }}>
+              هنوز هیچ صوتی تبدیل نشده. یک پیام صوتی در صندوق ورودی بفرستید یا از آزمون بالا استفاده کنید.
+            </p>
+          )}
+          <Link href="/super/usage" className="full" style={{ fontSize: 13 }}>
+            حسابت کامل توکن و هزینهٔ همه مدل‌ها ←
+          </Link>
+        </div>
+      )}
+    </Card>
   );
 }

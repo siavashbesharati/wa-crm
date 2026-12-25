@@ -39,6 +39,7 @@ const MORE = [
   { href: "/super/plans", label: "پلن‌ها", Icon: IconSpark },
   { href: "/super/sms-templates", label: "قالب پیامک", Icon: IconInbox },
   { href: "/super/ai", label: "تنظیمات AI", Icon: IconSettings },
+  { href: "/super/usage", label: "حساب AI", Icon: IconBilling },
   { href: "/super/ai-playground", label: "زمین‌بازی AI", Icon: IconSpark },
   { href: "/super/blog", label: "وبلاگ", Icon: IconWiki },
   { href: "/super/system", label: "سیستم", Icon: IconSettings },

@@ -122,6 +122,7 @@ type Message = {
   media_type?: string;
   media_url?: string;
   media_name?: string;
+  transcription?: string;
   delivery_status?: string;
   wa_message_id?: string;
 };
@@ -1612,6 +1613,8 @@ function InboxPageInner() {
                           ? displayMessageBody(m.body, m.media_type)
                           : "";
                       const isReaction = (m.media_type || "").toLowerCase() === "reaction";
+                      // Spoken words of a voice note, kept apart from the caption the customer typed.
+                      const transcript = (m.transcription || "").trim();
                       const isProduct = (m.media_type || "").toLowerCase() === "product";
                       const isRevoked = (m.delivery_status || "").toLowerCase() === "revoked";
                       // WhatsApp actions only for connector-backed messages
@@ -1681,6 +1684,12 @@ function InboxPageInner() {
                               {inlineMedia && caption ? (
                                 <p dir="auto" className="bubble-media-caption">
                                   {linkifyMessageText(caption)}
+                                </p>
+                              ) : null}
+                              {transcript && transcript !== caption ? (
+                                <p dir="auto" className="bubble-transcript">
+                                  <span className="bubble-transcript-tag">متن صوت</span>
+                                  {linkifyMessageText(transcript)}
                                 </p>
                               ) : null}
                               <span className="bubble-meta">

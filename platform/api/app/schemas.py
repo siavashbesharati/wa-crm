@@ -607,6 +607,7 @@ class MessageOut(BaseModel):
     created_at: datetime
     media_type: str = ""
     media_url: str = ""
+    transcription: str = ""
     delivery_status: str = ""
     wa_message_id: str = ""
     # app | phone | channel — see Message.SOURCE_*

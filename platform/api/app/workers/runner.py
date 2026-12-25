@@ -25,7 +25,7 @@ from app.models import (
     OutboundStatus,
     SenderType,
 )
-from app.services.ai_reply import generate_reply
+from app.services.ai_reply import generate_reply, message_text
 from app.services.queue import dequeue, dequeue_due
 from app.services.reply_trace import link_job_trace, trace_event
 
@@ -198,6 +198,108 @@ def _auto_reply_result(status: str, reason: str = "", job_id: str = "") -> dict:
     }
 
 
+def handle_transcribe(payload: dict) -> dict:
+    """Turn an inbound voice note into text, then let the normal reply flow run.
+
+    Ingest defers here because the provider call costs seconds; the reply it unlocks is
+    queued rather than run inline, so one voice note is still exactly one AI turn.
+    """
+    message_id = str(payload.get("message_id") or "")
+    trace_id = str(payload.get("trace_id") or "")
+    trace_event(trace_id, "transcribe_start", message_id=message_id)
+    if not _try_lock_message(message_id):
+        trace_event(trace_id, "transcribe_skip", reason="already_processing")
+        return {"status": "skipped", "reason": "already_processing"}
+    db = SessionLocal()
+    try:
+        from app.services import stt as stt_service
+        from app.services.queue import enqueue
+
+        msg = db.get(Message, message_id)
+        if not msg:
+            trace_event(trace_id, "transcribe_skip", reason="message_missing")
+            return {"status": "skipped", "reason": "message_missing"}
+        if (getattr(msg, "transcription", "") or "").strip():
+            trace_event(trace_id, "transcribe_skip", reason="already_transcribed")
+            return {"status": "skipped", "reason": "already_transcribed"}
+
+        org_id = str(msg.org_id or payload.get("org_id") or "")
+        try:
+            out = stt_service.transcribe_message_bytes(db, org_id, msg)
+        except Exception as exc:  # noqa: BLE001 — a failed call must not eat the message
+            trace_event(trace_id, "transcribe_error", detail=str(exc)[:200])
+            safe_print(f"[worker] transcribe error message={message_id}: {type(exc).__name__}")
+            return {"status": "error", "reason": "provider_error"}
+
+        text = str(out.get("text") or "")
+        if not text:
+            stt_service.record_event(
+                org_id=org_id,
+                lead_id=str(msg.lead_id or ""),
+                message_id=msg.id,
+                model=str(out.get("model") or ""),
+                seconds=0.0,
+                bytes_in=int(out.get("bytes_in") or 0),
+                cost_toman=0.0,
+                duration_ms=int(out.get("duration_ms") or 0),
+                success=False,
+                error="empty_transcript",
+            )
+            trace_event(trace_id, "transcribe_empty", bytes_in=out.get("bytes_in", 0))
+            return {"status": "skipped", "reason": "empty_transcript"}
+
+        msg.transcription = text
+        body = (msg.body or "").strip()
+        if body.startswith("[") and body.endswith("]") and len(body) <= 24:
+            msg.body = text
+        db.commit()
+
+        stt_service.record_event(
+            org_id=org_id,
+            lead_id=str(msg.lead_id or ""),
+            message_id=msg.id,
+            model=str(out.get("model") or ""),
+            seconds=float(out.get("seconds") or 0.0),
+            bytes_in=int(out.get("bytes_in") or 0),
+            cost_toman=float(out.get("cost_toman") or 0.0),
+            duration_ms=int(out.get("duration_ms") or 0),
+            success=True,
+        )
+        trace_event(
+            trace_id,
+            "transcribe_ok",
+            model=out.get("model"),
+            seconds=out.get("seconds"),
+            cost_toman=out.get("cost_toman"),
+            chars=len(text),
+        )
+        safe_print(
+            f"[worker] transcribed message={message_id} model={out.get('model')} "
+            f"seconds={out.get('seconds')} cost={out.get('cost_toman')}T"
+        )
+
+        enqueue(
+            "lead_enrich",
+            {"org_id": org_id, "lead_id": str(msg.lead_id or ""), "message_id": msg.id, "body": text},
+        )
+        enqueue(
+            "auto_reply",
+            {
+                "org_id": org_id,
+                "lead_id": str(msg.lead_id or ""),
+                "message_id": msg.id,
+                "trace_id": trace_id,
+                "chat_type": str(payload.get("chat_type") or ""),
+                "group_id": str(payload.get("group_id") or ""),
+                "external_chat_id": str(payload.get("external_chat_id") or ""),
+            },
+        )
+        return {"status": "transcribed", "chars": len(text), "cost_toman": out.get("cost_toman")}
+    finally:
+        db.close()
+        _release_lock_message(message_id)
+
+
 def handle_auto_reply(payload: dict) -> dict:
     message_id = str(payload.get("message_id") or "")
     trace_id = str(payload.get("trace_id") or "")
@@ -228,12 +330,13 @@ def handle_auto_reply(payload: dict) -> dict:
                 return _auto_reply_result("skipped", "bot_paused")
             trace_event(trace_id, "auto_reply_skip", reason="lead_or_msg_missing")
             return _auto_reply_result("skipped", "lead_or_msg_missing")
-        if (msg.body or "").strip() in ("", "(sync)", "[]"):
+        # A voice note is content once it has a transcript; the `[پیام صوتی]` placeholder is not.
+        said = message_text(msg)
+        if said in ("", "(sync)", "[]"):
             trace_event(trace_id, "auto_reply_skip", reason="empty_body")
             _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "empty_body")
-        body_stripped = (msg.body or "").strip()
-        if body_stripped.startswith("[") and body_stripped.endswith("]") and len(body_stripped) <= 24:
+        if said.startswith("[") and said.endswith("]") and len(said) <= 24:
             # Media placeholder like [استیکر] — no text for RAG reply
             trace_event(trace_id, "auto_reply_skip", reason="media_placeholder")
             _notify_paused(lead, msg)
@@ -262,7 +365,7 @@ def handle_auto_reply(payload: dict) -> dict:
             ),
         )
         if is_group:
-            allow_group, group_reason = evaluate_group_auto_reply(policy, msg.body or "")
+            allow_group, group_reason = evaluate_group_auto_reply(policy, said)
             if not allow_group:
                 trace_event(trace_id, "auto_reply_skip", reason=group_reason)
                 safe_print(
@@ -295,7 +398,7 @@ def handle_auto_reply(payload: dict) -> dict:
             return _auto_reply_result("skipped", "already_queued", job_id=already.id)
 
         trace_event(trace_id, "ai_generate_start", lead_id=lead.id)
-        result = generate_reply(db, org_id=org.id, lead=lead, message=msg.body)
+        result = generate_reply(db, org_id=org.id, lead=lead, message=said)
         reply_preview = str(result.get("reply") or "")[:120]
         trace_event(
             trace_id,
@@ -929,6 +1032,11 @@ def main() -> None:
         enrich_job = dequeue("lead_enrich")
         if enrich_job:
             handle_lead_enrich(enrich_job)
+            continue
+        # A voice note costs seconds of provider time; it sits behind typed replies.
+        voice_job = dequeue("transcribe")
+        if voice_job:
+            handle_transcribe(voice_job)
             continue
         follow_job = dequeue_due("follow_up")
         if follow_job:

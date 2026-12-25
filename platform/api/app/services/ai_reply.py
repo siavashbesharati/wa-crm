@@ -56,6 +56,7 @@ def get_platform_ai_settings(db: Session) -> dict:
         "default_min_confidence": 0.0,
         "auto_send_default": False,
         "notes": "",
+        "stt": {},
         # legacy Gemini fields
         "gemini_api_key": getattr(settings, "gemini_api_key", "") or "",
         "gemini_model": getattr(settings, "gemini_model", "") or gemini.DEFAULT_MODEL,
@@ -514,6 +515,11 @@ def _compose_llm_prompts(
     return system_prompt, user_prompt
 
 
+def message_text(m: Message) -> str:
+    """What the customer actually said — a voice note speaks, it does not type a placeholder."""
+    return ((getattr(m, "transcription", "") or "").strip() or (m.body or "").strip())
+
+
 def _clip_msg(text: str, limit: int = CHAT_HISTORY_MSG_CHARS) -> str:
     t = (text or "").strip()
     if len(t) <= limit:
@@ -558,7 +564,7 @@ def format_chat_history(
     """Format CRM messages for the prompt; ensure current inbound is present."""
     lines: list[str] = []
     for m in messages:
-        body = _clip_msg(m.body or "")
+        body = _clip_msg(message_text(m))
         if not body:
             continue
         lines.append(f"{_speaker_label(m)}: {body}")

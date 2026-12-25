@@ -581,10 +581,53 @@ class Message(Base):
     wa_message_id: Mapped[str] = mapped_column(String(120), default="")
     media_type: Mapped[str] = mapped_column(String(40), default="")  # text|image|audio|document|video
     media_url: Mapped[str] = mapped_column(Text, default="")
+    # Spoken words of a voice note, kept apart from `body` so an empty transcript still
+    # means "not transcribed yet" instead of "the customer said nothing".
+    transcription: Mapped[str] = mapped_column(Text, default="")
     # pending | sent | delivered | read | played (WhatsApp ack ladder)
     delivery_status: Mapped[str] = mapped_column(String(20), default="")
     source: Mapped[str] = mapped_column(String(20), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class SttEvent(Base):
+    """One voice-note transcription attempt: what it cost, how long it took, what failed."""
+
+    __tablename__ = "stt_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), index=True)
+    lead_id: Mapped[str] = mapped_column(String(36), default="", index=True)
+    message_id: Mapped[str] = mapped_column(String(36), default="", index=True)
+    model: Mapped[str] = mapped_column(String(80), default="", index=True)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    bytes_in: Mapped[int] = mapped_column(Integer, default=0)
+    cost_toman: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    success: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class ProviderUsageRow(Base):
+    """Synced from the AI provider's own usage log — tokens and Toman as the vendor billed them."""
+
+    __tablename__ = "provider_usage_rows"
+
+    request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), default="", index=True)
+    provider: Mapped[str] = mapped_column(String(60), default="")
+    model: Mapped[str] = mapped_column(String(200), default="", index=True)
+    endpoint: Mapped[str] = mapped_column(String(80), default="", index=True)
+    status_code: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_toman: Mapped[float] = mapped_column(Float, default=0.0)
+    called_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class Sprint(Base):

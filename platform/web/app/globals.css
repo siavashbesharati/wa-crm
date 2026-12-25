@@ -4171,6 +4171,26 @@ a.btn.wizard-btn:hover {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* Transcript sits under the player so the audio and its words read as one message. */
+.bubble-transcript {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px dashed var(--separator);
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--label-secondary);
+  overflow-wrap: anywhere;
+}
+.bubble-transcript-tag {
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 800;
+}
 .bubble-media-download {
   display: inline-flex;
   align-items: center;
