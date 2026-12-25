@@ -7,6 +7,7 @@ import "@fortawesome/fontawesome-free/css/all.min.css";
 import "vazirmatn/Vazirmatn-Variable-font-face.css";
 import Providers from "@/components/Providers";
 import Analytics from "@/components/Analytics";
+import ReferralCapture from "@/components/ReferralCapture";
 import { IS_DESKTOP } from "@/lib/build-target";
 
 const GTM_ID = (process.env.NEXT_PUBLIC_GTM_ID || "GTM-55PWGX3R").trim();
@@ -106,6 +107,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <Providers>{children}</Providers>
+        <ReferralCapture />
         {!IS_DESKTOP && <Analytics />}
       </body>
     </html>

@@ -227,7 +227,7 @@ def start_payment(
             ),
             raw_verify=json.dumps({"ok": True, "mock": True}, ensure_ascii=False),
         )
-        mark_payment_paid(payment, ref_number=ref)
+        mark_payment_paid(db, payment, ref_number=ref)
         db.add(payment)
         db.flush()
         applied = apply_paid_plan(
@@ -328,6 +328,7 @@ def zibal_callback(
         return RedirectResponse(f"{web}/{dest}?{q}", status_code=302)
 
     mark_payment_paid(
+        db,
         payment,
         ref_number=verified.get("ref_number") or "",
         raw_verify=payment.raw_verify,

@@ -143,11 +143,17 @@ def apply_paid_plan(
     return result
 
 
-def mark_payment_paid(payment: Payment, *, ref_number: str = "", raw_verify: str = "") -> None:
+def mark_payment_paid(
+    db: Session, payment: Payment, *, ref_number: str = "", raw_verify: str = ""
+) -> None:
     payment.status = "paid"
     payment.ref_number = ref_number or payment.ref_number or ""
     payment.raw_verify = raw_verify or payment.raw_verify or ""
     payment.paid_at = datetime.utcnow()
+    # Affiliate commission for every payment of a referred customer (mock, Zibal, onboarding).
+    from app.services import affiliate
+
+    affiliate.accrue_referral_commission(db, payment)
 
 
 def mark_payment_failed(payment: Payment, *, raw_verify: str = "") -> None:

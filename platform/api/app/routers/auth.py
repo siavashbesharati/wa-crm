@@ -25,7 +25,7 @@ from app.schemas import (
     TokenRefreshIn,
     UserProfileIn,
 )
-from app.services import router_client
+from app.services import affiliate, router_client
 from app.services.otp import consume_otp, issue_otp
 from app.services.phone import phone_aliases, require_ir_mobile
 from app.services.security import (
@@ -216,6 +216,9 @@ def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
         user, org, membership = _create_draft_business(db, phone)
     else:
         org, membership = _create_business_for_user(db, user)
+    # Referral attribution + the new user's own shareable code (is_new only).
+    affiliate.resolve_referral(db, body.referral_code, user)
+    affiliate.ensure_referral_code(db, user)
     db.commit()
     return _token_out(db, user, org, membership, is_new=True)
 

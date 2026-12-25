@@ -139,6 +139,9 @@ class User(Base):
     avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     avatar_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Affiliate/referral: every user has a shareable code; referred_by marks who invited them.
+    referral_code: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    referred_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -949,3 +952,48 @@ class ExceptionLog(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     traceback: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AffiliateProfile(Base):
+    """Per-affiliate commercial terms; every signup is implicitly an affiliate."""
+
+    __tablename__ = "affiliate_profiles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    # None → platform-wide default percent applies.
+    commission_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    payout_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class ReferralCommission(Base):
+    """One row per paid payment of a referred customer — unique payment_id keeps it idempotent."""
+
+    __tablename__ = "referral_commissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    payment_id: Mapped[str] = mapped_column(ForeignKey("payments.id"), unique=True, index=True)
+    affiliate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    referred_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    payment_amount_irr: Mapped[int] = mapped_column(Integer, default=0)
+    percent: Mapped[float] = mapped_column(Float, default=0)
+    commission_irr: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|paid|cancelled
+    payout_id: Mapped[str | None] = mapped_column(ForeignKey("affiliate_payouts.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AffiliatePayout(Base):
+    """Manual super-admin record of money actually transferred to an affiliate."""
+
+    __tablename__ = "affiliate_payouts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    affiliate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    amount_irr: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    paid_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))

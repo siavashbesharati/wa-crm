@@ -1200,7 +1200,7 @@ def _start_payment(db: Session, auth, state: dict[str, Any]) -> tuple[dict, str,
                 amount_irr=amount, provider="mock", status="paid", ref_number=ref,
                 raw_request=json.dumps({"provider": "mock", "via": "onboarding"}, ensure_ascii=False),
             )
-            mark_payment_paid(payment, ref_number=ref)
+            mark_payment_paid(db, payment, ref_number=ref)
             db.add(payment)
             db.flush()
         apply_paid_plan(

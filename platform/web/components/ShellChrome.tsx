@@ -89,6 +89,7 @@ const NAV_GROUPS: {
     items: [
       { href: "/team", label: "تیم", Icon: IconTeam },
       { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
+      { href: "/referral", label: "همکاری در فروش", Icon: IconPeople },
       { href: "/blog", label: "وبلاگ", Icon: IconWiki },
       { href: "/support", label: "پشتیبانی", Icon: IconSupport }
     ]

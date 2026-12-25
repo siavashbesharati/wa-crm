@@ -13466,3 +13466,84 @@ a.chat-widget-btn {
     transition: none !important;
   }
 }
+
+/* ---- Referral (همکاری در فروش) ---- */
+.referral-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ref-link-box {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.ref-link-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-solid);
+  color: var(--label);
+  font-size: 13px;
+}
+
+.ref-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.referral-inactive {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-solid);
+  color: var(--danger, #c0392b);
+  font-size: 13px;
+}
+
+.referral-kpis {
+  margin-bottom: 0;
+}
+
+.ref-commissions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ref-commission-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ref-commission-row:last-child {
+  border-bottom: 0;
+}
+
+.ref-commission-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ref-commission-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ref-commission-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}

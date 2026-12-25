@@ -38,6 +38,7 @@ class OtpVerifyIn(BaseModel):
     code: str
     display_name: str = ""
     org_name: str = ""
+    referral_code: str = ""
 
 
 class TokenOut(BaseModel):

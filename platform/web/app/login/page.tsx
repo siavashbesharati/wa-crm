@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, clearSession, getSession, saveSession, isNetworkErrorMessage } from "@/lib/api";
+import { clearReferral, readReferral } from "@/lib/referral";
 import { loadOrgMe } from "@/lib/me-cache";
 import { AuthLayout, AuthEntering, type AuthLayoutHandle } from "@/components/auth/AuthLayout";
 import { OtpBoxes, ResendCountdown } from "@/components/auth/OtpBoxes";
@@ -168,8 +169,13 @@ export default function BusinessLoginPage() {
       }>("/auth/otp/verify", {
         method: "POST",
         auth: false,
-        body: JSON.stringify({ phone: phone.trim(), code: finalCode })
+        body: JSON.stringify({
+          phone: phone.trim(),
+          code: finalCode,
+          referral_code: readReferral()?.code || ""
+        })
       });
+      if (tok.is_new) clearReferral();
       saveSession(tok);
       layoutRef.current?.playMascot();
       const stepNow = tok.onboarding_step || "done";

@@ -20,6 +20,8 @@ from app.config import get_settings
 from app.database import Base, engine
 from app.routers import (
     admin,
+    affiliate,
+    affiliate_admin,
     ai,
     auth,
     avatars,
@@ -190,10 +192,12 @@ ROUTERS = [
     bale_connector.router,
     blog.router,
     router_gateway.router,
+    affiliate.router,
 ]
 # Super-admin API belongs to the hosted deployment only.
 if not settings.is_desktop:
     ROUTERS.insert(0, admin.router)
+    ROUTERS.insert(1, affiliate_admin.router)
 
 
 def _mount_routers() -> None:
@@ -243,6 +247,17 @@ def _ensure_db_columns() -> None:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN avatar_updated_at {stamp_type}"))
             if "updated_at" not in cols:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN updated_at {stamp_type}"))
+            if "referral_code" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN referral_code VARCHAR(12)"))
+            if "referred_by_user_id" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN referred_by_user_id VARCHAR(36)"))
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_referral_code "
+                    "ON users (referral_code) "
+                    "WHERE referral_code IS NOT NULL AND referral_code <> ''"
+                )
+            )
     if "blog_posts" in tables:
         cols = {c["name"] for c in insp.get_columns("blog_posts")}
         with engine.begin() as conn:

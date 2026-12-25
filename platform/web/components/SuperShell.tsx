@@ -31,6 +31,7 @@ const PRIMARY = [
   { href: "/super", label: "گزارش", Icon: IconHome, exact: true },
   { href: "/super/businesses", label: "کسب‌وکارها", Icon: IconPeople },
   { href: "/super/payments", label: "پرداخت‌ها", Icon: IconBilling },
+  { href: "/super/affiliates", label: "افیلیت‌ها", Icon: IconPeople },
   { href: "/super/tickets", label: "پشتیبانی", Icon: IconSupport }
 ] as const;
 
