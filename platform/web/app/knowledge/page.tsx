@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading } from "@/components/ui/Spinner";
 import { MarkdownContent } from "@/components/ui/MarkdownContent";
-import { IconEdit, IconPlus, IconWiki } from "@/components/ui/Icons";
+import { IconEdit, IconPaperclip, IconPlus, IconWiki } from "@/components/ui/Icons";
 import { api } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 
@@ -29,7 +29,9 @@ type DocDetail = {
 
 type WebJob = {
   id: string;
+  kind: "web" | "excel";
   url: string;
+  filename: string;
   title: string;
   status: "pending" | "running" | "done" | "error";
   error: string;
@@ -105,6 +107,8 @@ export default function WikiPage() {
   const [webUrl, setWebUrl] = useState("");
   const [webJobs, setWebJobs] = useState<WebJob[]>([]);
   const [webSubmitting, setWebSubmitting] = useState(false);
+  const [excelUploading, setExcelUploading] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
   const webPrevStatuses = useRef<Record<string, string>>({});
   const toast = useToast();
   const requestSeq = useRef(0);
@@ -145,7 +149,7 @@ export default function WikiPage() {
 
   async function fetchWebJobs() {
     try {
-      const rows = await api<WebJob[]>("/ai/knowledge/web/jobs");
+      const rows = await api<WebJob[]>("/ai/knowledge/import/jobs");
       const prev = webPrevStatuses.current;
       const becameDone = rows.some(
         (r) => prev[r.id] && prev[r.id] !== "done" && r.status === "done"
@@ -171,7 +175,7 @@ export default function WikiPage() {
     if (!url) return;
     setWebSubmitting(true);
     try {
-      await api<{ ok: boolean; job_id: string }>("/ai/knowledge/web", {
+      await api<{ ok: boolean; job_id: string }>("/ai/knowledge/import/web", {
         method: "POST",
         body: JSON.stringify({ url })
       });
@@ -182,6 +186,25 @@ export default function WikiPage() {
       toast.push(e instanceof Error ? e.message : "خطا در ثبت آدرس", "err");
     } finally {
       setWebSubmitting(false);
+    }
+  }
+
+  async function uploadExcel(file: File) {
+    setExcelUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      await api<{ ok: boolean; job_id: string }>("/ai/knowledge/import/excel", {
+        method: "POST",
+        body: form
+      });
+      toast.push("فایل به صف استخراج اضافه شد", "ok");
+      await fetchWebJobs();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در آپلود فایل", "err");
+    } finally {
+      setExcelUploading(false);
+      if (excelInputRef.current) excelInputRef.current.value = "";
     }
   }
 
@@ -291,10 +314,10 @@ export default function WikiPage() {
               setWebUrl("");
               setWebOpen(true);
             }}
-            aria-label="افزودن از وب"
+            aria-label="افزودن از وب یا اکسل"
           >
             <IconWiki size={13} />
-            <span className="wiki-new-label">از وب</span>
+            <span className="wiki-new-label">وب / اکسل</span>
           </Button>
           <Button onClick={startCreate} aria-label="صفحه جدید">
             <IconPlus size={13} />
@@ -411,9 +434,9 @@ export default function WikiPage() {
 
       <Modal
         open={webOpen}
-        title="افزودن صفحه از وب"
+        title="افزودن دانش از وب یا اکسل"
         onClose={() => {
-          if (!webSubmitting) setWebOpen(false);
+          if (!webSubmitting && !excelUploading) setWebOpen(false);
         }}
         presentation="auto"
       >
@@ -436,13 +459,36 @@ export default function WikiPage() {
               افزودن به صف
             </Button>
           </div>
+          <div className="wiki-web-form">
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void uploadExcel(f);
+              }}
+            />
+            <Button
+              variant="secondary"
+              loading={excelUploading}
+              onClick={() => excelInputRef.current?.click()}
+            >
+              <IconPaperclip size={13} />
+              فایل اکسل (.xlsx)
+            </Button>
+            <span className="wiki-web-note">
+              هر ردیف با عنوان ستون‌هایش یک خط دانش می‌شود؛ سطر اول باید عنوان ستون‌ها باشد.
+            </span>
+          </div>
           <p className="hint">
             صفحه در پس‌زمینه استخراج، به متن ساده تبدیل و به دانش سازمان اضافه می‌شود. برای
             سایت‌هایی که کامل با جاوااسکریپت رندر می‌شوند ممکن است متنی استخراج نشود.
           </p>
           <div className="wiki-web-jobs">
             {webJobs.length === 0 ? (
-              <p className="hint">هنوز صفحه‌ای از وب اضافه نشده است.</p>
+              <p className="hint">هنوز منبعی از وب یا اکسل اضافه نشده است.</p>
             ) : (
               webJobs.map((j) => (
                 <button
@@ -457,8 +503,8 @@ export default function WikiPage() {
                   }}
                 >
                   <span className="wiki-web-row">
-                    <span className="wiki-web-url" dir="ltr">
-                      {shortUrl(j.url)}
+                    <span className="wiki-web-url" dir={j.kind === "excel" ? "auto" : "ltr"}>
+                      {j.kind === "excel" ? j.filename : shortUrl(j.url)}
                     </span>
                     <span className={`wiki-web-status s-${j.status}`}>
                       {webStatusLabel(j.status)}

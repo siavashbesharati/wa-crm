@@ -843,15 +843,15 @@ def _next_kb_web_job() -> str:
         db.close()
 
 
-def handle_kb_web(job_id: str) -> None:
-    from app.services.kb_web import process_web_job
+def handle_kb_import(job_id: str) -> None:
+    from app.services.kb_import import process_import_job
 
     db = SessionLocal()
     try:
-        status = process_web_job(db, job_id=job_id)
-        safe_print(f"[worker] kb_web job={job_id} status={status}")
+        status = process_import_job(db, job_id=job_id)
+        safe_print(f"[worker] kb_import job={job_id} status={status}")
     except Exception as exc:  # noqa: BLE001
-        safe_print(f"[worker] kb_web job={job_id} error: {exc}")
+        safe_print(f"[worker] kb_import job={job_id} error: {exc}")
         db.rollback()
         try:
             job = db.get(KnowledgeWebJob, job_id)
@@ -950,7 +950,7 @@ def main() -> None:
 
         web_id = _next_kb_web_job()
         if web_id:
-            handle_kb_web(web_id)
+            handle_kb_import(web_id)
             continue
 
         time.sleep(1)

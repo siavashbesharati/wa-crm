@@ -636,6 +636,21 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE ai_usage_events ADD COLUMN trial_id VARCHAR(36)")
                 )
+    if "knowledge_web_jobs" in tables:
+        cols = {c["name"] for c in insp.get_columns("knowledge_web_jobs")}
+        with engine.begin() as conn:
+            if "kind" not in cols:
+                conn.execute(
+                    text("ALTER TABLE knowledge_web_jobs ADD COLUMN kind VARCHAR(20) DEFAULT 'web'")
+                )
+            if "filename" not in cols:
+                conn.execute(
+                    text("ALTER TABLE knowledge_web_jobs ADD COLUMN filename VARCHAR(200) DEFAULT ''")
+                )
+            if "file_data" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE knowledge_web_jobs ADD COLUMN file_data {avatar_type}")
+                )
     _ensure_audit_scope()
 
 

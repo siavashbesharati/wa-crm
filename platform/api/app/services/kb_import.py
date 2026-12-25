@@ -1,7 +1,8 @@
-"""KB ingestion from a website URL: queue row → fetch → plain text → index_doc.
+"""KB ingestion from external sources: a website URL or an uploaded Excel file.
 
-Support-pasteable source: the panel only needs a URL; everything else (title,
-chunking, embedding, pgvector sync) reuses the normal knowledge pipeline.
+Support-pasteable source: the panel only needs a URL or a .xlsx; everything
+else (title, chunking, embedding, pgvector sync) reuses the normal knowledge
+pipeline. No custom code per customer — each source is one queue row.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from datetime import datetime
+from io import BytesIO
 from urllib.parse import urlparse
 
 import httpx
@@ -20,6 +22,7 @@ from app.models import KnowledgeDoc, KnowledgeWebJob
 MAX_BYTES = 3_000_000
 MAX_CHARS = 60_000
 MIN_CHARS = 200
+EXCEL_MAX_BYTES = 8_000_000
 _UA = "Mozilla/5.0 (compatible; BidarKB/1.0; +https://bidar-app.ir)"
 
 
@@ -105,8 +108,53 @@ def fetch_page_text(url: str) -> dict:
     return {"title": title.strip()[:200], "text": text[:MAX_CHARS]}
 
 
-def process_web_job(db: Session, *, job_id: str) -> str:
-    """Claim one pending job and run it. Returns done/error/skipped."""
+def excel_to_text(data: bytes) -> dict:
+    """Excel → one line per row («header: value | …»); first row of each sheet is headers."""
+    from openpyxl import load_workbook
+
+    try:
+        wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001
+        raise ValueError("فایل اکسل قابل خواندن نیست")
+    out: list[str] = []
+    total = 0
+    truncated = False
+    for ws in wb.worksheets:
+        out.append(f"[برگه: {ws.title}]")
+        header: list[str] | None = None
+        for row in ws.iter_rows(values_only=True):
+            cells = ["" if v is None else str(v).strip() for v in row]
+            if not any(cells):
+                continue
+            if header is None:
+                header = cells
+                continue
+            parts = []
+            for idx, val in enumerate(cells):
+                if not val:
+                    continue
+                label = header[idx] if idx < len(header) else ""
+                parts.append(f"{label}: {val}" if label else val)
+            if not parts:
+                continue
+            line = " | ".join(parts)
+            if total + len(line) > MAX_CHARS:
+                truncated = True
+                break
+            out.append(line)
+            total += len(line)
+        if truncated:
+            out.append("[متن کوتاه شد — فایل خیلی بزرگ بود]")
+            break
+    wb.close()
+    text = "\n".join(out).strip()
+    if len(text) < 20:
+        raise ValueError("فایل اکسل خالی است یا محتوای متنی ندارد")
+    return {"title": "", "text": text}
+
+
+def process_import_job(db: Session, *, job_id: str) -> str:
+    """Claim one pending import job (web URL or Excel) and run it. Returns done/error/skipped."""
     claimed = (
         db.execute(
             update(KnowledgeWebJob)
@@ -124,27 +172,35 @@ def process_web_job(db: Session, *, job_id: str) -> str:
         return "skipped"
     org_id = job.org_id
     try:
-        page = fetch_page_text(job.url)
+        if job.kind == "excel":
+            if not job.file_data:
+                raise ValueError("فایلی برای این کار ذخیره نشده است")
+            page = excel_to_text(bytes(job.file_data))
+            source = f"excel:{job.filename or 'file'}"[:200]
+            job_title = job.filename or "اکسل"
+        else:
+            page = fetch_page_text(job.url)
+            source = job.url
+            job_title = page["title"] or job.url[:80]
+
         doc = (
             db.query(KnowledgeDoc)
-            .filter(KnowledgeDoc.org_id == org_id, KnowledgeDoc.source == job.url)
+            .filter(KnowledgeDoc.org_id == org_id, KnowledgeDoc.source == source)
             .first()
         )
         if doc is None:
-            doc = KnowledgeDoc(
-                org_id=org_id, title=page["title"] or job.url[:80], source=job.url[:200]
-            )
+            doc = KnowledgeDoc(org_id=org_id, title=job_title, source=source)
             db.add(doc)
             db.flush()
         else:
-            # Same URL re-read: fresh title, same doc → index_doc rebuilds its chunks.
-            doc.title = page["title"] or doc.title or job.url[:80]
+            # Same source re-import: fresh title, same doc → index_doc rebuilds its chunks.
+            doc.title = job_title or doc.title
             db.add(doc)
 
         from app.services.kb_retrieval import index_doc
 
         chunk_count = index_doc(
-            db, org_id=org_id, doc_id=doc.id, content=page["text"], commit=False, reason="web"
+            db, org_id=org_id, doc_id=doc.id, content=page["text"], commit=False, reason=job.kind
         )
         job.status = "done"
         job.title = doc.title
@@ -153,6 +209,8 @@ def process_web_job(db: Session, *, job_id: str) -> str:
         job.chunks = chunk_count
         job.error = ""
         job.finished_at = datetime.utcnow()
+        # bytes served their purpose — keep rows light
+        job.file_data = None
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
@@ -184,7 +242,9 @@ def process_web_job(db: Session, *, job_id: str) -> str:
             org_id=org_id,
             event_type="kb_web_ingest",
             payload={
-                "url": job.url,
+                "kind": job.kind,
+                "url": job.url or "",
+                "filename": job.filename or "",
                 "doc_id": doc.id,
                 "chars": job.chars,
                 "chunks": job.chunks,

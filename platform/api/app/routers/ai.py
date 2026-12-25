@@ -646,8 +646,8 @@ def _knowledge_detail(db: Session, *, org_id: str, doc: KnowledgeDoc) -> dict:
     }
 
 
-@router.get("/knowledge/web/jobs")
-def list_knowledge_web_jobs(
+@router.get("/knowledge/import/jobs")
+def list_knowledge_import_jobs(
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
@@ -661,7 +661,9 @@ def list_knowledge_web_jobs(
     return [
         {
             "id": j.id,
+            "kind": j.kind or "web",
             "url": j.url,
+            "filename": j.filename,
             "title": j.title,
             "status": j.status,
             "error": j.error,
@@ -675,13 +677,13 @@ def list_knowledge_web_jobs(
     ]
 
 
-@router.post("/knowledge/web")
-def enqueue_knowledge_web(
+@router.post("/knowledge/import/web")
+def enqueue_knowledge_import_web(
     body: KnowledgeWebIn,
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
-    from app.services.kb_web import validate_url
+    from app.services.kb_import import validate_url
 
     url = (body.url or "").strip()
     if len(url) > 800:
@@ -703,10 +705,35 @@ def enqueue_knowledge_web(
     if existing:
         return {"ok": True, "job_id": existing.id, "deduped": True}
 
-    job = KnowledgeWebJob(org_id=auth.org.id, url=url)
+    job = KnowledgeWebJob(org_id=auth.org.id, kind="web", url=url)
     db.add(job)
     db.commit()
     return {"ok": True, "job_id": job.id, "deduped": False}
+
+
+@router.post("/knowledge/import/excel")
+def upload_knowledge_import_excel(
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services.kb_import import EXCEL_MAX_BYTES
+
+    filename = (file.filename or "").strip()[:200] or "فایل اکسل"
+    if not filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="فقط فایل .xlsx پشتیبانی می‌شود")
+    data = file.file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="فایل خالی است")
+    if len(data) > EXCEL_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="فایل خیلی بزرگ است (حداکثر ۸ مگابایت)")
+
+    job = KnowledgeWebJob(
+        org_id=auth.org.id, kind="excel", filename=filename, file_data=data
+    )
+    db.add(job)
+    db.commit()
+    return {"ok": True, "job_id": job.id}
 
 
 @router.get("/knowledge/{doc_id}")

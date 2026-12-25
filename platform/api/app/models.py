@@ -736,13 +736,18 @@ class KnowledgeChunk(Base):
 
 
 class KnowledgeWebJob(Base):
-    """Queue row for «read this website into the KB»: pending → running → done/error."""
+    """Queue row for importing an external source into the KB (web URL or Excel)."""
 
     __tablename__ = "knowledge_web_jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # web | excel
+    kind: Mapped[str] = mapped_column(String(20), default="web")
     url: Mapped[str] = mapped_column(String(800), default="")
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    # Excel bytes ride in the row so the worker needs no shared filesystem volume
+    file_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     title: Mapped[str] = mapped_column(String(200), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     error: Mapped[str] = mapped_column(Text, default="")
