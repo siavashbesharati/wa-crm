@@ -49,6 +49,10 @@ def main() -> None:
                 alters.append(
                     "ALTER TABLE channel_accounts ADD COLUMN qr_payload TEXT DEFAULT ''"
                 )
+            if "pair_error" not in acc_cols:
+                alters.append(
+                    "ALTER TABLE channel_accounts ADD COLUMN pair_error VARCHAR(120) DEFAULT ''"
+                )
             for sql in alters:
                 conn.execute(text(sql))
                 print(sql)

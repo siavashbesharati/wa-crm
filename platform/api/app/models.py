@@ -408,6 +408,8 @@ class ChannelAccount(Base):
     wa_jid: Mapped[str] = mapped_column(String(120), default="")
     # Short-lived QR payload (data URL / base64) for panel pairing
     qr_payload: Mapped[str] = mapped_column(Text, default="")
+    # Last connector-reported pairing refusal (e.g. "rate_limited")
+    pair_error: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")

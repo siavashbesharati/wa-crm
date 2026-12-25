@@ -364,17 +364,32 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           if (wantCode) {
             if (!pairingCodeRequested && sock) {
               pairingCodeRequested = true;
-              const rawCode = await sock.requestPairingCode(phone);
-              const code = String(rawCode || "").replace(/\s+/g, "");
-              const display =
-                code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-              await api.putPairState(accountId, {
-                pairing_state: "code_pending",
-                qr_payload: display,
-                status: "offline",
-                external_id: phone,
-              });
-              log.info({ accountId, phone, code: display }, "pairing code ready");
+              try {
+                const rawCode = await sock.requestPairingCode(phone);
+                const code = String(rawCode || "").replace(/\s+/g, "");
+                const display =
+                  code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+                await api.putPairState(accountId, {
+                  pairing_state: "code_pending",
+                  qr_payload: display,
+                  status: "offline",
+                  external_id: phone,
+                  pair_error: "",
+                });
+                log.info({ accountId, phone, code: display }, "pairing code ready");
+              } catch (codeErr) {
+                // WhatsApp refuses rapid re-requests (rate-overlimit). Don't auto-retry on
+                // the next QR refresh — fall back to QR and let the panel show a wait timer.
+                log.warn({ accountId, err: codeErr }, "pairing code request refused");
+                await api
+                  .putPairState(accountId, {
+                    pairing_state: "qr_pending",
+                    qr_payload: "",
+                    status: "offline",
+                    pair_error: "rate_limited",
+                  })
+                  .catch(() => undefined);
+              }
             }
           } else if (pairState !== "code_pending") {
             // Only surface QR when panel asked for QR, or no persisted session

@@ -5430,6 +5430,24 @@ button.chat-assign-chip.assigned { cursor: pointer; }
   min-width: 260px;
   text-align: center;
 }
+.pair-wait-box {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.pair-wait-timer {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #b45309;
+  font-variant-numeric: tabular-nums;
+}
+.pair-error-line {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #d92d20;
+}
 .pair-form {
   display: grid;
   gap: 12px;

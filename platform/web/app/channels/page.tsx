@@ -8,7 +8,7 @@ import { Card, HelpTip } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PageLoading, Spinner } from "@/components/ui/Spinner";
-import { api, getSession, logoutOrg } from "@/lib/api";
+import { ApiError, api, getSession, logoutOrg } from "@/lib/api";
 import {
   getMutedChannelIds,
   setChannelToastMuted,
@@ -35,6 +35,8 @@ type PairStatus = {
   wa_jid: string;
   connector_type: string;
   phone?: string;
+  pair_wait_sec?: number;
+  pair_error?: string;
 };
 
 type PairModal =
@@ -52,6 +54,11 @@ type BalePairStatus = {
   message?: string;
 };
 
+function fmtWait(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 function ChannelsPageInner() {
   const searchParams = useSearchParams();
   const connectHint = (searchParams.get("connect") || "").toLowerCase();
@@ -67,6 +74,7 @@ function ChannelsPageInner() {
   const [baleCode, setBaleCode] = useState("");
   const [baleProfile, setBaleProfile] = useState<{ name: string; userId: string; phone: string } | null>(null);
   const [waPhone, setWaPhone] = useState("");
+  const [pairWait, setPairWait] = useState(0);
   const [removeTarget, setRemoveTarget] = useState<ChannelAccount | null>(null);
   const [demoNotice, setDemoNotice] = useState(false);
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => new Set());
@@ -128,6 +136,7 @@ function ChannelsPageInner() {
       try {
         const st = await api<PairStatus>(`/channels/accounts/${accountId}/pair/status`);
         setPair(st);
+        setPairWait(st.pair_wait_sec && st.pair_wait_sec > 0 ? st.pair_wait_sec : 0);
         if (st.pairing_state === "connected") {
           toast.push("واتساپ متصل شد", "ok");
           setModal(null);
@@ -148,6 +157,12 @@ function ChannelsPageInner() {
     return () => clearInterval(t);
   }, [modal, pollPair]);
 
+  // Pairing cooldown countdown — server reports pair_wait_sec, ticks locally between polls
+  useEffect(() => {
+    const t = setInterval(() => setPairWait((s) => (s > 0 ? s - 1 : 0)), 1000);
+    return () => clearInterval(t);
+  }, []);
+
   async function startWhatsAppQr(accountId: string) {
     await api(`/channels/accounts/${accountId}/pair/start`, { method: "POST" });
     setPair(null);
@@ -155,7 +170,7 @@ function ChannelsPageInner() {
   }
 
   async function startWhatsAppCode(accountId: string) {
-    const phone = normalizeIrMobile(waPhone) || waPhone.trim();
+    const phone = normalizeIrMobile(waPhone) || waPhone.trim() || normalizeIrMobile(pair?.phone || "");
     if (!phone) {
       toast.push("شماره واتساپ را وارد کنید", "err");
       return;
@@ -169,6 +184,7 @@ function ChannelsPageInner() {
       setPair(null);
       setModal({ kind: "whatsapp", accountId, mode: "code", step: "active" });
     } catch (e) {
+      if (e instanceof ApiError && e.retryAfter) setPairWait(e.retryAfter);
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
       setBusy(false);
@@ -556,6 +572,11 @@ function ChannelsPageInner() {
                 کد جفت‌سازی
               </button>
             </div>
+            {pairWait > 0 && (
+              <p className="pair-wait-timer">
+                درخواست اتصال جدید تا <span dir="ltr">{fmtWait(pairWait)}</span> دیگر فعال می‌شود
+              </p>
+            )}
             {modal.mode === "qr" ? (
               <div className="wa-pair-pane">
                 <p className="hint">
@@ -585,7 +606,11 @@ function ChannelsPageInner() {
                     autoFocus
                   />
                 </label>
-                <Button loading={busy} onClick={() => void startWhatsAppCode(modal.accountId)}>
+                <Button
+                  loading={busy}
+                  disabled={pairWait > 0}
+                  onClick={() => void startWhatsAppCode(modal.accountId)}
+                >
                   دریافت کد
                 </Button>
               </div>
@@ -601,7 +626,28 @@ function ChannelsPageInner() {
                 {pair.qr_payload}
               </div>
             ) : (
-              <PairWait label="در حال دریافت کد جفت‌سازی…" />
+              <div className="pair-wait-box">
+                {pair?.pair_error === "rate_limited" && (
+                  <p className="pair-error-line">
+                    واتساپ درخواست کد را رد کرد — زودتر از حد مجاز تلاش شده است.
+                  </p>
+                )}
+                {pairWait > 0 && (
+                  <p className="pair-wait-timer">
+                    درخواست کد جدید تا <span dir="ltr">{fmtWait(pairWait)}</span> دیگر فعال می‌شود
+                  </p>
+                )}
+                <PairWait label="در حال دریافت کد جفت‌سازی…" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={busy}
+                  disabled={pairWait > 0}
+                  onClick={() => void startWhatsAppCode(modal.accountId)}
+                >
+                  تلاش دوباره برای دریافت کد
+                </Button>
+              </div>
             )}
             <p className="hint">
               شماره: {pair?.phone || waPhone || "—"} · وضعیت:{" "}

@@ -252,6 +252,7 @@ def put_pair_state(
     if body.pairing_state:
         acc.pairing_state = body.pairing_state
     acc.qr_payload = body.qr_payload or ""
+    acc.pair_error = body.pair_error or ""
     if body.wa_jid:
         acc.wa_jid = body.wa_jid
     phone = _phone_from_pair_payload(body.external_id or "", body.wa_jid or "")

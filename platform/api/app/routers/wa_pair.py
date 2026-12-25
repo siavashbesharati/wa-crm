@@ -13,7 +13,7 @@ from app.database import get_db
 from app.deps import AuthContext, get_auth, is_demo_org, require_roles
 from app.models import ChannelAccount, ChannelType, MemberRole, WaAuthState
 from app.schemas import ChannelAccountOut, WaPairCodeStartIn, WaPairStatusOut
-from app.services.pair_rate_limit import check_and_record, raise_too_soon
+from app.services.pair_rate_limit import check_and_record, raise_too_soon, remaining_sec
 from app.services.phone import ascii_digits, normalize_phone_for_storage, to_cc_digits
 
 router = APIRouter(prefix="/channels", tags=["wa-pair"])
@@ -103,6 +103,15 @@ def _pair_status_out(acc: ChannelAccount) -> WaPairStatusOut:
         phone = (acc.external_id or "").strip()
     elif acc.external_id and re.fullmatch(r"\d{8,15}", acc.external_id or ""):
         phone = acc.external_id
+    # How long until the panel may re-request pairing: code mode is keyed on
+    # the phone digits, QR mode on the account id (same buckets the start
+    # endpoints record into).
+    wait = 0
+    cc = to_cc_digits(phone)
+    if cc:
+        wait = remaining_sec("whatsapp", cc)
+    if wait == 0:
+        wait = remaining_sec("whatsapp", acc.id)
     return WaPairStatusOut(
         account_id=acc.id,
         pairing_state=acc.pairing_state or "disconnected",
@@ -111,6 +120,8 @@ def _pair_status_out(acc: ChannelAccount) -> WaPairStatusOut:
         wa_jid=acc.wa_jid or "",
         connector_type=acc.connector_type or "baileys",
         phone=phone,
+        pair_wait_sec=int(wait),
+        pair_error=acc.pair_error or "",
     )
 
 
@@ -166,6 +177,7 @@ def pair_start(
         raise_too_soon("whatsapp", retry)
     acc.pairing_state = "qr_pending"
     acc.qr_payload = ""
+    acc.pair_error = ""
     acc.status = "offline"
     db.add(acc)
     db.commit()
@@ -201,6 +213,7 @@ def pair_code_start(
         db.delete(row)
     acc.pairing_state = "code_pending"
     acc.qr_payload = ""
+    acc.pair_error = ""
     acc.status = "offline"
     acc.external_id = phone
     acc.wa_jid = ""

@@ -285,6 +285,12 @@ export async function logoutPlatform() {
   }
 }
 
+/** Error thrown by api() on non-2xx responses; carries status and Retry-After when present. */
+export class ApiError extends Error {
+  status?: number;
+  retryAfter?: number;
+}
+
 export async function api<T = unknown>(
   path: string,
   options: RequestInit & {
@@ -342,15 +348,16 @@ export async function api<T = unknown>(
 
   if (!res.ok) {
     const detail = data.detail || data.message || "خطای سرور";
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
+    let message = typeof detail === "string" ? detail : JSON.stringify(detail);
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && message === "خطای سرور") {
       // API-generated 5xx carries a specific Persian detail — show it instead of the generic outage line.
-      throw new Error(
-        typeof detail === "string" && detail !== "خطای سرور"
-          ? detail
-          : "سرور موقتاً در دسترس نیست — API را بررسی کنید و دوباره تلاش کنید"
-      );
+      message = "سرور موقتاً در دسترس نیست — API را بررسی کنید و دوباره تلاش کنید";
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    const err = new ApiError(message);
+    err.status = res.status;
+    const retryAfter = Number(res.headers.get("retry-after") || 0);
+    if (Number.isFinite(retryAfter) && retryAfter > 0) err.retryAfter = retryAfter;
+    throw err;
   }
   return data as T;
 }

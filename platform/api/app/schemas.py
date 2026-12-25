@@ -204,6 +204,10 @@ class WaPairStatusOut(BaseModel):
     wa_jid: str = ""
     connector_type: str = "baileys"
     phone: str = ""
+    # Seconds before the panel may re-request pairing (0 = ready now)
+    pair_wait_sec: int = 0
+    # Connector-reported refusal (e.g. "rate_limited" — WhatsApp refused the code request)
+    pair_error: str = ""
 
 
 class WaPairCodeStartIn(BaseModel):
@@ -229,6 +233,7 @@ class WaPairStateIn(BaseModel):
     wa_jid: str = ""
     status: str = ""
     external_id: str = ""
+    pair_error: str = ""
 
 
 class WaGroupParticipantsOut(BaseModel):

@@ -103,6 +103,7 @@ export const api = {
       wa_jid?: string;
       status?: string;
       external_id?: string;
+      pair_error?: string;
     }
   ) => request("PUT", `/internal/wa/sessions/${accountId}/pair-state`, payload),
   heartbeat: (accountId: string) =>
