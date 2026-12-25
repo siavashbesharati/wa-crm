@@ -43,6 +43,7 @@
   --bale-brand-ink: #086e53;
   --divar-brand-ink: #a6192e;
   --warning-text: #92400e;
+  --success-text: #065f46;
 
   /* Elevation */
   --shadow: 0 1px 2px rgba(23, 19, 38, 0.05);
@@ -157,6 +158,7 @@
     --bale-brand-ink: #2dd4bf;
     --divar-brand-ink: #ff8fa3;
     --warning-text: #fbbf24;
+    --success-text: #34d399;
     --stage-new: #e879f9;
     --stage-follow: #fb923c;
     --stage-offer: #2dd4bf;
@@ -6427,8 +6429,13 @@ button.chat-assign-chip.assigned { cursor: pointer; }
   color: var(--label-secondary);
 }
 .roadmap-status {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.roadmap-status.shipped {
   background: var(--success-soft);
-  color: var(--success);
+  /* --success over its own tint measured 4.45 on the public pages; the darker green is 6.23. */
+  color: var(--success-text);
 }
 .roadmap-item h2 {
   margin: 14px 0 16px;

@@ -4,9 +4,9 @@ import BidarLogoMark from "@/components/BidarLogoMark";
 import { absoluteBlogUrl } from "@/lib/blog";
 
 export const metadata: Metadata = {
-  title: "نقشه راه توسعه بیدار | قابلیتهای در دستور کار",
+  title: "نقشه راه توسعه بیدار | تحویل داده شده و در دستور کار",
   description:
-    "نقشه راه توسعه بیدار: اپلود CSV و اکسل به عنوان پایگاه دانش، چت آنلاین وبسایت، تلگرام و ایتا — هدف، دلیل، مزایا و سناریوهای کاربردی هر قابلیت.",
+    "نقشه راه توسعه بیدار: گفتار به متن فارسی (تحویل داده شده)، اپلود CSV و اکسل به عنوان پایگاه دانش، چت آنلاین وبسایت، تلگرام و ایتا — هدف، دلیل، مزایا و سناریوهای هر قابلیت.",
   robots: {
     index: true,
     follow: true,
@@ -27,13 +27,13 @@ export const metadata: Metadata = {
     siteName: "بیدار",
     title: "نقشه راه توسعه بیدار",
     description:
-      "قابلیتهای در دستور کار بیدار به ترتیب اولویت، همراه با هدف، دلیل، مزایا و سناریوهای کاربردی.",
+      "قابلیتهای بیدار به ترتیب اولویت؛ بخشی تحویل داده شده و در دسترس است و بخشی در دستور کار.",
     url: "https://bidar-app.ir/roadmap"
   },
   twitter: {
     card: "summary_large_image",
     title: "نقشه راه توسعه بیدار",
-    description: "قابلیتهای در دستور کار بیدار به ترتیب اولویت."
+    description: "قابلیتهای بیدار به ترتیب اولویت؛ تحویل داده شده و در دستور کار."
   }
 };
 
@@ -46,6 +46,9 @@ function jsonLd(value: unknown) {
 
 type RoadmapItem = {
   title: string;
+  status: "shipped" | "planned";
+  priority: string;
+  phase: string;
   goal: string;
   reason: string;
   benefits: string[];
@@ -53,12 +56,35 @@ type RoadmapItem = {
   outcome: string;
 };
 
-const priorityLabels = ["۱", "۲", "۳", "۴"];
-const phaseLabels = ["فاز ۱", "فاز ۲", "فاز ۳", "فاز ۴"];
+const FA_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
+
+function faNum(value: number) {
+  return String(value).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+}
 
 const roadmapItems: RoadmapItem[] = [
   {
+    title: "گفتار به متن فارسی و پاسخ به پیام صوتی",
+    status: "shipped",
+    priority: "",
+    phase: "",
+    goal:
+      "پیام صوتی مشتری مثل پیام متنی خوانده و پاسخ داده شود، تا تیم برای فهمیدن یک ویس مجبور نباشد گوشی خود را بردارد.",
+    reason:
+      "بخش بزرگی از گفتگوهای فروش و پشتیبانی در واتساپ با ویس پیش میرود. تا پیش از این، صوت فقط یک برچسب خالی در صندوق ورودی بود و پاسخ خودکار روی آن اجرا نمیشد.",
+    benefits: [
+      "متن فارسی هر ویس در همان گفتگو و زیر پیام نمایش داده میشود",
+      "پاسخ خودکار بر پایه همان متن صادر میشود و مشتری بیپاسخ نمیماند",
+      "انتخاب مدل تبدیل و هزینه هر دقیقهٔ صوت از پنل مدیریتی شفاف گزارش میشود"
+    ],
+    scenarios: ["پرسش قیمت با ویس", "توضیح مشکل محصول با ویس", "پیگیری سفارش با ویس"],
+    outcome: "تبدیل صوت به متن روی سرور خودتان، نمایش متن در گفتگو و پاسخ خودکار روی همان خط"
+  },
+  {
     title: "اپلود فایل CSV و اکسل به عنوان پایگاه دانش",
+    status: "planned",
+    priority: "۱",
+    phase: "فاز ۱",
     goal:
       "تبدیل جداول و فایلهایی که مشتری از قبل دارد به منبع دانش قابل جستجو، تا پاسخگوی هوشمند بدون تایپ دستی و بدون کپی کردن محتوا کار کند.",
     reason:
@@ -73,6 +99,9 @@ const roadmapItems: RoadmapItem[] = [
   },
   {
     title: "پیاده سازی چت آنلاین در وبسایت",
+    status: "planned",
+    priority: "۲",
+    phase: "فاز ۲",
     goal:
       "تبدیل بازدیدکننده وبسایت به گفتگوی ثبتشده در بیدار، بدون اینکه تیم مجبور باشد بین ابزار چت سایت و CRM جابهجا شود.",
     reason:
@@ -87,6 +116,9 @@ const roadmapItems: RoadmapItem[] = [
   },
   {
     title: "پیاده سازی تلگرام",
+    status: "planned",
+    priority: "۳",
+    phase: "فاز ۳",
     goal:
       "مدیریت پیامهای تلگرام در کنار سایر کانالها، داخل یک صندوق ورودی واحد با همان قواعد پاسخگویی و گزارشگیری.",
     reason:
@@ -101,6 +133,9 @@ const roadmapItems: RoadmapItem[] = [
   },
   {
     title: "پیاده سازی ایتا",
+    status: "planned",
+    priority: "۴",
+    phase: "فاز ۴",
     goal:
       "پوشش کانال ایتا در همان صندوق ورودی بیدار تا پیامهای این شبکه هم با همان سرعت و همان فرایند سایر کانالها پاسخ داده شوند.",
     reason:
@@ -116,7 +151,9 @@ const roadmapItems: RoadmapItem[] = [
 ];
 
 export default function RoadmapPage() {
-  const updatedAt = "آذر ۱۴۰۵";
+  const updatedAt = "دی ۱۴۰۵";
+  const shippedCount = roadmapItems.filter((item) => item.status === "shipped").length;
+  const plannedCount = roadmapItems.length - shippedCount;
   const pageSchema = {
     "@context": "https://schema.org",
     "@graph": [
@@ -132,9 +169,9 @@ export default function RoadmapPage() {
         "@id": `${absoluteBlogUrl("/roadmap")}#webpage`,
         name: "نقشه راه توسعه بیدار",
         url: absoluteBlogUrl("/roadmap"),
-        description: "قابلیتهای در دستور کار بیدار به ترتیب اولویت.",
+        description: "قابلیتهای بیدار به ترتیب اولویت؛ گفتار به متن فارسی تحویل داده شده است.",
         inLanguage: "fa-IR",
-        dateModified: "2026-11-22",
+        dateModified: "2026-12-26",
         publisher: { "@id": `${absoluteBlogUrl("/")}#organization` }
       }
     ]
@@ -160,24 +197,30 @@ export default function RoadmapPage() {
         <span className="blog-eyebrow">نقشه راه محصول</span>
         <h1>نقشه راه توسعه بیدار</h1>
         <p>
-          چهار قابلیت در دستور کار تیم بیدار قرار دارند که به ترتیب اولویت طراحی، ساخته و
-          ارائه میشوند. برای هر مورد، هدف، دلیل و مزایای آن را هم توضیح دادهایم تا بدانید
-          چرا این ترتیب انتخاب شده و هر قابلیت دقیقاً چه مشکلی را حل میکند.
+          نقشه راه بیدار شامل {faNum(roadmapItems.length)} قابلیت است؛ {faNum(shippedCount)} مورد
+          تحویل داده شده و در دسترس است و {faNum(plannedCount)} مورد در دستور کار تیم قرار دارند که
+          به ترتیب اولویت طراحی، ساخته و ارائه میشوند. برای هر مورد، هدف، دلیل و مزایای آن را هم
+          توضیح دادهایم تا بدانید چرا این ترتیب انتخاب شده و هر قابلیت دقیقاً چه مشکلی را حل میکند.
         </p>
         <div className="roadmap-meta" aria-label="اطلاعات کلی نقشه راه">
           <span>آخرین بهروزرسانی: <strong>{updatedAt}</strong></span>
-          <span>تعداد قابلیتها: <strong>۴</strong></span>
+          <span>تعداد قابلیتها: <strong>{faNum(roadmapItems.length)}</strong></span>
+          <span>تحویل داده شده: <strong>{faNum(shippedCount)}</strong></span>
           <span>ترتیب ارائه: <strong>بر اساس اولویت</strong></span>
         </div>
       </section>
 
-      <section className="roadmap-list" aria-label="قابلیتهای در دستور کار">
-        {roadmapItems.map((item, index) => (
+      <section className="roadmap-list" aria-label="قابلیتهای نقشه راه">
+        {roadmapItems.map((item) => (
           <article className="roadmap-item" key={item.title}>
             <div className="roadmap-item-head">
-              <span className="roadmap-priority">اولویت {priorityLabels[index]}</span>
-              <span className="roadmap-phase">{phaseLabels[index]}</span>
-              <span className="roadmap-status">در دستور کار</span>
+              {item.priority ? (
+                <span className="roadmap-priority">اولویت {item.priority}</span>
+              ) : null}
+              {item.phase ? <span className="roadmap-phase">{item.phase}</span> : null}
+              <span className={`roadmap-status ${item.status}`}>
+                {item.status === "shipped" ? "همین حالا در دسترس" : "در دستور کار"}
+              </span>
             </div>
 
             <h2>{item.title}</h2>

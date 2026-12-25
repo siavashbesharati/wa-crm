@@ -1688,7 +1688,13 @@ function InboxPageInner() {
                               ) : null}
                               {transcript && transcript !== caption ? (
                                 <p dir="auto" className="bubble-transcript">
-                                  <span className="bubble-transcript-tag">متن صوت</span>
+                                  <span
+                                    className="bubble-transcript-tag"
+                                    title="این متن از پیام صوتی مشتری ساخته شده و مبنای پاسخ خودکار است."
+                                    aria-label="متن گفتار به متن"
+                                  >
+                                    متن صوت
+                                  </span>
                                   {linkifyMessageText(transcript)}
                                 </p>
                               ) : null}
