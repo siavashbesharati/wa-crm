@@ -408,12 +408,21 @@ export default function HomePage() {
                 <div className="dash-today-grid">
                   {visibleTodayTasks.map(({ task: t, overdue }) => {
                     const lead = t.lead_id ? leadById.get(t.lead_id) : undefined;
+                    const state = overdue
+                      ? "overdue"
+                      : t.status === "done"
+                        ? "done"
+                        : t.status === "cancelled"
+                          ? "cancelled"
+                          : t.status === "in_progress"
+                            ? "doing"
+                            : "open";
                     return (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => openTask(t)}
-                        className={`dash-today-card ${overdue ? "overdue" : ""}`}
+                        className={`dash-today-card ${state}`}
                       >
                         <strong className="dash-today-title">{t.title}</strong>
                         <div className="dash-today-meta">

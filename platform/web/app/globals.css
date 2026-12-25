@@ -19,8 +19,8 @@
   --text: #171326;
   --label: #171326;
   --label-secondary: #4f4a63;
-  --label-tertiary: #9d97b0;
-  --muted: #6f6885;
+  --label-tertiary: #675f7b;
+  --muted: #5f5875;
 
   /* Semantic */
   --accent: #6d28d9;
@@ -30,7 +30,7 @@
   --primary: #6d28d9;
   --primary-hover: #5b21b6;
   --primary-fg: #ffffff;
-  --danger: #be123c;
+  --danger: #b31039;
   --danger-soft: rgba(190, 18, 60, 0.1);
   --success: #047857;
   --auth-submit-bg: #6d28d9;
@@ -38,6 +38,11 @@
   --success-soft: rgba(4, 120, 87, 0.1);
   --warning: #b45309;
   --warning-soft: rgba(180, 83, 9, 0.1);
+  /* Chip text, kept apart from the brand fill so the tint can stay pale. */
+  --wa-brand-ink: #0d6e63;
+  --bale-brand-ink: #086e53;
+  --divar-brand-ink: #a6192e;
+  --warning-text: #92400e;
 
   /* Elevation */
   --shadow: 0 1px 2px rgba(23, 19, 38, 0.05);
@@ -132,9 +137,9 @@
     --scrim: rgba(0, 0, 0, 0.6);
     --text: #ece9f6;
     --label: #ece9f6;
-    --label-secondary: #a9a3c2;
-    --label-tertiary: #6b6486;
-    --muted: #8b84a3;
+    --label-secondary: #c8c2da;
+    --label-tertiary: #9d96b3;
+    --muted: #aaa3c0;
     --accent: #a78bfa;
     --accent-soft: rgba(167, 139, 250, 0.16);
     --accent-hover: #c4b5fd;
@@ -148,6 +153,10 @@
     --success-soft: rgba(52, 211, 153, 0.14);
     --warning: #fbbf24;
     --warning-soft: rgba(251, 191, 36, 0.14);
+    --wa-brand-ink: #34d3a6;
+    --bale-brand-ink: #2dd4bf;
+    --divar-brand-ink: #ff8fa3;
+    --warning-text: #fbbf24;
     --stage-new: #e879f9;
     --stage-follow: #fb923c;
     --stage-offer: #2dd4bf;
@@ -519,7 +528,7 @@ button, input, select, textarea {
   flex-shrink: 0;
 }
 .billing-cta-btn.expired .billing-cta-ico {
-  color: #b91c1c;
+  color: var(--danger);
 }
 .billing-cta-meta {
   display: grid;
@@ -535,11 +544,11 @@ button, input, select, textarea {
   font-style: normal;
   font-size: 11px;
   font-weight: 800;
-  color: #92400e;
+  color: var(--warning-text);
   opacity: 0.95;
 }
 .billing-cta-btn.expired .billing-cta-meta em {
-  color: #991b1b;
+  color: var(--danger);
 }
 .collapsed .billing-cta-btn {
   justify-content: center;
@@ -1355,7 +1364,7 @@ input.ltr-text {
   font-size: 11px;
   font-weight: 600;
   background: rgba(255, 59, 48, 0.12);
-  color: #c62828;
+  color: var(--danger);
 }
 .lead-bot-paused-chip:hover {
   background: rgba(255, 59, 48, 0.2);
@@ -1564,7 +1573,7 @@ input.ltr-text {
   background: color-mix(in srgb, var(--accent, #0071e3) 10%, transparent);
 }
 .lead-row-menu button.danger {
-  color: #c62828;
+  color: var(--danger);
 }
 .lead-row-menu button:disabled {
   opacity: 0.5;
@@ -1784,6 +1793,10 @@ input.ltr-text {
 .badge.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
 .badge.online { background: var(--success-soft); color: var(--success); }
 .badge.offline { background: var(--surface-2); color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  /* A violet chip on a tinted card measured 4.3; the lighter accent is the same hue at 6.4. */
+  .badge.accent { color: var(--accent-hover); }
+}
 
 .hint { color: var(--muted); font-size: 12px; font-weight: 500; }
 
@@ -2623,7 +2636,7 @@ a.btn.wizard-btn:hover {
   border-left: 3px solid var(--danger);
   border-radius: 0 4px 4px 0;
   font-size: 13px;
-  color: #991b1b;
+  color: var(--danger);
 }
 
 .empty-state {
@@ -3623,7 +3636,7 @@ a.btn.wizard-btn:hover {
   --wa-panel: #ffffff;
   --wa-panel-2: #f0f2f5;
   --wa-chat-bg: #efeae2;
-  --wa-meta: #667781;
+  --wa-meta: #4d5c66;
   --wa-separator: #0000000f;
   --wa-active: #f0f2f5;
   display: grid;
@@ -3677,7 +3690,7 @@ a.btn.wizard-btn:hover {
   font-family: inherit;
 }
 .chat-list-search::placeholder {
-  color: #667781;
+  color: var(--wa-meta);
 }
 .chat-list-search:focus {
   outline: none;
@@ -3796,15 +3809,15 @@ a.btn.wizard-btn:hover {
 }
 .chat-avatar.whatsapp {
   background: rgba(37, 211, 102, 0.18);
-  color: #128c7e;
+  color: var(--wa-brand-ink);
 }
 .chat-avatar.divar {
   background: rgba(166, 25, 46, 0.12);
-  color: #a6192e;
+  color: var(--divar-brand-ink);
 }
 .chat-avatar.bale {
   background: rgba(12, 188, 141, 0.16);
-  color: #0cbc8d;
+  color: var(--bale-brand-ink);
 }
 .chat-row-body {
   flex: 1;
@@ -3868,15 +3881,15 @@ a.btn.wizard-btn:hover {
 }
 .ch-badge.whatsapp {
   background: rgba(37, 211, 102, 0.14);
-  color: #075e54;
+  color: var(--wa-brand-ink);
 }
 .ch-badge.divar {
   background: rgba(166, 25, 46, 0.1);
-  color: #a6192e;
+  color: var(--divar-brand-ink);
 }
 .ch-badge.bale {
   background: rgba(12, 188, 141, 0.14);
-  color: #0a8f6b;
+  color: var(--bale-brand-ink);
 }
 .channel-brand {
   display: grid;
@@ -3898,7 +3911,7 @@ a.btn.wizard-btn:hover {
 .channel-brand.whatsapp {
   border-radius: 50%;
   background: rgba(37, 211, 102, 0.16);
-  color: #128c7e;
+  color: var(--wa-brand-ink);
 }
 .channel-brand.divar {
   border-radius: 10px;
@@ -3939,9 +3952,9 @@ a.btn.wizard-btn:hover {
   margin: 0 4px;
   opacity: 0.7;
 }
-.ch-line.whatsapp { background: rgba(37, 211, 102, 0.14); color: #075e54; border-color: rgba(37, 211, 102, 0.32); }
-.ch-line.divar { background: rgba(166, 25, 46, 0.1); color: #a6192e; border-color: rgba(166, 25, 46, 0.26); }
-.ch-line.bale { background: rgba(12, 188, 141, 0.14); color: #0a8f6b; border-color: rgba(12, 188, 141, 0.3); }
+.ch-line.whatsapp { background: rgba(37, 211, 102, 0.14); color: var(--wa-brand-ink); border-color: rgba(37, 211, 102, 0.32); }
+.ch-line.divar { background: rgba(166, 25, 46, 0.1); color: var(--divar-brand-ink); border-color: rgba(166, 25, 46, 0.26); }
+.ch-line.bale { background: rgba(12, 188, 141, 0.14); color: var(--bale-brand-ink); border-color: rgba(12, 188, 141, 0.3); }
 .ch-line.unknown { background: var(--fill); color: var(--muted); }
 .chat-row-channel-ghost {
   display: inline-flex;
@@ -3996,7 +4009,7 @@ a.btn.wizard-btn:hover {
   padding: 2px 9px;
 }
 .chat-route-warn {
-  color: var(--warning);
+  color: var(--warning-text);
   font-weight: 700;
   background: var(--warning-soft);
   border-radius: 999px;
@@ -4450,7 +4463,7 @@ button.chat-assign-chip.assigned { cursor: pointer; }
 }
 .chat-assign-current {
   font-size: 11px;
-  color: #128c7e;
+  color: var(--wa-brand-ink);
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -4474,15 +4487,15 @@ button.chat-assign-chip.assigned { cursor: pointer; }
   min-width: 34px;
   border-radius: 17px;
   border: 0;
-  background: #fff;
-  color: var(--muted);
+  background: var(--wa-panel);
+  color: var(--wa-meta);
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 1px 1px rgba(11, 20, 26, 0.06);
   flex-shrink: 0;
 }
-.chat-resolve-btn:hover { color: #128c7e; }
+.chat-resolve-btn:hover { color: var(--wa-brand-ink); }
 .chat-resolve-form {
   display: flex;
   flex-direction: column;
@@ -7167,7 +7180,7 @@ tr.clickable-row:hover {
   justify-content: space-between;
   font-size: 12px;
   font-weight: 800;
-  color: #475569;
+  color: var(--label-secondary);
 }
 .dash-setup-row {
   display: grid;
@@ -9188,7 +9201,7 @@ input, select, textarea {
   font-size: 12px;
 }
 .md-content a {
-  color: var(--wa-teal-deep, #075e54);
+  color: var(--wa-brand-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -10015,8 +10028,30 @@ a.btn.wizard-btn.secondary:hover {
 }
 .dash-today-card.overdue {
   background: var(--danger-soft);
-  border-color: transparent;
+  border-color: rgba(190, 18, 60, 0.35);
 }
+/* A single overdue flag left eight cards looking like one block. The rail carries urgency at the
+   reading edge, so the face keeps a plain surface instead of a second tint. */
+.dash-today-card {
+  position: relative;
+  padding-inline-start: 18px;
+}
+.dash-today-card::before {
+  content: "";
+  position: absolute;
+  inset-block: 11px;
+  inset-inline-start: 6px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+.dash-today-card.overdue::before { background: var(--danger); }
+.dash-today-card.open::before { background: var(--warning-text); }
+.dash-today-card.doing::before { background: var(--accent); }
+.dash-today-card.done::before { background: var(--success); }
+.dash-today-card.done { background: var(--surface-2); }
+.dash-today-card.cancelled::before { background: var(--label-tertiary); }
+.dash-today-card.cancelled { background: var(--surface-2); }
 .dash-bar-track > i,
 .dash-mini-meter > i { background: var(--accent); }
 .g-bar.in { background: var(--accent); }
@@ -11094,7 +11129,7 @@ a.btn.wizard-btn.secondary:hover {
 }
 .work-item-priority i { font-size: 9.5px; }
 .work-item-priority--p1 { background: var(--danger-soft); color: var(--danger); }
-.work-item-priority--p2 { background: var(--warning-soft); color: var(--warning); }
+.work-item-priority--p2 { background: var(--warning-soft); color: var(--warning-text); }
 .work-item-priority--p3 { background: var(--accent-soft); color: var(--accent); }
 .work-item-priority--p4 { background: var(--fill); color: var(--muted); }
 
@@ -12267,7 +12302,7 @@ a.btn.wizard-btn.secondary:hover {
   border: 1px solid rgba(190, 18, 60, 0.35);
   border-radius: 10px;
   background: var(--danger-soft);
-  color: #991b1b;
+  color: var(--danger);
   font-size: 12.5px;
   line-height: 1.9;
   text-align: right;
@@ -12514,8 +12549,8 @@ a.chat-widget-btn {
 .onb-shell {
   --onb-bg: #f7f6fb;
   --onb-ink: #171326;
-  --onb-muted: #6f6885;
-  --onb-faint: #9d97b0;
+  --onb-muted: #5f5875;
+  --onb-faint: #675f7b;
   --onb-surface: rgba(255, 255, 255, 0.72);
   --onb-card: rgba(255, 255, 255, 0.92);
   --onb-border: rgba(23, 19, 38, 0.08);
