@@ -126,6 +126,8 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
   /** Keep "typing…" alive while AI prepares a reply (presence expires ~10s). */
   const composingTimers = new Map<string, ReturnType<typeof setInterval>>();
   const composingStartedAt = new Map<string, number>();
+  // Bumped on stop — invalidates startComposing registrations still in flight
+  const composingGen = new Map<string, number>();
   const COMPOSING_REFRESH_MS = 3500;
   const COMPOSING_MAX_MS = 90_000;
 
@@ -166,6 +168,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
   const stopComposing = async (jid: string) => {
     const j = (jid || "").trim();
     if (!j) return;
+    composingGen.set(j, (composingGen.get(j) || 0) + 1);
     const timer = composingTimers.get(j);
     if (timer) {
       clearInterval(timer);
@@ -186,6 +189,8 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     if (!j || !sock || !connected || isJidBroadcast(j)) return;
     if (composingTimers.has(j)) return;
     composingStartedAt.set(j, Date.now());
+    const gen = (composingGen.get(j) || 0) + 1;
+    composingGen.set(j, gen);
     const tick = () => {
       if (!sock || !connected) {
         void stopComposing(j);
@@ -199,6 +204,10 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       void sock.sendPresenceUpdate("composing", j).catch(() => undefined);
     };
     void ensurePresenceSub(j).then(() => {
+      // A send may have stopped composing while presenceSubscribe was in flight —
+      // registering the interval now would keep "typing…" alive AFTER the reply
+      // was delivered, making the customer wait for a message that never comes.
+      if (gen !== composingGen.get(j) || composingTimers.has(j)) return;
       tick();
       composingTimers.set(j, setInterval(tick, COMPOSING_REFRESH_MS));
     });
@@ -765,6 +774,8 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     // AI reply ready (or manual send): stop typing indicator, then deliver
     await stopComposing(jid);
     const sent = await sock.sendMessage(jid, { text });
+    // Safety net: nothing may keep "typing…" alive once the message has landed
+    void stopComposing(jid);
     rememberMessage(sent?.key, sent?.message);
     // Stay offline-ish so the phone still gets push notifications
     try {
