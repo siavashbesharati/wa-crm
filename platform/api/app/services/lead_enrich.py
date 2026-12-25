@@ -25,6 +25,7 @@ from app.services.lead_contact_capture import (
 from app.services.crm_taxonomy import (
     ALLOWED_TAGS,
     FUNNEL_STAGES,
+    TAG_LABELS_FA,
     filter_tags,
     is_terminal_stage,
     normalize_sentiment,
@@ -511,7 +512,8 @@ def maybe_create_ai_task(
             source="ai",
             source_message_id=source_message_id or "",
             priority=priority,
-            tags=tags or [],
+            # task chips are free text on the board, so they ship in the shop's own language
+            tags=[TAG_LABELS_FA.get(t, t) for t in (tags or [])],
         )
     except HTTPException:
         return None
