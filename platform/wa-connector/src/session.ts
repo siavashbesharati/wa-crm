@@ -79,6 +79,8 @@ export type SessionHandle = {
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
   sendPresence: (state: string, jid?: string) => Promise<void>;
+  /** Stop the AI typing simulator for this chat and send "paused". */
+  stopComposing: (jid: string) => Promise<void>;
   listGroups: () => Promise<Array<{ jid: string; subject: string; size: number }>>;
   groupParticipants: (
     jid: string
@@ -192,6 +194,7 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     const gen = (composingGen.get(j) || 0) + 1;
     composingGen.set(j, gen);
     const tick = () => {
+      if (gen !== composingGen.get(j)) return;
       if (!sock || !connected) {
         void stopComposing(j);
         return;
@@ -1126,6 +1129,11 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     },
     sendPresence: async (state: string, jid?: string) => {
       await broadcastPresence(state, jid);
+    },
+    /** Kill the composing simulator for a chat and send "paused" — used when the
+     * reply pipeline decides no message will be sent for a chat. */
+    stopComposing: async (jid: string) => {
+      await stopComposing(jid);
     },
     listGroups: async () => {
       if (!sock || !connected) return [];

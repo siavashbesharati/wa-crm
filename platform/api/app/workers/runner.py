@@ -7,6 +7,7 @@ from app.services.stdio_utf8 import configure_stdio, safe_print
 configure_stdio()
 
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -115,6 +116,79 @@ def _outbound_target(lead: Lead, link: LeadAccountLink | None = None) -> str:
     return resolve_outbound_target(lead, link)
 
 
+def _notify_paused(lead: Lead | None, msg: Message | None) -> None:
+    """
+    Best-effort: tell the WA connector to stop the typing indicator for this
+    chat. The connector starts composing at ingest time; whenever the reply
+    pipeline decides NOT to send anything, someone must clear "typing…" or the
+    customer keeps seeing it for the full composing window.
+    """
+    if lead is None or msg is None:
+        return
+    try:
+        from sqlalchemy.orm import Session as _S
+
+        db: _S = SessionLocal()
+        try:
+            link = (
+                db.query(LeadAccountLink)
+                .filter(
+                    LeadAccountLink.org_id == lead.org_id,
+                    LeadAccountLink.lead_id == lead.id,
+                    LeadAccountLink.account_id == msg.account_id,
+                )
+                .first()
+            ) or (
+                db.query(LeadAccountLink)
+                .filter(
+                    LeadAccountLink.org_id == lead.org_id,
+                    LeadAccountLink.lead_id == lead.id,
+                )
+                .first()
+            )
+        finally:
+            db.close()
+        if not link or not link.account_id:
+            return
+        target = _outbound_target(lead, link)
+        if not target or "@" not in target:
+            return
+        from app.services.wa_connector_client import wa_connector_base_url
+        import threading
+
+        import httpx
+
+        def _fire() -> None:
+            try:
+                httpx.post(
+                    f"{wa_connector_base_url()}/presence/{link.account_id}",
+                    json={"action": "paused", "jid": target},
+                    timeout=3.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=_fire, daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# Lines that carry no letters/digits at all — pure emoji/symbol decoration the
+# model sometimes appends; WhatsApp renders those like stickers.
+_DECORATIVE_LINE_RE = re.compile(r"^[\W_]+$", re.UNICODE)
+
+
+def _strip_decorative_lines(text: str) -> str:
+    if not text:
+        return text
+    lines = [
+        ln
+        for ln in text.splitlines()
+        if not _DECORATIVE_LINE_RE.match(ln.strip())
+    ]
+    return "\n".join(lines).strip()
+
+
 def _auto_reply_result(status: str, reason: str = "", job_id: str = "") -> dict:
     return {
         "status": status,
@@ -137,27 +211,31 @@ def handle_auto_reply(payload: dict) -> dict:
         if not org:
             trace_event(trace_id, "auto_reply_skip", reason="org_missing")
             return _auto_reply_result("skipped", "org_missing")
+        lead = db.get(Lead, payload["lead_id"])
+        msg = db.get(Message, payload["message_id"])
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org.id).first()
         if not policy or not policy.auto_send_enabled:
             trace_event(trace_id, "auto_reply_skip", reason="auto_send_disabled")
             safe_print(f"[worker] auto_reply skip: auto_send disabled org={payload.get('org_id')}")
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "auto_send_disabled")
-        lead = db.get(Lead, payload["lead_id"])
-        msg = db.get(Message, payload["message_id"])
         if not lead or not msg or lead.bot_paused:
             if lead and lead.bot_paused:
                 trace_event(trace_id, "auto_reply_skip", reason="bot_paused")
                 safe_print(f"[worker] auto_reply skip: bot_paused lead={lead.id}")
+                _notify_paused(lead, msg)
                 return _auto_reply_result("skipped", "bot_paused")
             trace_event(trace_id, "auto_reply_skip", reason="lead_or_msg_missing")
             return _auto_reply_result("skipped", "lead_or_msg_missing")
         if (msg.body or "").strip() in ("", "(sync)", "[]"):
             trace_event(trace_id, "auto_reply_skip", reason="empty_body")
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "empty_body")
         body_stripped = (msg.body or "").strip()
         if body_stripped.startswith("[") and body_stripped.endswith("]") and len(body_stripped) <= 24:
             # Media placeholder like [استیکر] — no text for RAG reply
             trace_event(trace_id, "auto_reply_skip", reason="media_placeholder")
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "media_placeholder")
         if lead.stage not in (policy.allowed_stages or []):
             trace_event(
@@ -170,6 +248,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 f"[worker] auto_reply skip: stage={lead.stage!r} "
                 f"allowed={policy.allowed_stages} lead={lead.id}"
             )
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "stage_not_allowed")
         from app.services.group_reply import evaluate_group_auto_reply, lead_looks_like_group
 
@@ -188,6 +267,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 safe_print(
                     f"[worker] auto_reply skip: {group_reason} lead={lead.id}"
                 )
+                _notify_paused(lead, msg)
                 return _auto_reply_result("skipped", group_reason)
             trace_event(trace_id, "group_keyword_matched", reason=group_reason)
 
@@ -210,6 +290,7 @@ def handle_auto_reply(payload: dict) -> dict:
         )
         if already:
             trace_event(trace_id, "auto_reply_skip", reason="already_queued")
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "already_queued", job_id=already.id)
 
         trace_event(trace_id, "ai_generate_start", lead_id=lead.id)
@@ -241,6 +322,7 @@ def handle_auto_reply(payload: dict) -> dict:
             db.commit()
             trace_event(trace_id, "auto_reply_skip", reason="outside_business_hours")
             safe_print(f"[worker] auto_reply skip: outside_business_hours lead={lead.id}")
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "outside_business_hours")
 
         conf = float(result.get("confidence") or 0)
@@ -278,6 +360,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 f"[worker] auto_reply skip: below_min_confidence "
                 f"conf={conf} min={policy.min_confidence} lead={lead.id}"
             )
+            _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "below_min_confidence")
 
         if is_fallback:
@@ -327,7 +410,7 @@ def handle_auto_reply(payload: dict) -> dict:
         if channel_type_label(acc) == "divar":
             heal_divar_peer_ids(db, org.id, lead)
             db.flush()
-        reply = result["reply"]
+        reply = _strip_decorative_lines(str(result.get("reply") or "")) or result["reply"]
         job = OutboundJob(
             org_id=org.id,
             account_id=account_id,

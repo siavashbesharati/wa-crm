@@ -405,20 +405,71 @@ def _queue_bot_command_ack(
         db.close()
 
 
+def _handoff_contact_text(db: Session, org_id: str) -> str:
+    """
+    Contact block for the handoff first message, taken verbatim from the org's
+    KB contact doc (title starts with «آدرس و راه‌های تماس»). Empty when the
+    org has not published one — never mint contact details here.
+    """
+    try:
+        from app.services.kb_retrieval import retrieve
+
+        hits = retrieve(
+            db,
+            org_id,
+            "آدرس دفتر شماره تماس پشتیبانی سایت اینستاگرام راه‌های ارتباطی",
+            k=4,
+        )
+        for chunk, score in hits:
+            text = (chunk.content or "").strip()
+            if score < 0.3 or len(text) < 30 or len(text) > 900:
+                continue
+            if ("تماس" in text or "آدرس" in text) and "پشتیبانی" in text:
+                # Drop agent-instruction lines — the handoff message goes to the
+                # customer verbatim, so only factual contact lines may remain.
+                lines = [
+                    ln
+                    for ln in text.splitlines()
+                    if not any(
+                        m in ln
+                        for m in ("پیشنهاد بده", "اگر مشتری", "ایجنت", "فقط وقتی")
+                    )
+                ]
+                return "\n".join(lines).strip()
+    except Exception:  # noqa: BLE001 — handoff must never fail the ingest path
+        pass
+    return ""
+
+
+def _handoff_ack_messages(db: Session, lead: Lead) -> list[str]:
+    """Two-message handoff: contact info first, then the saved/paused notice."""
+    msgs: list[str] = []
+    contact = _handoff_contact_text(db, lead.org_id)
+    if contact:
+        msgs.append(contact)
+    msgs.append(
+        "تمام گفتگوها و تاریخچهٔ این چت ذخیره شد و برای اپراتور ارسال شد. "
+        "کارشناس ما در اسرع وقت ادامهٔ گفتگو را پیگیری می‌کند. "
+        "از این لحظه ربات برای این گفتگو متوقف است؛ "
+        "برای بازگشت به پاسخ خودکار «شروع» یا «start» بفرستید."
+    )
+    return msgs
+
+
 def _apply_bot_intent(
     *,
     lead: Lead,
     bot_cmd: str | None,
     db: Session,
-) -> tuple[str, bool]:
+) -> tuple[list[str], bool]:
     """
     Server-owned chat activity flag (lead.bot_paused).
-    Messages are always stored by ingest; this only flips the flag + optional ack text.
+    Messages are always stored by ingest; this only flips the flag + optional ack texts.
       stop/handoff → paused=True  (AI skipped on later messages)
       start         → paused=False (AI allowed again)
     """
     if not bot_cmd:
-        return "", False
+        return [], False
     if bot_cmd in ("stop", "handoff"):
         was_paused = bool(lead.bot_paused)
         lead.bot_paused = True
@@ -429,22 +480,22 @@ def _apply_bot_intent(
                 tags.append("handoff")
                 lead.tags = tags
         db.add(lead)
-        # Handoff: always send operator message (even if already paused via «توقف»).
+        # Handoff: always send contact + operator messages (even if already paused via «توقف»).
         # Stop: ack only when newly pausing.
         if bot_cmd == "handoff":
-            return ack_for_command(bot_cmd), True
+            return _handoff_ack_messages(db, lead), True
         if not was_paused:
-            return ack_for_command(bot_cmd), True
-        return "", False
+            return [ack_for_command(bot_cmd)], True
+        return [], False
     if bot_cmd == "start":
         was_paused = bool(lead.bot_paused)
         lead.bot_paused = False
         lead.updated_at = datetime.utcnow()
         db.add(lead)
         if was_paused:
-            return BOT_ACK_START, True
-        return "", False
-    return "", False
+            return [BOT_ACK_START], True
+        return [], False
+    return [], False
 
 
 def _dispatch_inbound_actions(
@@ -455,13 +506,13 @@ def _dispatch_inbound_actions(
     body: MessageIngestIn,
     body_text: str,
     bot_cmd: str | None,
-    ack_text: str,
+    ack_texts: list[str],
     trace_id: str,
     background_tasks: BackgroundTasks | None,
 ) -> dict | None:
     """
     Central post-save handler:
-      1) stop/start/handoff → queue ack only (AI not run on the command itself)
+      1) stop/start/handoff → queue acks only (AI not run on the command itself)
       2) normal inbound → auto-reply if chat active (bot_paused=False)
     """
     if body.direction == "inbound" and body.suppress_auto_reply:
@@ -469,15 +520,23 @@ def _dispatch_inbound_actions(
         return {"status": "skipped", "reason": "history_sync", "job_id": ""}
 
     chat_name = (body.chat_name or lead.name or "").strip()
-    if bot_cmd and ack_text:
-        ack_job_id = _queue_bot_command_ack(
-            org_id=org_id,
-            account_id=body.account_id,
-            lead_id=lead.id,
-            target_name=chat_name,
-            body=ack_text,
+    if bot_cmd and ack_texts:
+        ack_job_id = ""
+        for ack_body in ack_texts:
+            ack_job_id = _queue_bot_command_ack(
+                org_id=org_id,
+                account_id=body.account_id,
+                lead_id=lead.id,
+                target_name=chat_name,
+                body=ack_body,
+            )
+        trace_event(
+            trace_id,
+            "bot_command_ack",
+            command=bot_cmd,
+            job_id=ack_job_id,
+            count=len(ack_texts),
         )
-        trace_event(trace_id, "bot_command_ack", command=bot_cmd, job_id=ack_job_id)
         return {"status": "queued", "reason": f"bot_{bot_cmd}", "job_id": ack_job_id}
     if bot_cmd in ("stop", "handoff", "start"):
         trace_event(trace_id, "bot_command_noop", command=bot_cmd, paused=lead.bot_paused)
@@ -630,7 +689,7 @@ def process_message_ingest(
         )
         if existing:
             trace_event(trace_id, "ingest_deduped", message_id=existing.id)
-            ack_text, _changed = _apply_bot_intent(lead=lead, bot_cmd=bot_cmd, db=db)
+            ack_texts, _changed = _apply_bot_intent(lead=lead, bot_cmd=bot_cmd, db=db)
             if bot_cmd:
                 db.commit()
             auto_reply = _dispatch_inbound_actions(
@@ -640,7 +699,7 @@ def process_message_ingest(
                 body=body,
                 body_text=body_text,
                 bot_cmd=bot_cmd,
-                ack_text=ack_text,
+                ack_texts=ack_texts,
                 trace_id=trace_id,
                 background_tasks=background_tasks,
             )
@@ -671,7 +730,7 @@ def process_message_ingest(
     )
     db.add(msg)
 
-    ack_text, _changed = _apply_bot_intent(lead=lead, bot_cmd=bot_cmd, db=db)
+    ack_texts, _changed = _apply_bot_intent(lead=lead, bot_cmd=bot_cmd, db=db)
 
     if body.direction == "inbound" and body_text and body_text != "(sync)":
         from app.services.lead_contact_capture import maybe_capture_lead_contact_from_inbound
@@ -699,7 +758,7 @@ def process_message_ingest(
             "bot_intent_applied",
             command=bot_cmd,
             bot_paused=lead.bot_paused,
-            ack=bool(ack_text),
+            ack=bool(ack_texts),
         )
 
     auto_reply = _dispatch_inbound_actions(
@@ -709,7 +768,7 @@ def process_message_ingest(
         body=body,
         body_text=body_text,
         bot_cmd=bot_cmd,
-        ack_text=ack_text,
+        ack_texts=ack_texts,
         trace_id=trace_id,
         background_tasks=background_tasks,
     )

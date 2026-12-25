@@ -183,7 +183,13 @@ function startHealthServer() {
             res.end(JSON.stringify({ ok: true, action: "subscribe", jid }));
             return;
           }
-          await session.sendPresence(action, jid || undefined);
+          // paused/unavailable must also kill the AI typing simulator — a bare
+          // presence update would be overwritten by the still-running interval.
+          if (jid && (action === "paused" || action === "unavailable")) {
+            await session.stopComposing(jid);
+          } else {
+            await session.sendPresence(action, jid || undefined);
+          }
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true, action, jid: jid || null }));
         } catch (err) {
