@@ -489,6 +489,16 @@ def _compose_llm_prompts(
     if business_sections:
         system_sections.append("\n\n".join(business_sections))
 
+    # Anti-hallucination guard, appended last so it gets the most attention.
+    # Nothing in the context carries the business's address/phone — the model
+    # must not mint them when a customer asks for contact details.
+    system_sections.append(
+        "## قواعد داده\n"
+        "فقط از اطلاعات واقعی همین پرامپت استفاده کن (نقش، دانش سازمانی، تاریخچه گفتگو). "
+        "هرگز آدرس، شماره تلفن، ساعت کاری، لینک یا هر اطلاعات تماسی را از خودت نساز یا حدس نزن — "
+        "اگر در داده‌ها نیامده است یعنی ثبت نشده؛ بگو این اطلاعات هنوز ثبت نشده و همکاران در صورت نیاز پیگیری می‌کنند."
+    )
+
     system_prompt = "\n\n---\n\n".join(system_sections)
 
     lead_name = (lead.name if lead else "") or "مشتری"
