@@ -59,7 +59,6 @@ from app.models import (
     Task,
     TaskStatus,
     User,
-    WaAuthState,
 )
 from scripts import journey_data as D
 
@@ -179,11 +178,10 @@ def ensure_channel(db, org: Organization, *, channel: str = "whatsapp",
         db.add(acc)
         db.flush()
     acc.status = "connected"
-    acc.pairing_state = "connected"
-    if channel == "whatsapp" and not db.query(WaAuthState).filter(
-        WaAuthState.account_id == acc.id
-    ).first():
-        db.add(WaAuthState(account_id=acc.id, creds_enc="DEMO", keys_enc="DEMO"))
+    # pairing_state stays "disconnected" on purpose: the shared WhatsApp sidecar auto-starts
+    # every account that claims to be connected, and a demo account has no real Baileys
+    # credentials to load. Presence on /channels comes from ConnectorSession rows instead.
+    acc.pairing_state = "disconnected"
     db.flush()
     touch_account(db, org, acc)
     return acc
