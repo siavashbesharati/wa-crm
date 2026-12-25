@@ -13547,3 +13547,31 @@ a.chat-widget-btn {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* --- WhatsApp business-profile modal --- */
+.biz-profile-form { display: flex; flex-direction: column; gap: 14px; }
+.biz-profile-form .form-field { display: flex; flex-direction: column; gap: 6px; }
+.biz-profile-form .form-field > label {
+  font-size: 12.5px; font-weight: 600; color: var(--text-secondary, #5b6472);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.biz-profile-form textarea,
+.biz-profile-form input,
+.biz-profile-form select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border, #dde3ea);
+  border-radius: 10px; font: inherit; background: var(--surface, #fff); resize: vertical;
+}
+.biz-profile-category { font-size: 13px; padding: 8px 10px; border-radius: 10px; background: var(--surface-muted, #f4f6f9); }
+.biz-site-row { display: flex; gap: 8px; align-items: center; }
+.biz-site-row input { flex: 1; }
+.biz-hours { display: flex; flex-direction: column; gap: 6px; }
+.biz-hour-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 6px 8px; border: 1px solid var(--border, #e6eaf0); border-radius: 10px;
+}
+.biz-hour-day { display: flex; align-items: center; gap: 6px; min-width: 96px; font-size: 13px; }
+.biz-hour-row select { width: auto; padding: 5px 8px; }
+.biz-hour-times { display: flex; align-items: center; gap: 6px; }
+.biz-hour-times input { width: auto; padding: 4px 6px; }
+.biz-hour-closed { font-size: 12px; color: var(--text-tertiary, #8a93a3); }
+.biz-about-count { font-weight: 400; font-size: 11px; color: var(--text-tertiary, #8a93a3); }

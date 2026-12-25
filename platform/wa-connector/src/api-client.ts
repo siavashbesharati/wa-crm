@@ -161,6 +161,30 @@ export const api = {
       `/internal/wa/contact-username`,
       payload
     ),
+  /** Push a WhatsApp Business label definition (labels.edit / app-state sync). */
+  reportLabel: (
+    accountId: string,
+    payload: {
+      account_id: string;
+      labels: Array<{
+        id: string;
+        name: string;
+        color: string;
+        predefined_id?: string | null;
+        deleted: boolean;
+      }>;
+    }
+  ) => request<{ ok: boolean; count: number }>("POST", `/internal/wa/labels`, payload),
+  /** Push a label attached to / removed from a chat (labels.association, chat type). */
+  reportLabelAssociation: (
+    accountId: string,
+    payload: { account_id: string; chat_id: string; label_id: string; action: "add" | "remove" }
+  ) =>
+    request<{ ok: boolean; lead_id?: string | null; tags?: string[] }>(
+      "POST",
+      `/internal/wa/label-association`,
+      payload
+    ),
   reportPresence: (
     accountId: string,
     payload: { chat_jid: string; state: string; ttl_sec?: number; last_seen?: number }

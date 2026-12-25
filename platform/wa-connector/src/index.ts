@@ -292,6 +292,63 @@ function startHealthServer() {
       })();
       return;
     }
+    // GET /business-profile/:accountId — WhatsApp Business profile of the linked number
+    if (req.url?.startsWith("/business-profile/") && req.method === "GET") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const profile = await session.getBusinessProfile();
+          const about = await session.fetchAbout().catch(() => null);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, profile, about }));
+        } catch (err) {
+          log.warn({ err }, "business profile read failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
+    // POST /business-profile/:accountId — patch profile; "about" goes via updateProfileStatus
+    if (req.url?.startsWith("/business-profile/") && req.method === "POST") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const body = await readJsonBody(req);
+          if (typeof body.about === "string") {
+            await session.updateAbout(body.about);
+          }
+          const patch: Record<string, unknown> = {};
+          for (const k of ["description", "address", "email", "websites", "hours"]) {
+            if (k in body) patch[k] = body[k];
+          }
+          if (Object.keys(patch).length) {
+            await session.updateBusinessProfile(patch);
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        } catch (err) {
+          log.warn({ err }, "business profile update failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
     // POST /assign/:accountId  { jid, agent_id } — agent_id "" clears assignment
     if (req.url?.startsWith("/assign/") && req.method === "POST") {
       void (async () => {

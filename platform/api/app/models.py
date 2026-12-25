@@ -539,6 +539,25 @@ class LeadAccountLink(Base):
     external_chat_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
 
 
+class WaLabel(Base):
+    """WhatsApp Business labels synced one-way (device → Bidar). Lead.tags carry the
+    name directly; this table only mirrors the label definitions for resolution."""
+    __tablename__ = "wa_labels"
+    __table_args__ = (
+        UniqueConstraint("account_id", "wa_label_id", name="uq_wa_label_per_account"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    account_id: Mapped[str] = mapped_column(ForeignKey("channel_accounts.id"), index=True)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    wa_label_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    color: Mapped[str] = mapped_column(String(20), default="")
+    predefined_id: Mapped[str] = mapped_column(String(64), default="")
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

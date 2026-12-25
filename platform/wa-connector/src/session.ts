@@ -75,6 +75,28 @@ export type SessionHandle = {
   resolveUsername: (username: string, key?: string) => Promise<ResolvedUsername>;
   /** Look up known usernames for the given jids. */
   fetchUsernames: (jids: string[]) => Promise<Array<{ id: string; username: string | null }>>;
+  /** Read our own WhatsApp Business profile (null = account is not a business). */
+  getBusinessProfile: () => Promise<Record<string, unknown> | null>;
+  /** Update the WhatsApp Business profile (Baileys' own double-s: updateBussinesProfile). */
+  updateBusinessProfile: (patch: {
+    description?: string;
+    address?: string;
+    email?: string;
+    websites?: string[];
+    hours?: {
+      timezone: string;
+      days: Array<{
+        day: string;
+        mode: string;
+        openTimeInMinutes?: string;
+        closeTimeInMinutes?: string;
+      }>;
+    };
+  }) => Promise<void>;
+  /** Set the About/status text — empty string clears it. */
+  updateAbout: (text: string) => Promise<void>;
+  /** Read our current About/status text (null = unknown). */
+  fetchAbout: () => Promise<string | null>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -576,6 +598,14 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         if (!payload) return;
         if (suppressAutoReply) payload.suppress_auto_reply = true;
 
+        // The whole presence lifecycle (composing + paused) must use the SAME
+        // chat id the reply send uses — identity.externalChatId (PN form).
+        // remoteJid is often an @lid alias: composing sent to @lid and paused
+        // sent to @s.whatsapp.net never clear each other, so the customer's
+        // phone stays stuck on "typing…" after the reply has landed.
+        const presenceJid =
+          resolveChatIdentity(msg.key, jid.endsWith("@g.us")).externalChatId || jid;
+
         if (!fromMe && !suppressAutoReply && sock) {
           // Mark inbound as read, then show typing while AI prepares a reply
           try {
@@ -584,11 +614,11 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
             log.warn({ err, accountId, jid }, "readMessages failed");
           }
           try {
-            await ensurePresenceSub(jid);
+            await ensurePresenceSub(presenceJid);
           } catch {
             /* optional */
           }
-          startComposing(jid);
+          startComposing(presenceJid);
         }
 
         const ingestOut = await api.ingest(accountId, payload);
@@ -597,14 +627,19 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           const jobId = (ingestOut?.job_id || "").trim();
           // Keep composing only while a reply job exists; otherwise clear typing
           if (!jobId) {
-            await stopComposing(jid);
+            await stopComposing(presenceJid);
+            if (jid !== presenceJid) await stopComposing(jid);
           }
         }
       } catch (err) {
         log.error({ err, accountId }, "inbound handle failed");
         try {
-          const jid = msg.key.remoteJid || "";
-          if (jid) await stopComposing(jid);
+          const raw = msg.key.remoteJid || "";
+          const pj = raw
+            ? resolveChatIdentity(msg.key, raw.endsWith("@g.us")).externalChatId || raw
+            : "";
+          if (pj) await stopComposing(pj);
+          if (raw && raw !== pj) await stopComposing(raw);
         } catch {
           /* ignore */
         }
@@ -718,6 +753,55 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         );
       } catch (err) {
         log.warn({ err, accountId }, "chat assignment push failed");
+      }
+    });
+
+    // WhatsApp Business labels: definitions (labels.edit — also fires for the
+    // initial app-state sync right after linking) and per-chat attachments
+    // (labels.association). One-way sync only: WhatsApp → Bidar lead tags.
+    sock.ev.on("labels.edit", async (label) => {
+      try {
+        if (!label?.id) return;
+        await api.reportLabel(accountId, {
+          account_id: accountId,
+          labels: [
+            {
+              id: label.id,
+              name: label.name || "",
+              color: label.color === undefined || label.color === null ? "" : String(label.color),
+              predefined_id: label.predefinedId ? String(label.predefinedId) : null,
+              deleted: !!label.deleted,
+            },
+          ],
+        });
+        log.info(
+          { accountId, labelId: label.id, name: label.name, deleted: !!label.deleted },
+          "label edit pushed"
+        );
+      } catch (err) {
+        log.warn({ err, accountId }, "label edit push failed");
+      }
+    });
+
+    sock.ev.on("labels.association", async ({ association, type }) => {
+      try {
+        // v1: chat-level labels only; message-level and groups/broadcast skipped
+        if (!association || association.type !== "label_jid") return;
+        const chatId = association.chatId || "";
+        if (!chatId || chatId.endsWith("@g.us") || chatId.endsWith("@broadcast")) return;
+        if (!association.labelId) return;
+        const res = await api.reportLabelAssociation(accountId, {
+          account_id: accountId,
+          chat_id: chatId,
+          label_id: association.labelId,
+          action: type,
+        });
+        log.info(
+          { accountId, chat: chatId, labelId: association.labelId, type, leadId: res?.lead_id },
+          "label association pushed"
+        );
+      } catch (err) {
+        log.warn({ err, accountId }, "label association push failed");
       }
     });
 
@@ -1125,6 +1209,46 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       } catch (err) {
         log.warn({ err, accountId }, "fetchUsernames failed");
         return [];
+      }
+    },
+    getBusinessProfile: async () => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      // getBusinessProfile wants the PN jid; creds.me.id is the PN identity,
+      // sock.user.id is often an @lid alias
+      const me = sock?.authState?.creds?.me?.id || sock?.user?.id || "";
+      if (!me) return null;
+      try {
+        const p = await sock.getBusinessProfile(me);
+        if (!p || typeof p !== "object") return null;
+        return p as Record<string, unknown>;
+      } catch (err) {
+        log.warn({ err, accountId }, "getBusinessProfile failed");
+        return null;
+      }
+    },
+    updateBusinessProfile: async (patch) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      await sock.updateBussinesProfile(patch as Parameters<typeof sock.updateBussinesProfile>[0]);
+      log.info({ accountId, keys: Object.keys(patch) }, "business profile updated");
+    },
+    updateAbout: async (text) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      // installed typing takes no opts param — plain string sets About
+      await sock.updateProfileStatus(text);
+      log.info({ accountId }, "about updated");
+    },
+    fetchAbout: async () => {
+      if (!sock || !connected) return null;
+      const me = sock?.authState?.creds?.me?.id || sock?.user?.id || "";
+      if (!me) return null;
+      try {
+        const rows = await sock.fetchStatus(me);
+        const first = Array.isArray(rows) ? rows[0] : undefined;
+        const status = (first as { status?: unknown } | undefined)?.status;
+        return typeof status === "string" ? status : null;
+      } catch (err) {
+        log.warn({ err, accountId }, "fetchStatus (own about) failed");
+        return null;
       }
     },
     sendPresence: async (state: string, jid?: string) => {

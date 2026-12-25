@@ -352,3 +352,137 @@ def group_participants(
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"wa-connector unreachable: {exc}") from exc
+
+
+def _require_live_wa(acc: ChannelAccount) -> None:
+    if (acc.pairing_state or "") != "connected" and (acc.status or "") != "online":
+        raise HTTPException(status_code=409, detail="واتساپ متصل نیست")
+
+
+@router.get("/accounts/{account_id}/business-profile")
+def get_business_profile(
+    account_id: str,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Read the WhatsApp Business profile via the connector (null = not a business account)."""
+    acc = _get_org_account(db, auth.org.id, account_id)
+    _require_baileys_wa(acc)
+    _require_live_wa(acc)
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.get(
+            f"{wa_connector_base_url()}/business-profile/{account_id}",
+            timeout=30.0,
+        )
+        if r.status_code == 404:
+            return {"ok": True, "profile": None}
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail=r.text[:300] or "connector error")
+        return r.json()
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"wa-connector unreachable: {exc}") from exc
+
+
+_BUSINESS_DAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+_BUSINESS_MODES = ("specific_hours", "open_24h", "appointment_only")
+
+
+def _clean_business_hours(hours) -> dict:
+    if not isinstance(hours, dict) or not isinstance(hours.get("days"), list):
+        raise HTTPException(status_code=400, detail="ساعات کاری نامعتبر است")
+    days_out = []
+    for d in hours["days"]:
+        if not isinstance(d, dict):
+            raise HTTPException(status_code=400, detail="ساعات کاری نامعتبر است")
+        day = str(d.get("day") or "").strip().lower()
+        mode = str(d.get("mode") or "").strip().lower()
+        if day not in _BUSINESS_DAYS:
+            raise HTTPException(status_code=400, detail="روز هفته نامعتبر است")
+        if mode not in _BUSINESS_MODES:
+            raise HTTPException(status_code=400, detail="حالت روز نامعتبر است")
+        out: dict = {"day": day, "mode": mode}
+        if mode == "specific_hours":
+            try:
+                open_m = int(d.get("openTimeInMinutes"))
+                close_m = int(d.get("closeTimeInMinutes"))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="ساعت شروع/پایان نامعتبر است") from None
+            if not (0 <= open_m <= 1439 and 0 <= close_m <= 1439):
+                raise HTTPException(status_code=400, detail="ساعت باید بین ۰۰:۰۰ تا ۲۳:۵۹ باشد")
+            # WhatsApp expects minutes-after-midnight as strings
+            out["openTimeInMinutes"] = str(open_m)
+            out["closeTimeInMinutes"] = str(close_m)
+        days_out.append(out)
+    return {"timezone": str(hours.get("timezone") or "").strip()[:64], "days": days_out}
+
+
+@router.patch("/accounts/{account_id}/business-profile")
+def update_business_profile(
+    account_id: str,
+    body: dict,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Forward only the supplied keys to the connector; hours are validated here."""
+    acc = _get_org_account(db, auth.org.id, account_id)
+    _require_baileys_wa(acc)
+    _require_live_wa(acc)
+    if not isinstance(body, dict) or not body:
+        raise HTTPException(status_code=400, detail="فیلدی برای ذخیره ارسال نشده است")
+
+    patch: dict = {}
+    if "description" in body:
+        patch["description"] = str(body.get("description") or "")[:2048]
+    if "address" in body:
+        patch["address"] = str(body.get("address") or "")[:1024]
+    if "email" in body:
+        email = str(body.get("email") or "").strip()
+        if email and ("@" not in email or "." not in email.split("@")[-1]):
+            raise HTTPException(status_code=400, detail="ایمیل نامعتبر است")
+        patch["email"] = email
+    if "websites" in body:
+        raw = body.get("websites") or []
+        if not isinstance(raw, list):
+            raise HTTPException(status_code=400, detail="وب‌سایت‌ها نامعتبر است")
+        clean = []
+        for w in raw:
+            w = str(w or "").strip()
+            if not w:
+                continue
+            if not (w.startswith("http://") or w.startswith("https://")):
+                raise HTTPException(status_code=400, detail="آدرس سایت باید با http یا https شروع شود")
+            clean.append(w[:2048])
+        patch["websites"] = clean
+    if "about" in body:
+        about = str(body.get("about") or "")
+        if len(about) > 139:
+            raise HTTPException(status_code=400, detail="«درباره» حداکثر ۱۳۹ کاراکتر است")
+        patch["about"] = about
+    if "hours" in body:
+        patch["hours"] = _clean_business_hours(body.get("hours"))
+    if not patch:
+        raise HTTPException(status_code=400, detail="فیلدی برای ذخیره ارسال نشده است")
+
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.post(
+            f"{wa_connector_base_url()}/business-profile/{account_id}",
+            json=patch,
+            timeout=60.0,
+        )
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail=r.text[:300] or "connector error")
+        return r.json() if r.content else {"ok": True}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"wa-connector unreachable: {exc}") from exc

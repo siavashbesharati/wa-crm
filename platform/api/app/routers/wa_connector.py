@@ -20,6 +20,7 @@ from app.models import (
     OutboundJob,
     OutboundStatus,
     WaAuthState,
+    WaLabel,
 )
 from app.schemas import (
     MessageIngestIn,
@@ -28,6 +29,8 @@ from app.schemas import (
     WaAuthStateOut,
     WaChatAssignmentIn,
     WaContactUsernameIn,
+    WaLabelAssociationIn,
+    WaLabelsIn,
     WaPairStateIn,
 )
 from app.services.reply_trace import job_trace_id, trace_event
@@ -627,6 +630,119 @@ def contact_username_update(
     db.add(lead)
     db.commit()
     return {"ok": True, "lead_id": lead.id, "username": uname}
+
+
+@router.post("/labels")
+def labels_upsert(
+    body: WaLabelsIn,
+    _: None = Depends(require_connector_key),
+    db: Session = Depends(get_db),
+):
+    """Baileys labels.edit (and first app-state sync) → mirror label definitions."""
+    acc = _baileys_account(db, body.account_id)
+    seen = 0
+    for item in body.labels:
+        lid = (item.id or "").strip()
+        if not lid:
+            continue
+        row = (
+            db.query(WaLabel)
+            .filter(WaLabel.account_id == acc.id, WaLabel.wa_label_id == lid)
+            .first()
+        )
+        if not row:
+            row = WaLabel(
+                account_id=acc.id,
+                org_id=acc.org_id,
+                wa_label_id=lid,
+            )
+        row.name = (item.name or "").strip()[:200]
+        row.color = (item.color or "").strip()[:20]
+        row.predefined_id = (item.predefined_id or "").strip()[:64]
+        row.deleted = bool(item.deleted)
+        db.add(row)
+        seen += 1
+    db.commit()
+    return {"ok": True, "count": seen}
+
+
+@router.post("/label-association")
+def label_association(
+    body: WaLabelAssociationIn,
+    _: None = Depends(require_connector_key),
+    db: Session = Depends(get_db),
+):
+    """Baileys labels.association (chat type only) → add/remove the label name on lead.tags."""
+    acc = _baileys_account(db, body.account_id)
+    chat = (body.chat_id or "").strip()
+    label_id = (body.label_id or "").strip()
+    action = (body.action or "add").strip().lower()
+    if not chat or not label_id or action not in ("add", "remove"):
+        return {"ok": False, "reason": "bad_request"}
+    if chat.endswith("@g.us") or "broadcast" in chat:
+        return {"ok": True, "lead_id": None, "reason": "group_or_broadcast"}
+
+    # Same resolution chain as presence_update: link → external_chat_id → wa_lid → phone
+    link = (
+        db.query(LeadAccountLink)
+        .filter(
+            LeadAccountLink.org_id == acc.org_id,
+            LeadAccountLink.account_id == acc.id,
+            LeadAccountLink.external_chat_id == chat,
+        )
+        .first()
+    )
+    lead = db.get(Lead, link.lead_id) if link else None
+    if not lead:
+        lead = (
+            db.query(Lead)
+            .filter(Lead.org_id == acc.org_id, Lead.external_chat_id == chat)
+            .first()
+        )
+    if not lead and chat.endswith("@lid"):
+        lead = (
+            db.query(Lead)
+            .filter(Lead.org_id == acc.org_id, Lead.wa_lid == chat)
+            .first()
+        )
+    if not lead:
+        bare = chat.split("@")[0].split(":")[0]
+        if bare:
+            lead = (
+                db.query(Lead)
+                .filter(Lead.org_id == acc.org_id, Lead.phone == bare)
+                .first()
+            )
+            if not lead and chat.endswith("@lid"):
+                lead = (
+                    db.query(Lead)
+                    .filter(Lead.org_id == acc.org_id, Lead.wa_lid == f"{bare}@lid")
+                    .first()
+                )
+    if not lead:
+        # History-sync associations often arrive before the lead exists; the
+        # tag is lost for those (documented v1 gap).
+        return {"ok": True, "lead_id": None, "reason": "lead_not_found"}
+
+    label_row = (
+        db.query(WaLabel)
+        .filter(WaLabel.account_id == acc.id, WaLabel.wa_label_id == label_id)
+        .first()
+    )
+    tag = ((label_row.name if label_row else "") or label_id).strip()
+    if not tag:
+        return {"ok": True, "lead_id": lead.id, "tags": lead.tags or []}
+
+    tags = [t for t in (lead.tags or []) if isinstance(t, str)]
+    if action == "add":
+        if tag not in tags:
+            tags.append(tag)
+    else:
+        tags = [t for t in tags if t != tag]
+    lead.tags = tags
+    db.add(lead)
+    db.commit()
+    return {"ok": True, "lead_id": lead.id, "tags": tags}
 
 
 @router.post("/sessions/{account_id}/presence")

@@ -25,6 +25,7 @@ import {
   type ChannelAccount
 } from "@/components/channels/shared";
 import { ChannelBrand } from "@/components/channels/brand";
+import BusinessProfileModal from "@/components/channels/BusinessProfileModal";
 import { OtpBoxes } from "@/components/auth/OtpBoxes";
 
 type PairStatus = {
@@ -76,6 +77,7 @@ function ChannelsPageInner() {
   const [waPhone, setWaPhone] = useState("");
   const [pairWait, setPairWait] = useState(0);
   const [removeTarget, setRemoveTarget] = useState<ChannelAccount | null>(null);
+  const [bizProfileTarget, setBizProfileTarget] = useState<ChannelAccount | null>(null);
   const [demoNotice, setDemoNotice] = useState(false);
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => new Set());
   const router = useRouter();
@@ -506,6 +508,7 @@ function ChannelsPageInner() {
               onConnect={(a) => void reconnectWhatsApp(a.id)}
               onDisconnect={(a) => void logoutPair(a.id)}
               onRemove={setRemoveTarget}
+              onBusinessProfile={setBizProfileTarget}
               mutedIds={mutedIds}
               onToggleToast={toggleToastAlert}
             />
@@ -843,6 +846,11 @@ function ChannelsPageInner() {
           </p>
         ) : null}
       </Modal>
+      <BusinessProfileModal
+        open={!!bizProfileTarget}
+        accountId={bizProfileTarget?.id || ""}
+        onClose={() => setBizProfileTarget(null)}
+      />
       <Modal
         open={demoNotice}
         title="حالت دمو"
@@ -920,6 +928,7 @@ function ChannelCard({
   onConnect,
   onDisconnect,
   onRemove,
+  onBusinessProfile,
   mutedIds,
   onToggleToast
 }: {
@@ -934,6 +943,7 @@ function ChannelCard({
   onConnect: (a: ChannelAccount) => void;
   onDisconnect: (a: ChannelAccount) => void;
   onRemove: (a: ChannelAccount) => void;
+  onBusinessProfile?: (a: ChannelAccount) => void;
   mutedIds: Set<string>;
   onToggleToast: (a: ChannelAccount) => void;
 }) {
@@ -1001,6 +1011,18 @@ function ChannelCard({
                       {accountIdentity(a)}
                     </td>
                     <td className="channel-session-actions">
+                      {on && channel === "whatsapp" && onBusinessProfile ? (
+                        <button
+                          type="button"
+                          className="channel-icon-btn"
+                          disabled={busy}
+                          aria-label="پروفایل بیزینس"
+                          title="پروفایل بیزینس"
+                          onClick={() => onBusinessProfile(a)}
+                        >
+                          <IconBriefcase />
+                        </button>
+                      ) : null}
                       {on ? (
                         <button
                           type="button"
@@ -1101,6 +1123,10 @@ function IconBell({ off = false }: { off?: boolean }) {
 
 function IconTrash() {
   return <i className="fa-solid fa-trash-can" style={{ fontSize: 15 }} aria-hidden />;
+}
+
+function IconBriefcase() {
+  return <i className="fa-solid fa-briefcase" style={{ fontSize: 15 }} aria-hidden />;
 }
 
 /**

@@ -276,6 +276,29 @@ class WaContactUsernameIn(BaseModel):
     username: str | None = None
 
 
+class WaLabelIn(BaseModel):
+    """Connector → API: one WhatsApp Business label (labels.edit)."""
+    id: str
+    name: str = ""
+    color: str = ""
+    predefined_id: str | None = None
+    deleted: bool = False
+
+
+class WaLabelsIn(BaseModel):
+    """Connector → API: label list from labels.edit or the first app-state sync."""
+    account_id: str
+    labels: list[WaLabelIn]
+
+
+class WaLabelAssociationIn(BaseModel):
+    """Connector → API: a label attached to / removed from a chat."""
+    account_id: str
+    chat_id: str
+    label_id: str
+    action: str = "add"  # add | remove
+
+
 class WaResolveUsernameIn(BaseModel):
     """Panel → API: find an account (and lead) by @username."""
     username: str
