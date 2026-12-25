@@ -63,7 +63,14 @@ async function syncSessions() {
       continue;
     }
     if (state === "qr_pending" || state === "code_pending" || state === "connected" || state === "reconnecting" || sessions.has(info.id)) {
-      await ensureSession(info);
+      try {
+        await ensureSession(info);
+      } catch (err) {
+        // The connector is shared by every tenant: one account whose credentials
+        // cannot be decrypted must not take the other sessions down with it.
+        log.error({ err, accountId: info.id }, "ensureSession failed — skipping account");
+        await stopSession(info.id).catch(() => {});
+      }
     }
     // Detect logout / pair-mode changes from panel
     const prev = lastPairState.get(info.id);
