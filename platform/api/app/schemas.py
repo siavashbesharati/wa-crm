@@ -688,6 +688,10 @@ class KnowledgeIn(BaseModel):
     content: str
 
 
+class KnowledgeWebIn(BaseModel):
+    url: str
+
+
 class SuggestIn(BaseModel):
     lead_id: str
     message: str

@@ -9,12 +9,13 @@ configure_stdio()
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.database import SessionLocal
 from app.models import (
     AiPolicy,
+    KnowledgeWebJob,
     Lead,
     LeadAccountLink,
     Message,
@@ -815,6 +816,56 @@ def handle_follow_up(payload: dict) -> dict:
         db.close()
 
 
+def _next_kb_web_job() -> str:
+    """Oldest pending KB web job; reclaim jobs stuck running (worker restart mid-fetch)."""
+    db = SessionLocal()
+    try:
+        cutoff = datetime.utcnow() - timedelta(minutes=10)
+        stuck = (
+            db.query(KnowledgeWebJob)
+            .filter(KnowledgeWebJob.status == "running", KnowledgeWebJob.created_at < cutoff)
+            .all()
+        )
+        if stuck:
+            for row in stuck:
+                row.status = "pending"
+            db.commit()
+        row = (
+            db.query(KnowledgeWebJob.id)
+            .filter(KnowledgeWebJob.status == "pending")
+            .order_by(KnowledgeWebJob.created_at.asc())
+            .first()
+        )
+        return row[0] if row else ""
+    except Exception:  # noqa: BLE001
+        return ""
+    finally:
+        db.close()
+
+
+def handle_kb_web(job_id: str) -> None:
+    from app.services.kb_web import process_web_job
+
+    db = SessionLocal()
+    try:
+        status = process_web_job(db, job_id=job_id)
+        safe_print(f"[worker] kb_web job={job_id} status={status}")
+    except Exception as exc:  # noqa: BLE001
+        safe_print(f"[worker] kb_web job={job_id} error: {exc}")
+        db.rollback()
+        try:
+            job = db.get(KnowledgeWebJob, job_id)
+            if job and job.status not in ("done", "error"):
+                job.status = "error"
+                job.error = str(exc)[:500]
+                job.finished_at = datetime.utcnow()
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    finally:
+        db.close()
+
+
 def main() -> None:
     safe_print("[worker] started")
     while True:
@@ -895,6 +946,11 @@ def main() -> None:
                     safe_print(f"[worker] crm_reconcile failed: {exc}")
                 finally:
                     db.close()
+            continue
+
+        web_id = _next_kb_web_job()
+        if web_id:
+            handle_kb_web(web_id)
             continue
 
         time.sleep(1)

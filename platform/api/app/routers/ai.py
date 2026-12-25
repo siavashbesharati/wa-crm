@@ -5,13 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import AuthContext, get_auth, require_roles
-from app.models import AiPolicy, KnowledgeDoc, Lead, MemberRole, Message, OrgCoachProfile, CoachMessage
+from app.models import AiPolicy, KnowledgeDoc, KnowledgeWebJob, Lead, MemberRole, Message, OrgCoachProfile, CoachMessage
 from app.schemas import (
     AiModelsIn,
     AiPolicyIn,
     AiProviderTestIn,
     AiUserPlaygroundIn,
     KnowledgeIn,
+    KnowledgeWebIn,
     OrgAiCredentialIn,
     SuggestIn,
     SuggestOut,
@@ -643,6 +644,69 @@ def _knowledge_detail(db: Session, *, org_id: str, doc: KnowledgeDoc) -> dict:
         "pinecone_indexed_count": sum(1 for c in chunk_out if c["in_pinecone"]),
         "chunks": chunk_out,
     }
+
+
+@router.get("/knowledge/web/jobs")
+def list_knowledge_web_jobs(
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    jobs = (
+        db.query(KnowledgeWebJob)
+        .filter(KnowledgeWebJob.org_id == auth.org.id)
+        .order_by(KnowledgeWebJob.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    return [
+        {
+            "id": j.id,
+            "url": j.url,
+            "title": j.title,
+            "status": j.status,
+            "error": j.error,
+            "doc_id": j.doc_id,
+            "chars": j.chars,
+            "chunks": j.chunks,
+            "created_at": j.created_at.isoformat() if j.created_at else "",
+            "finished_at": j.finished_at.isoformat() if j.finished_at else "",
+        }
+        for j in jobs
+    ]
+
+
+@router.post("/knowledge/web")
+def enqueue_knowledge_web(
+    body: KnowledgeWebIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    from app.services.kb_web import validate_url
+
+    url = (body.url or "").strip()
+    if len(url) > 800:
+        raise HTTPException(status_code=400, detail="آدرس خیلی طولانی است")
+    try:
+        validate_url(url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    existing = (
+        db.query(KnowledgeWebJob)
+        .filter(
+            KnowledgeWebJob.org_id == auth.org.id,
+            KnowledgeWebJob.url == url,
+            KnowledgeWebJob.status.in_(("pending", "running")),
+        )
+        .first()
+    )
+    if existing:
+        return {"ok": True, "job_id": existing.id, "deduped": True}
+
+    job = KnowledgeWebJob(org_id=auth.org.id, url=url)
+    db.add(job)
+    db.commit()
+    return {"ok": True, "job_id": job.id, "deduped": False}
 
 
 @router.get("/knowledge/{doc_id}")

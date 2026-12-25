@@ -735,6 +735,24 @@ class KnowledgeChunk(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class KnowledgeWebJob(Base):
+    """Queue row for «read this website into the KB»: pending → running → done/error."""
+
+    __tablename__ = "knowledge_web_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    url: Mapped[str] = mapped_column(String(800), default="")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    doc_id: Mapped[str] = mapped_column(String(36), default="")
+    chars: Mapped[int] = mapped_column(Integer, default=0)
+    chunks: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class CrmIndexChunk(Base):
     """Derived CRM text chunks for semantic search (leads / conversations / tasks).
 

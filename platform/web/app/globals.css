@@ -10303,6 +10303,91 @@ a.btn.wizard-btn.secondary:hover {
   color: var(--label-tertiary);
   line-height: 1.5;
 }
+.wiki-web-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.wiki-web-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--label-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.wiki-web-input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.wiki-web-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+.wiki-web-job {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: default;
+  text-align: start;
+}
+.wiki-web-job.done-link {
+  cursor: pointer;
+}
+.wiki-web-job.done-link:hover {
+  border-color: var(--accent-line);
+}
+.wiki-web-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.wiki-web-url {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-web-status {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wiki-web-status.s-error {
+  background: rgba(160, 61, 47, 0.12);
+  color: var(--danger);
+}
+.wiki-web-status.s-done {
+  background: rgba(63, 114, 89, 0.12);
+  color: var(--success);
+}
+.wiki-web-meta {
+  font-size: 11px;
+  color: var(--label-secondary);
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
 .wiki-main { min-width: 0; }
 .wiki-pane {
   display: flex;

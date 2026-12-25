@@ -15,5 +15,7 @@ zibal>=1.0.0
 pinecone>=5.0.0
 pgvector>=0.3.0
 bale-sdk>=0.1.0
+# KB web ingestion: HTML → plain text (app/services/kb_web.py)
+beautifulsoup4>=4.12.0
 # Persian calendar for chat-driven reminders (app/services/jalali.py)
 jdatetime>=5.0.0

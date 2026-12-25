@@ -27,8 +27,37 @@ type DocDetail = {
   chunk_count: number;
 };
 
+type WebJob = {
+  id: string;
+  url: string;
+  title: string;
+  status: "pending" | "running" | "done" | "error";
+  error: string;
+  doc_id: string;
+  chars: number;
+  chunks: number;
+  created_at: string;
+  finished_at: string;
+};
+
 function faNum(n: number) {
   return n.toLocaleString("fa-IR");
+}
+
+function webStatusLabel(s: string) {
+  if (s === "pending") return "در صف";
+  if (s === "running") return "در حال استخراج…";
+  if (s === "done") return "انجام شد";
+  return "خطا";
+}
+
+function shortUrl(u: string) {
+  try {
+    const parsed = new URL(u);
+    return parsed.host + (parsed.pathname === "/" ? "" : parsed.pathname);
+  } catch {
+    return u;
+  }
 }
 
 function formatDate(iso: string) {
@@ -72,6 +101,11 @@ export default function WikiPage() {
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [webOpen, setWebOpen] = useState(false);
+  const [webUrl, setWebUrl] = useState("");
+  const [webJobs, setWebJobs] = useState<WebJob[]>([]);
+  const [webSubmitting, setWebSubmitting] = useState(false);
+  const webPrevStatuses = useRef<Record<string, string>>({});
   const toast = useToast();
   const requestSeq = useRef(0);
 
@@ -106,6 +140,48 @@ export default function WikiPage() {
       setDocs(await api<Doc[]>("/ai/knowledge"));
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا در بارگذاری فهرست", "err");
+    }
+  }
+
+  async function fetchWebJobs() {
+    try {
+      const rows = await api<WebJob[]>("/ai/knowledge/web/jobs");
+      const prev = webPrevStatuses.current;
+      const becameDone = rows.some(
+        (r) => prev[r.id] && prev[r.id] !== "done" && r.status === "done"
+      );
+      webPrevStatuses.current = Object.fromEntries(rows.map((r) => [r.id, r.status]));
+      setWebJobs(rows);
+      if (becameDone) await refreshDocs();
+    } catch {
+      // the job list is best-effort — the doc list errors are surfaced elsewhere
+    }
+  }
+
+  useEffect(() => {
+    if (!webOpen) return;
+    void fetchWebJobs();
+    const t = setInterval(() => void fetchWebJobs(), 3000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webOpen]);
+
+  async function submitWeb() {
+    const url = webUrl.trim();
+    if (!url) return;
+    setWebSubmitting(true);
+    try {
+      await api<{ ok: boolean; job_id: string }>("/ai/knowledge/web", {
+        method: "POST",
+        body: JSON.stringify({ url })
+      });
+      setWebUrl("");
+      toast.push("به صف استخراج اضافه شد", "ok");
+      await fetchWebJobs();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در ثبت آدرس", "err");
+    } finally {
+      setWebSubmitting(false);
     }
   }
 
@@ -208,10 +284,23 @@ export default function WikiPage() {
       search={query}
       onSearch={setQuery}
       actions={
-        <Button onClick={startCreate} aria-label="صفحه جدید">
-          <IconPlus size={13} />
-          <span className="wiki-new-label">صفحه جدید</span>
-        </Button>
+        <>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setWebUrl("");
+              setWebOpen(true);
+            }}
+            aria-label="افزودن از وب"
+          >
+            <IconWiki size={13} />
+            <span className="wiki-new-label">از وب</span>
+          </Button>
+          <Button onClick={startCreate} aria-label="صفحه جدید">
+            <IconPlus size={13} />
+            <span className="wiki-new-label">صفحه جدید</span>
+          </Button>
+        </>
       }
     >
       {loading ? (
@@ -319,6 +408,77 @@ export default function WikiPage() {
           </section>
         </div>
       )}
+
+      <Modal
+        open={webOpen}
+        title="افزودن صفحه از وب"
+        onClose={() => {
+          if (!webSubmitting) setWebOpen(false);
+        }}
+        presentation="auto"
+      >
+        <div className="wiki-web">
+          <div className="wiki-web-form">
+            <input
+              className="wiki-web-input"
+              dir="ltr"
+              type="url"
+              placeholder="https://example.com/about"
+              value={webUrl}
+              onChange={(e) => setWebUrl(e.target.value)}
+              aria-label="آدرس صفحه"
+            />
+            <Button
+              loading={webSubmitting}
+              disabled={!webUrl.trim()}
+              onClick={() => void submitWeb()}
+            >
+              افزودن به صف
+            </Button>
+          </div>
+          <p className="hint">
+            صفحه در پس‌زمینه استخراج، به متن ساده تبدیل و به دانش سازمان اضافه می‌شود. برای
+            سایت‌هایی که کامل با جاوااسکریپت رندر می‌شوند ممکن است متنی استخراج نشود.
+          </p>
+          <div className="wiki-web-jobs">
+            {webJobs.length === 0 ? (
+              <p className="hint">هنوز صفحه‌ای از وب اضافه نشده است.</p>
+            ) : (
+              webJobs.map((j) => (
+                <button
+                  key={j.id}
+                  type="button"
+                  className={`wiki-web-job${j.status === "done" && j.doc_id ? " done-link" : ""}`}
+                  onClick={() => {
+                    if (j.status === "done" && j.doc_id) {
+                      setWebOpen(false);
+                      void openDoc(j.doc_id);
+                    }
+                  }}
+                >
+                  <span className="wiki-web-row">
+                    <span className="wiki-web-url" dir="ltr">
+                      {shortUrl(j.url)}
+                    </span>
+                    <span className={`wiki-web-status s-${j.status}`}>
+                      {webStatusLabel(j.status)}
+                    </span>
+                  </span>
+                  {j.status === "done" ? (
+                    <span className="wiki-web-meta">
+                      {j.title || j.url}
+                      {" · "}
+                      {faNum(j.chunks)} قطعه
+                    </span>
+                  ) : j.status === "error" ? (
+                    <span className="wiki-web-meta">{j.error}</span>
+                  ) : null}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={editorOpen}
