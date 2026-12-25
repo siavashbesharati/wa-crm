@@ -2691,6 +2691,14 @@ a.btn.wizard-btn:hover {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(8px) scale(0.98); }
 }
+@keyframes toast-in-top {
+  from { opacity: 0; transform: translateY(-12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-out-top {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-8px) scale(0.98); }
+}
 
 /* Channel disconnect toast */
 .channel-health-toast {
@@ -7280,12 +7288,14 @@ tr.clickable-row:hover {
   .tabbar-hidden .main {
     padding-bottom: calc(16px + var(--safe-bottom));
   }
-  .app-shell.has-tabbar .toast-stack {
-    bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--keyboard-inset) + 16px);
+  /* Mobile: toasts drop from the top — the keyboard covers bottom-anchored ones */
+  .toast-stack {
+    top: calc(var(--safe-top) + 12px);
+    bottom: auto;
+    flex-direction: column;
   }
-  .app-shell.tabbar-hidden .toast-stack {
-    bottom: calc(16px + var(--safe-bottom) + var(--keyboard-inset));
-  }
+  .toast { animation-name: toast-in-top; }
+  .toast.leaving { animation-name: toast-out-top; }
 
   .form-grid,
   .thread,
