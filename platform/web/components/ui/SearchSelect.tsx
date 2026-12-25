@@ -165,20 +165,37 @@ export function SearchSelect({
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => searchRef.current?.focus(), 10);
+    const reposition = () => {
+      const node = triggerRef.current;
+      if (!node) return;
+      const next = node.getBoundingClientRect();
+      // Dismiss only once the trigger is gone; a popup floating over unrelated content is worse
+      // than one that moves.
+      if (next.bottom < 0 || next.top > window.innerHeight) {
+        close();
+        return;
+      }
+      setRect(next);
+    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       close();
     };
-    const onScroll = () => close();
+    const onScroll = (event: Event) => {
+      // Scrolling the option list is the user reading options, not leaving the control.
+      if (menuRef.current?.contains(event.target as Node)) return;
+      reposition();
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
+    // Mobile keyboards resize the viewport; closing here made every dropdown snap shut on focus.
+    window.addEventListener("resize", reposition);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", reposition);
     };
   }, [open, close]);
 
