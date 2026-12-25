@@ -10,6 +10,7 @@ import makeWASocket, {
   type CacheStore,
   type NativeFlowButton,
   type proto,
+  type ResolvedUsername,
   type WASocket,
   type WAMessage,
   type WAMessageKey,
@@ -70,6 +71,10 @@ export type SessionHandle = {
   assignChat: (jid: string, agentId: string) => Promise<void>;
   /** Clear a chat's business-agent assignment. */
   unassignChat: (jid: string) => Promise<void>;
+  /** Resolve a WhatsApp username (@handle) to the account behind it. */
+  resolveUsername: (username: string, key?: string) => Promise<ResolvedUsername>;
+  /** Look up known usernames for the given jids. */
+  fetchUsernames: (jids: string[]) => Promise<Array<{ id: string; username: string | null }>>;
   /** Ask WhatsApp for presence updates for this chat. */
   subscribePresence: (jid: string) => Promise<void>;
   /** Broadcast our own presence (composing / paused / …). */
@@ -291,6 +296,22 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
     if (!agent?.id) return;
     agentDir.delete(agent.id);
     agentDir.set(agent.id, agent);
+  };
+  // WhatsApp usernames learned from contacts.update / contacts.upsert
+  // (Baileys does not store them — we mirror them onto CRM leads).
+  const handleContactUsername = async (
+    updates: Array<{ id?: string; username?: string }>
+  ) => {
+    for (const u of updates || []) {
+      if (!u?.id || !("username" in u)) continue;
+      const jid = u.id;
+      const uname = typeof u.username === "string" ? u.username.trim() : "";
+      try {
+        await api.reportUsername(accountId, { jid, username: uname || null });
+      } catch (err) {
+        log.debug({ err, accountId, jid }, "username report failed");
+      }
+    }
   };
 
   const createSocket = async () => {
@@ -646,6 +667,11 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         log.debug({ err, accountId }, "agent.update handling failed");
       }
     });
+
+    // WhatsApp usernames arrive in contacts.update / contacts.upsert —
+    // mirror them onto CRM leads (Baileys does not store them itself).
+    sock.ev.on("contacts.update", handleContactUsername);
+    sock.ev.on("contacts.upsert", handleContactUsername);
 
     // A chat's business-agent assignment changed (panel or WhatsApp app) —
     // push it so the API can mirror it onto the lead.
@@ -1051,6 +1077,26 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       if (!sock || !connected) throw new Error("socket not connected");
       await sock.unassignChat(jid);
       log.info({ accountId, jid }, "chat unassigned");
+    },
+    resolveUsername: async (username, key) => {
+      if (!sock || !connected) throw new Error("socket not connected");
+      const u = (username || "").trim();
+      if (!u) throw new Error("username required");
+      const result = await sock.resolveUsername(u, key ? { key } : undefined);
+      log.info(
+        { accountId, username: u, found: !!result, keyRequired: !!result && "keyRequired" in result },
+        "username resolved"
+      );
+      return result;
+    },
+    fetchUsernames: async (jids) => {
+      if (!sock || !connected || !jids.length) return [];
+      try {
+        return await sock.fetchUsernames(...jids);
+      } catch (err) {
+        log.warn({ err, accountId }, "fetchUsernames failed");
+        return [];
+      }
     },
     sendPresence: async (state: string, jid?: string) => {
       await broadcastPresence(state, jid);

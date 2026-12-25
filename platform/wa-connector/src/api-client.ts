@@ -150,6 +150,16 @@ export const api = {
       `/internal/wa/chat-assignment`,
       payload
     ),
+  /** Push a contact's WhatsApp username (null = removed) onto its lead. */
+  reportUsername: (
+    accountId: string,
+    payload: { jid: string; username: string | null }
+  ) =>
+    request<{ ok: boolean; lead_id?: string | null }>(
+      "POST",
+      `/internal/wa/contact-username`,
+      payload
+    ),
   reportPresence: (
     accountId: string,
     payload: { chat_jid: string; state: string; ttl_sec?: number; last_seen?: number }

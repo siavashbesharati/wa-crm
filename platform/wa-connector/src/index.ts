@@ -318,6 +318,75 @@ function startHealthServer() {
       })();
       return;
     }
+    // POST /resolve-username/:accountId  { username, key? } — find an account by @handle
+    if (req.url?.startsWith("/resolve-username/") && req.method === "POST") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const body = await readJsonBody(req);
+          const username = String(body.username || "").trim();
+          const key = String(body.key || "").trim();
+          if (!username) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "username required" }));
+            return;
+          }
+          const result = await session.resolveUsername(username, key || undefined);
+          if (result === null) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, found: false }));
+            return;
+          }
+          if ("keyRequired" in result) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, found: true, key_required: true }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, found: true, lid: result.lid, username: result.username }));
+        } catch (err) {
+          log.warn({ err }, "username resolve failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
+    // GET /usernames/:accountId?jids=a,b,c — known usernames for jids
+    if (req.url?.startsWith("/usernames/") && req.method === "GET") {
+      void (async () => {
+        try {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          const accountId = url.pathname.split("/").filter(Boolean)[1] || "";
+          const session = sessions.get(accountId);
+          if (!session?.connected) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "session not connected" }));
+            return;
+          }
+          const jids = (url.searchParams.get("jids") || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 50);
+          const usernames = await session.fetchUsernames(jids);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, usernames }));
+        } catch (err) {
+          log.warn({ err }, "usernames fetch failed");
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      })();
+      return;
+    }
     if (req.url?.startsWith("/groups/") && req.method === "GET") {
       void (async () => {
         try {

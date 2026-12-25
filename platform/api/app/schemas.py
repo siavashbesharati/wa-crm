@@ -263,6 +263,19 @@ class WaAssignIn(BaseModel):
     agent_id: str = ""
 
 
+class WaContactUsernameIn(BaseModel):
+    """Connector → API: a WhatsApp contact's username changed (None = removed)."""
+    account_id: str
+    jid: str
+    username: str | None = None
+
+
+class WaResolveUsernameIn(BaseModel):
+    """Panel → API: find an account (and lead) by @username."""
+    username: str
+    key: str = ""  # username key when the account protects theirs
+
+
 class HeartbeatIn(BaseModel):
     account_id: str
     device_id: str

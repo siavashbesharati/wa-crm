@@ -32,6 +32,7 @@ from app.schemas import (
     SendMessageIn,
     WaAgentOut,
     WaAssignIn,
+    WaResolveUsernameIn,
 )
 from app.services.bot_commands import BOT_ACK_START, ack_for_command, parse_bot_command
 from app.services.reply_trace import get_trace_events, trace_event
@@ -1663,6 +1664,24 @@ def _connector_assign(account_id: str, jid: str, agent_id: str) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _connector_resolve_username(account_id: str, username: str, key: str = "") -> dict:
+    import httpx
+
+    from app.services.wa_connector_client import wa_connector_base_url
+
+    try:
+        r = httpx.post(
+            f"{wa_connector_base_url()}/resolve-username/{account_id}",
+            json={"username": username, "key": key},
+            timeout=15.0,
+        )
+        if r.status_code >= 400:
+            return {"ok": False, "error": r.text}
+        return r.json() if r.content else {"ok": False, "error": "empty response"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 def _wa_message_for_action(
     message_id: str,
     auth: AuthContext,
@@ -1950,6 +1969,89 @@ def assign_wa_chat(
         "agent_name": agent_name,
         "member_id": member.id if member else "",
         "assignee_id": lead.assignee_id,
+    }
+
+
+@router.post("/wa-resolve")
+def wa_resolve_username(
+    body: WaResolveUsernameIn,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Find (or create) the lead behind a WhatsApp @username."""
+    acc = (
+        db.query(ChannelAccount)
+        .filter(
+            ChannelAccount.org_id == auth.org.id,
+            ChannelAccount.connector_type == "baileys",
+        )
+        .first()
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="اکانت واتساپ یافت نشد")
+    username = (body.username or "").strip().lstrip("@")
+    if not username:
+        raise HTTPException(status_code=400, detail="نام‌کاربری را وارد کنید")
+    result = _connector_resolve_username(acc.id, username, (body.key or "").strip())
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error") or "یافتن نام‌کاربری ناموفق بود")
+    if not result.get("found"):
+        return {"ok": True, "found": False}
+    if result.get("key_required"):
+        return {"ok": True, "found": True, "key_required": True}
+    lid = str(result.get("lid") or "").strip()
+    if not lid:
+        return {"ok": False, "error": "شناسه حساب پاسخ نداشت"}
+    resolved_name = str(result.get("username") or username)
+    link = (
+        db.query(LeadAccountLink)
+        .filter(
+            LeadAccountLink.org_id == auth.org.id,
+            LeadAccountLink.external_chat_id == lid,
+        )
+        .first()
+    )
+    lead = db.get(Lead, link.lead_id) if link else None
+    if not lead:
+        lead = (
+            db.query(Lead)
+            .filter(Lead.org_id == auth.org.id, Lead.wa_lid == lid)
+            .first()
+        )
+    created = False
+    if not lead:
+        lead = Lead(
+            org_id=auth.org.id,
+            name=f"@{resolved_name}",
+            phone="",
+            external_chat_id=lid,
+            wa_lid=lid,
+            source_channel="whatsapp",
+            chat_type="pv",
+        )
+        db.add(lead)
+        db.flush()
+        created = True
+    meta = dict(lead.ai_meta or {})
+    meta["wa_username"] = resolved_name
+    lead.ai_meta = meta
+    db.add(lead)
+    _ensure_account_link(
+        db,
+        org_id=auth.org.id,
+        lead_id=lead.id,
+        account_id=acc.id,
+        chat_name=f"@{resolved_name}",
+        external_chat_id=lid,
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "found": True,
+        "lead_id": lead.id,
+        "created": created,
+        "username": resolved_name,
+        "lid": lid,
     }
 
 

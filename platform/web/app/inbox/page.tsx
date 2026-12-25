@@ -50,6 +50,7 @@ type Thread = {
       confidence?: number;
       escalation?: boolean;
       wa_agent?: { id?: string; name?: string };
+      wa_username?: string;
     };
   };
   accounts: {
@@ -418,6 +419,12 @@ function InboxPageInner() {
   const [waAgents, setWaAgents] = useState<WaAgentRow[]>([]);
   const [waAgentsLoading, setWaAgentsLoading] = useState(false);
   const [waAgentsError, setWaAgentsError] = useState("");
+  // Find-and-chat by WhatsApp @username
+  const [waResolveOpen, setWaResolveOpen] = useState(false);
+  const [waResolveUsername, setWaResolveUsername] = useState("");
+  const [waResolveKey, setWaResolveKey] = useState("");
+  const [waResolveNeedsKey, setWaResolveNeedsKey] = useState(false);
+  const [waResolveError, setWaResolveError] = useState("");
   // Location editor (map pin / request customer's location)
   const [locEditorOpen, setLocEditorOpen] = useState(false);
   const [locMode, setLocMode] = useState<"pin" | "request">("pin");
@@ -1085,6 +1092,69 @@ function InboxPageInner() {
     }
   }
 
+  function threadFromLeadId(leadId: string, fallbackName: string): Thread | null {
+    const existing = threads.find((t) => t.lead.id === leadId);
+    if (existing) return existing;
+    return {
+      lead: {
+        id: leadId,
+        name: fallbackName,
+        phone: "",
+        stage: ""
+      },
+      accounts: [],
+      last_message: null
+    };
+  }
+
+  async function resolveByUsername() {
+    const username = waResolveUsername.trim().replace(/^@/, "");
+    if (!username) {
+      toast.push("نام‌کاربری را وارد کنید", "err");
+      return;
+    }
+    setWaResolveError("");
+    try {
+      const res = await api<{
+        ok: boolean;
+        found: boolean;
+        key_required?: boolean;
+        lead_id?: string;
+        created?: boolean;
+        username?: string;
+        error?: string;
+      }>("/messages/wa-resolve", {
+        method: "POST",
+        body: JSON.stringify({ username, key: waResolveKey.trim() })
+      });
+      if (res.key_required) {
+        setWaResolveNeedsKey(true);
+        setWaResolveError("این حساب با کلید نام‌کاربری محافظت شده — کلید را وارد کنید");
+        return;
+      }
+      if (!res.found) {
+        setWaResolveError("حسابی با این نام‌کاربری پیدا نشد");
+        return;
+      }
+      if (!res.lead_id) {
+        setWaResolveError(res.error || "یافتن گفتگو ناموفق بود");
+        return;
+      }
+      const t = threadFromLeadId(res.lead_id, `@${res.username || username}`);
+      setWaResolveOpen(false);
+      setWaResolveUsername("");
+      setWaResolveKey("");
+      setWaResolveNeedsKey(false);
+      setWaResolveError("");
+      if (t) {
+        await openThread(t);
+        await load({ quiet: true });
+      }
+    } catch (e) {
+      setWaResolveError(e instanceof Error ? e.message : "خطا در یافتن نام‌کاربری");
+    }
+  }
+
   const activeAssigneeName = (() => {
     if (!active) return "";
     const waAgent = active.lead.ai_meta?.wa_agent?.name?.trim();
@@ -1182,6 +1252,18 @@ function InboxPageInner() {
             <div className="chat-list-head chat-list-head-row">
               <h1 className="chat-list-title">گفتگوها</h1>
               <ReminderBell tone="wa" />
+              <button
+                type="button"
+                className="chat-resolve-btn"
+                title="شروع گفتگو با نام‌کاربری واتساپ"
+                aria-label="شروع گفتگو با نام‌کاربری"
+                onClick={() => {
+                  setWaResolveOpen(true);
+                  setWaResolveError("");
+                }}
+              >
+                @
+              </button>
               <input
                 className="chat-list-search"
                 type="search"
@@ -1340,6 +1422,11 @@ function InboxPageInner() {
                         </button>
                       ) : activeAssigneeName ? (
                         <span className="chat-assign-chip assigned">👤 {activeAssigneeName}</span>
+                      ) : null}
+                      {active.lead.ai_meta?.wa_username ? (
+                        <span className="chat-username-chip" dir="ltr">
+                          @{active.lead.ai_meta.wa_username}
+                        </span>
                       ) : null}
                     </div>
                     {activeTags.length > 0 || activeSentiment ? (
@@ -2058,6 +2145,58 @@ function InboxPageInner() {
                           </Button>
                         </div>
                       ) : null}
+                    </div>
+                  </div>
+                ) : null}
+                {waResolveOpen ? (
+                  <div className="chat-catalog-overlay" onClick={() => setWaResolveOpen(false)}>
+                    <div
+                      className="chat-catalog-modal chat-assign-modal"
+                      role="dialog"
+                      aria-label="شروع گفتگو با نام‌کاربری"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="chat-catalog-head">
+                        <strong>گفتگو با نام‌کاربری</strong>
+                        <button
+                          type="button"
+                          className="chat-catalog-close"
+                          aria-label="بستن"
+                          onClick={() => setWaResolveOpen(false)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="chat-resolve-form">
+                        <input
+                          value={waResolveUsername}
+                          onChange={(e) => setWaResolveUsername(e.target.value)}
+                          placeholder="@نام‌کاربری"
+                          maxLength={40}
+                          dir="ltr"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void resolveByUsername();
+                            }
+                          }}
+                        />
+                        {waResolveNeedsKey ? (
+                          <input
+                            value={waResolveKey}
+                            onChange={(e) => setWaResolveKey(e.target.value)}
+                            placeholder="کلید نام‌کاربری (۴ رقم یا ۶ نویسه)"
+                            maxLength={6}
+                            dir="ltr"
+                          />
+                        ) : null}
+                        {waResolveError ? (
+                          <p className="chat-catalog-error">{waResolveError}</p>
+                        ) : null}
+                        <Button type="button" size="sm" onClick={() => void resolveByUsername()}>
+                          یافتن و شروع گفتگو
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 ) : null}

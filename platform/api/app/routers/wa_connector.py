@@ -27,6 +27,7 @@ from app.schemas import (
     WaAuthStateIn,
     WaAuthStateOut,
     WaChatAssignmentIn,
+    WaContactUsernameIn,
     WaPairStateIn,
 )
 from app.services.reply_trace import job_trace_id, trace_event
@@ -583,6 +584,48 @@ def chat_assignment_update(
     db.add(lead)
     db.commit()
     return {"ok": True, "lead_id": lead.id, "assignee_id": lead.assignee_id}
+
+
+@router.post("/contact-username")
+def contact_username_update(
+    body: WaContactUsernameIn,
+    _: None = Depends(require_connector_key),
+    db: Session = Depends(get_db),
+):
+    """Baileys contacts.update username → store on the matching lead's ai_meta."""
+    acc = _baileys_account(db, body.account_id)
+    jid = (body.jid or "").strip()
+    if not jid:
+        return {"ok": False, "reason": "missing_jid"}
+    uname = (body.username or "").strip().lstrip("@")
+    link = (
+        db.query(LeadAccountLink)
+        .filter(
+            LeadAccountLink.org_id == acc.org_id,
+            LeadAccountLink.account_id == acc.id,
+            LeadAccountLink.external_chat_id == jid,
+        )
+        .first()
+    )
+    lead = db.get(Lead, link.lead_id) if link else None
+    if not lead:
+        # Username updates carry the LID; leads store it as wa_lid
+        lead = (
+            db.query(Lead)
+            .filter(Lead.org_id == acc.org_id, Lead.wa_lid == jid)
+            .first()
+        )
+    if not lead:
+        return {"ok": True, "lead_id": None}
+    meta = dict(lead.ai_meta or {})
+    if uname:
+        meta["wa_username"] = uname
+    else:
+        meta.pop("wa_username", None)
+    lead.ai_meta = meta
+    db.add(lead)
+    db.commit()
+    return {"ok": True, "lead_id": lead.id, "username": uname}
 
 
 @router.post("/sessions/{account_id}/presence")
