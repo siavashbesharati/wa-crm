@@ -210,9 +210,18 @@ def send_otp(phone: str, code: str, *, db: Session | None = None) -> None:
                 last_err = e
                 time.sleep(0.6 * attempt)
                 continue
+            # Surface the provider's own reason (e.g. "اعتبار کافی نمیباشد") —
+            # it is the actionable part, so it must reach the user verbatim.
+            provider_msg = ""
+            try:
+                parsed = json.loads(err_body)
+                if isinstance(parsed, dict):
+                    provider_msg = str(parsed.get("message") or "").strip()
+            except json.JSONDecodeError:
+                pass
             raise HTTPException(
                 status_code=502,
-                detail="ارسال پیامک ناموفق بود — بعداً دوباره تلاش کنید",
+                detail=provider_msg or "ارسال پیامک ناموفق بود — بعداً دوباره تلاش کنید",
             ) from e
         except (
             TimeoutError,

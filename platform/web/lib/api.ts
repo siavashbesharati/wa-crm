@@ -341,10 +341,15 @@ export async function api<T = unknown>(
   }
 
   if (!res.ok) {
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      throw new Error("سرور موقتاً در دسترس نیست — API را بررسی کنید و دوباره تلاش کنید");
-    }
     const detail = data.detail || data.message || "خطای سرور";
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      // API-generated 5xx carries a specific Persian detail — show it instead of the generic outage line.
+      throw new Error(
+        typeof detail === "string" && detail !== "خطای سرور"
+          ? detail
+          : "سرور موقتاً در دسترس نیست — API را بررسی کنید و دوباره تلاش کنید"
+      );
+    }
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return data as T;
