@@ -750,6 +750,10 @@ class KnowledgeWebJob(Base):
     file_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     title: Mapped[str] = mapped_column(String(200), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # Auto re-fetch for web sources; the worker re-queues the job when the interval elapses.
+    sync_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=24)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error: Mapped[str] = mapped_column(Text, default="")
     doc_id: Mapped[str] = mapped_column(String(36), default="")
     chars: Mapped[int] = mapped_column(Integer, default=0)

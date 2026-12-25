@@ -208,6 +208,7 @@ def process_import_job(db: Session, *, job_id: str) -> str:
         job.chars = len(page["text"])
         job.chunks = chunk_count
         job.error = ""
+        job.last_synced_at = datetime.utcnow()
         job.finished_at = datetime.utcnow()
         # bytes served their purpose — keep rows light
         job.file_data = None

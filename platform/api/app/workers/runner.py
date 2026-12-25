@@ -816,6 +816,54 @@ def handle_follow_up(payload: dict) -> dict:
         db.close()
 
 
+_SYNC_SCAN_INTERVAL_SEC = 60
+_last_sync_scan = 0.0
+
+
+def _maybe_queue_due_sync() -> None:
+    """Re-queue web import jobs whose auto-sync interval has elapsed.
+
+    The same job row is reused (no history flooding): pending → running → done
+    re-indexes the existing doc, and a sync failure keeps sync_enabled so the
+    next interval retries it.
+    """
+    global _last_sync_scan
+    now_ts = time.time()
+    if now_ts - _last_sync_scan < _SYNC_SCAN_INTERVAL_SEC:
+        return
+    _last_sync_scan = now_ts
+    db = SessionLocal()
+    try:
+        candidates = (
+            db.query(KnowledgeWebJob)
+            .filter(
+                KnowledgeWebJob.kind == "web",
+                KnowledgeWebJob.sync_enabled.is_(True),
+                KnowledgeWebJob.status.in_(("done", "error")),
+            )
+            .limit(100)
+            .all()
+        )
+        now = datetime.utcnow()
+        due = []
+        for job in candidates:
+            base = job.last_synced_at or job.finished_at or job.created_at
+            if base and (now - base).total_seconds() >= max(int(job.interval_hours or 24), 1) * 3600:
+                due.append(job)
+        if not due:
+            return
+        for job in due:
+            job.status = "pending"
+            job.error = ""
+        db.commit()
+        safe_print(f"[worker] kb_import auto-sync requeued {len(due)} job(s)")
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        safe_print(f"[worker] kb_import sync scan error: {exc}")
+    finally:
+        db.close()
+
+
 def _next_kb_web_job() -> str:
     """Oldest pending KB web job; reclaim jobs stuck running (worker restart mid-fetch)."""
     db = SessionLocal()
@@ -948,6 +996,7 @@ def main() -> None:
                     db.close()
             continue
 
+        _maybe_queue_due_sync()
         web_id = _next_kb_web_job()
         if web_id:
             handle_kb_import(web_id)

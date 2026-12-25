@@ -692,6 +692,11 @@ class KnowledgeWebIn(BaseModel):
     url: str
 
 
+class KnowledgeSyncIn(BaseModel):
+    sync_enabled: bool | None = None
+    interval_hours: int | None = None
+
+
 class SuggestIn(BaseModel):
     lead_id: str
     message: str

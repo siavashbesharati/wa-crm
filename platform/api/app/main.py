@@ -651,6 +651,20 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text(f"ALTER TABLE knowledge_web_jobs ADD COLUMN file_data {avatar_type}")
                 )
+            if "sync_enabled" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE knowledge_web_jobs ADD COLUMN sync_enabled BOOLEAN DEFAULT TRUE"
+                    )
+                )
+            if "interval_hours" not in cols:
+                conn.execute(
+                    text("ALTER TABLE knowledge_web_jobs ADD COLUMN interval_hours INTEGER DEFAULT 24")
+                )
+            if "last_synced_at" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE knowledge_web_jobs ADD COLUMN last_synced_at {stamp_type}")
+                )
     _ensure_audit_scope()
 
 

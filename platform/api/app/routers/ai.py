@@ -13,6 +13,7 @@ from app.schemas import (
     AiUserPlaygroundIn,
     KnowledgeIn,
     KnowledgeWebIn,
+    KnowledgeSyncIn,
     OrgAiCredentialIn,
     SuggestIn,
     SuggestOut,
@@ -670,6 +671,9 @@ def list_knowledge_import_jobs(
             "doc_id": j.doc_id,
             "chars": j.chars,
             "chunks": j.chunks,
+            "sync_enabled": bool(j.sync_enabled),
+            "interval_hours": int(j.interval_hours or 24),
+            "last_synced_at": j.last_synced_at.isoformat() if j.last_synced_at else "",
             "created_at": j.created_at.isoformat() if j.created_at else "",
             "finished_at": j.finished_at.isoformat() if j.finished_at else "",
         }
@@ -734,6 +738,55 @@ def upload_knowledge_import_excel(
     db.add(job)
     db.commit()
     return {"ok": True, "job_id": job.id}
+
+
+@router.patch("/knowledge/import/jobs/{job_id}")
+def update_knowledge_import_job(
+    job_id: str,
+    body: KnowledgeSyncIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    job = (
+        db.query(KnowledgeWebJob)
+        .filter(KnowledgeWebJob.id == job_id, KnowledgeWebJob.org_id == auth.org.id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="کار یافت نشد")
+    if job.kind != "web":
+        raise HTTPException(status_code=400, detail="همگام‌سازی فقط برای منبع وب معنی دارد")
+    if body.sync_enabled is not None:
+        job.sync_enabled = bool(body.sync_enabled)
+    if body.interval_hours is not None:
+        if not 1 <= int(body.interval_hours) <= 720:
+            raise HTTPException(status_code=400, detail="فاصله باید بین ۱ تا ۷۲۰ ساعت باشد")
+        job.interval_hours = int(body.interval_hours)
+    db.commit()
+    return {"ok": True, "sync_enabled": bool(job.sync_enabled), "interval_hours": int(job.interval_hours or 24)}
+
+
+@router.post("/knowledge/import/jobs/{job_id}/sync")
+def sync_knowledge_import_job(
+    job_id: str,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    job = (
+        db.query(KnowledgeWebJob)
+        .filter(KnowledgeWebJob.id == job_id, KnowledgeWebJob.org_id == auth.org.id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="کار یافت نشد")
+    if job.kind != "web":
+        raise HTTPException(status_code=400, detail="به‌روزرسانی فقط برای منبع وب معنی دارد")
+    if job.status in ("pending", "running"):
+        return {"ok": True, "already_queued": True}
+    job.status = "pending"
+    job.error = ""
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/knowledge/{doc_id}")

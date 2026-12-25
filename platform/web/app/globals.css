@@ -10395,6 +10395,67 @@ a.btn.wizard-btn.secondary:hover {
   color: var(--label-tertiary);
   line-height: 1.6;
 }
+.wiki-web-sync {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.wiki-web-sync-pill {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--label-tertiary);
+  font-size: 10.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.wiki-web-sync-pill.on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wiki-web-sync-interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--label-tertiary);
+}
+.wiki-web-sync-interval input {
+  width: 44px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--label-primary);
+  font-size: 11px;
+  font-family: inherit;
+  text-align: center;
+}
+.wiki-web-sync-interval input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.wiki-web-sync-now {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.wiki-web-sync-now:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.wiki-web-sync-now:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .wiki-main { min-width: 0; }
 .wiki-pane {
   display: flex;

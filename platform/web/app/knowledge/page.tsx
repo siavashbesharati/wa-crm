@@ -38,6 +38,9 @@ type WebJob = {
   doc_id: string;
   chars: number;
   chunks: number;
+  sync_enabled: boolean;
+  interval_hours: number;
+  last_synced_at: string;
   created_at: string;
   finished_at: string;
 };
@@ -205,6 +208,43 @@ export default function WikiPage() {
     } finally {
       setExcelUploading(false);
       if (excelInputRef.current) excelInputRef.current.value = "";
+    }
+  }
+
+  async function toggleSync(job: WebJob) {
+    const next = !job.sync_enabled;
+    try {
+      await api(`/ai/knowledge/import/jobs/${job.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ sync_enabled: next })
+      });
+      toast.push(next ? "همگام‌سازی خودکار روشن شد" : "همگام‌سازی خودکار خاموش شد", "ok");
+      await fetchWebJobs();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در تغییر تنظیمات", "err");
+    }
+  }
+
+  async function changeInterval(job: WebJob, hours: number) {
+    if (!Number.isFinite(hours) || hours < 1 || hours > 720) return;
+    try {
+      await api(`/ai/knowledge/import/jobs/${job.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ interval_hours: Math.round(hours) })
+      });
+      await fetchWebJobs();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در تغییر فاصله", "err");
+    }
+  }
+
+  async function syncNow(job: WebJob) {
+    try {
+      await api(`/ai/knowledge/import/jobs/${job.id}/sync`, { method: "POST" });
+      toast.push("به‌روزرسانی به صف اضافه شد", "ok");
+      await fetchWebJobs();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا در به‌روزرسانی", "err");
     }
   }
 
@@ -491,19 +531,23 @@ export default function WikiPage() {
               <p className="hint">هنوز منبعی از وب یا اکسل اضافه نشده است.</p>
             ) : (
               webJobs.map((j) => (
-                <button
+                <div
                   key={j.id}
-                  type="button"
                   className={`wiki-web-job${j.status === "done" && j.doc_id ? " done-link" : ""}`}
-                  onClick={() => {
-                    if (j.status === "done" && j.doc_id) {
-                      setWebOpen(false);
-                      void openDoc(j.doc_id);
-                    }
-                  }}
                 >
                   <span className="wiki-web-row">
-                    <span className="wiki-web-url" dir={j.kind === "excel" ? "auto" : "ltr"}>
+                    <span
+                      className="wiki-web-url"
+                      dir={j.kind === "excel" ? "auto" : "ltr"}
+                      role={j.status === "done" && j.doc_id ? "button" : undefined}
+                      tabIndex={j.status === "done" && j.doc_id ? 0 : undefined}
+                      onClick={() => {
+                        if (j.status === "done" && j.doc_id) {
+                          setWebOpen(false);
+                          void openDoc(j.doc_id);
+                        }
+                      }}
+                    >
                       {j.kind === "excel" ? j.filename : shortUrl(j.url)}
                     </span>
                     <span className={`wiki-web-status s-${j.status}`}>
@@ -515,11 +559,49 @@ export default function WikiPage() {
                       {j.title || j.url}
                       {" · "}
                       {faNum(j.chunks)} قطعه
+                      {j.kind === "web" && j.sync_enabled && j.last_synced_at
+                        ? " · آخرین به‌روزرسانی: " + formatDate(j.last_synced_at)
+                        : ""}
                     </span>
                   ) : j.status === "error" ? (
                     <span className="wiki-web-meta">{j.error}</span>
                   ) : null}
-                </button>
+                  {j.kind === "web" ? (
+                    <span className="wiki-web-sync">
+                      <button
+                        type="button"
+                        className={`wiki-web-sync-pill${j.sync_enabled ? " on" : ""}`}
+                        onClick={() => void toggleSync(j)}
+                        title={j.sync_enabled ? "خاموش‌کردن همگام‌سازی خودکار" : "روشن‌کردن همگام‌سازی خودکار"}
+                      >
+                        خودکار
+                      </button>
+                      {j.sync_enabled ? (
+                        <label className="wiki-web-sync-interval">
+                          هر
+                          <input
+                            type="number"
+                            min={1}
+                            max={720}
+                            defaultValue={j.interval_hours}
+                            key={`${j.id}-${j.interval_hours}`}
+                            onBlur={(e) => void changeInterval(j, Number(e.target.value))}
+                          />
+                          ساعت
+                        </label>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="wiki-web-sync-now"
+                        disabled={j.status === "pending" || j.status === "running"}
+                        onClick={() => void syncNow(j)}
+                        title="به‌روزرسانی الان"
+                      >
+                        ⟳
+                      </button>
+                    </span>
+                  ) : null}
+                </div>
               ))
             )}
           </div>
