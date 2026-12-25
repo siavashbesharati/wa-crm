@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import SuperShell from "@/components/SuperShell";
 import { api } from "@/lib/api";
+import { sttErrorLabel } from "@/lib/sttLabels";
 import { Badge, Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { PageLoading } from "@/components/ui/Spinner";
@@ -49,7 +50,31 @@ type SttLedger = {
 };
 type Summary = Record<string, unknown>;
 type Live = { ok?: boolean; reason?: string; usage_summary?: Summary; wallet_summary?: Summary };
-type Data = { report: Report; live: Live; stt: SttLedger; prices: Record<string, number> };
+type McpUsage = {
+  calls?: number;
+  ok_calls?: number;
+  error_calls?: number;
+  tokens?: number;
+  cost_toman?: number;
+  from?: string;
+  to?: string;
+  daily?: { day: string; calls: number; cost_toman: number }[];
+  by_model?: { model: string; vendor?: string; calls: number; tokens: number; cost_toman: number }[];
+  error?: string;
+};
+type Mcp = {
+  ok?: boolean;
+  error?: string;
+  balance?: {
+    scope?: string;
+    spendable_toman?: number;
+    wallet_toman?: number;
+    gift_credit?: { any_model_toman?: number; cheap_models_toman?: number };
+    error?: string;
+  };
+  usage?: McpUsage;
+};
+type Data = { report: Report; live: Live; mcp?: Mcp; stt: SttLedger; prices: Record<string, number> };
 
 const fmt = (value: number, digits = 0) =>
   (Number.isFinite(value) ? value : 0).toLocaleString("fa-IR", {
@@ -199,8 +224,13 @@ export default function SuperUsagePage() {
   }
 
   const r = data?.report;
+  const mcp = data?.mcp;
   const wallet = (data?.live?.wallet_summary || {}) as Summary;
-  const balance = Number(wallet.balance_toman ?? wallet.balance ?? 0);
+  const spendable = Number(
+    mcp?.balance?.spendable_toman ?? wallet.balance_toman ?? wallet.balance ?? 0
+  );
+  const gift = Number(mcp?.balance?.gift_credit?.any_model_toman ?? 0);
+  const usage = mcp?.usage;
   const sttCost = data?.stt?.cost_toman_total || 0;
 
   return (
@@ -260,9 +290,13 @@ export default function SuperUsagePage() {
               }
             />
             <Kpi
-              label="موجودی کیف پول"
-              value={fmt(balance)}
-              sub="تومان — نزد ارائه‌دهنده"
+              label="قابل‌مصرف نزد ارائه‌دهنده"
+              value={fmt(spendable)}
+              sub={
+                mcp?.balance && !mcp.balance.error
+                  ? `اعتبار هدیه ${fmt(gift)} · کیف‌پول ${fmt(Number(mcp.balance.wallet_toman || 0))}`
+                  : "تومان — از کیف‌پول ارائه‌دهنده"
+              }
             />
             <Kpi
               label="هزینهٔ صوت"
@@ -285,11 +319,78 @@ export default function SuperUsagePage() {
           </div>
 
           <div className="dash-grid-2" style={{ display: "grid", gap: 16, gridTemplateColumns: "1fr 1fr" }}>
-            <Card title="تصویر لحظه‌ای از ارائه‌دهنده" flat>
-              <div style={{ display: "grid", gap: 14 }}>
-                <SummaryList title="خلاصهٔ مصرف (زنده از ارائه‌دهنده)" rows={data.live?.usage_summary} />
-                <SummaryList title="خلاصهٔ کیف پول (زنده)" rows={data.live?.wallet_summary} />
-              </div>
+            <Card
+              title="سرجمعِ ارائه‌دهنده (MCP)"
+              flat
+              help="این را خودِ سرویس AI در یک فراخوانی می‌دهد؛ روزها به وقت تهران است و این فراخوانی‌ها هیچ هزینه‌ای ندارند. فراخوانی‌های chat را این صفحه هرگز نمی‌زند."
+            >
+              {usage && !usage.error ? (
+                <div style={{ display: "grid", gap: 12 }}>
+                  <div className="hint" style={{ margin: 0 }}>
+                    {fmt(usage.calls || 0)} فراخوانی · {fmt(usage.tokens || 0)} توکن ·{" "}
+                    {fmt(usage.cost_toman || 0)} تومان
+                    {usage.error_calls ? ` · ${fmt(usage.error_calls)} ناموفق` : ""}
+                  </div>
+                  {(usage.by_model || []).length ? (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>مدل</th>
+                          <th>فراخوانی</th>
+                          <th>توکن</th>
+                          <th>هزینه</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(usage.by_model || []).map((m) => (
+                          <tr key={m.model}>
+                            <td dir="ltr">
+                              {m.model}
+                              {m.vendor ? (
+                                <span className="hint"> · {m.vendor}</span>
+                              ) : null}
+                            </td>
+                            <td>{fmt(m.calls)}</td>
+                            <td>{fmt(m.tokens || 0)}</td>
+                            <td>{fmt(m.cost_toman || 0)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : null}
+                  {(usage.daily || []).length ? (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>روز (تهران)</th>
+                          <th>فراخوانی</th>
+                          <th>هزینه</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(usage.daily || [])
+                          .slice(-10)
+                          .reverse()
+                          .map((d) => (
+                            <tr key={d.day}>
+                              <td>{d.day}</td>
+                              <td>{fmt(d.calls)}</td>
+                              <td>{fmt(d.cost_toman || 0)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  ) : null}
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: 14 }}>
+                  <p className="hint" style={{ margin: 0 }}>
+                    {mcp?.error || usage?.error || "سرجمع از MCP نخوانده شد — اعداد REST پایین‌تر."}
+                  </p>
+                  <SummaryList title="خلاصهٔ مصرف (REST)" rows={data.live?.usage_summary} />
+                  <SummaryList title="خلاصهٔ کیف پول (REST)" rows={data.live?.wallet_summary} />
+                </div>
+              )}
             </Card>
             <Card title="روند روزانه" flat>
               {(r.daily || []).length ? (
@@ -395,7 +496,7 @@ export default function SuperUsagePage() {
                       <td dir="ltr">{row.model}</td>
                       <td>{fmt(row.seconds, 1)}</td>
                       <td>{fmt(row.cost_toman, 2)}</td>
-                      <td>{row.success ? "متن نوشته شد" : row.error || "خطا"}</td>
+                      <td>{row.success ? "متن نوشته شد" : sttErrorLabel(row.error)}</td>
                     </tr>
                   ))}
                 </tbody>

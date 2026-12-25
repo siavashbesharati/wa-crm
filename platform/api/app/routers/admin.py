@@ -904,7 +904,7 @@ async def post_stt_test(
         cost_toman=out["cost_toman"],
         duration_ms=out["duration_ms"],
         success=bool(out["text"]),
-        error="" if out["text"] else "empty_transcript",
+        error="" if out["text"] else str(out.get("rejected") or "empty_transcript"),
     )
     audit.record(
         db,
@@ -922,7 +922,7 @@ def get_ai_usage(
     db: Session = Depends(get_db),
     _auth: SuperAuthContext = Depends(get_super_auth),
 ):
-    from app.services import provider_usage, stt as stt_service
+    from app.services import provider_mcp, provider_usage, stt as stt_service
 
     platform = _get_ai_defaults(db)
     cfg = stt_service.settings_for(platform)
@@ -930,6 +930,10 @@ def get_ai_usage(
         "report": provider_usage.report(db, days=days),
         "live": provider_usage.live_totals(
             api_key=platform.get("api_key") or "", base_url=platform.get("base_url") or ""
+        ),
+        # The provider's own roll-up: gift credit included, one unmetered call.
+        "mcp": provider_mcp.account_summary(
+            platform.get("api_key") or "", platform.get("base_url") or "", days=days
         ),
         "stt": _stt_ledger(db, limit=12),
         "prices": cfg.get("prices") or {},
