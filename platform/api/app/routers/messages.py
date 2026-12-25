@@ -2153,10 +2153,11 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
         .all()
     )
     from app.services.bale_identity import heal_bale_lead, heal_bale_link
-
-    out = []
-    healed = False
     from app.services.lead_identity import heal_lead_row_external_id, sync_lead_contact_channels
+    from app.services.thread_routing import ThreadRoute, build_routes
+
+    healed = False
+    gathered: list[tuple] = []
 
     for lead in leads:
         if heal_bale_lead(lead):
@@ -2184,10 +2185,26 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
                 if heal_bale_link(row, bale_ext):
                     db.add(row)
                     healed = True
+        gathered.append((lead, last, links))
+    if healed:
+        db.commit()
+
+    # Routing comes from the messages themselves, so it is read after the heals land.
+    routes = build_routes(db, auth.org.id, [lead.id for lead, _, _ in gathered])
+
+    out = []
+    for lead, last, links in gathered:
         ai_meta = dict(getattr(lead, "ai_meta", None) or {})
         contact_channels = list(ai_meta.get("contact_channels") or [])
         if not contact_channels and lead.source_channel:
             contact_channels = [lead.source_channel]
+        route = routes.get(lead.id) or ThreadRoute()
+        link_by_account = {link.account_id: link for link, _acc in links}
+
+        def _link_field(account_id, name, fallback):
+            link = link_by_account.get(account_id)
+            return getattr(link, name) if link is not None else fallback
+
         out.append(
             {
                 "lead": {
@@ -2209,23 +2226,29 @@ def threads(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
                 },
                 "accounts": [
                     {
-                        "account_id": link.account_id,
-                        "chat_name": link.chat_name,
-                        "external_chat_id": link.external_chat_id,
-                        "channel": (
-                            acc.channel.value
-                            if isinstance(acc.channel, ChannelType)
-                            else str(acc.channel or "")
+                        "account_id": acc.account_id,
+                        "chat_name": _link_field(acc.account_id, "chat_name", ""),
+                        "external_chat_id": _link_field(
+                            acc.account_id, "external_chat_id", None
                         ),
-                        "account_label": (acc.label or "").strip(),
+                        "channel": acc.channel,
+                        "account_label": acc.account_label,
+                        "linked": acc.linked,
+                        "message_count": acc.message_count,
+                        "last_at": acc.last_at.isoformat() if acc.last_at else "",
+                        "inbound_last_at": (
+                            acc.inbound_last_at.isoformat() if acc.inbound_last_at else ""
+                        ),
                     }
-                    for link, acc in links
+                    for acc in route.accounts
                 ],
+                "reply_account_id": route.reply_account_id,
+                "reply_channel": (route.reply.channel if route.reply else ""),
+                "reply_account_label": (route.reply.account_label if route.reply else ""),
+                "reply_reason": route.reply_reason,
                 "last_message": _to_out(last) if last else None,
             }
         )
-    if healed:
-        db.commit()
 
     showcase_ids = {
         row[0]
@@ -2259,32 +2282,51 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
     if body.sender_type == "ai" and not limits["ai_auto_send"]:
         raise HTTPException(status_code=402, detail="پلن شما ارسال خودکار AI ندارد")
 
+    from app.services.thread_routing import resolve_reply_account
+    from app.services.wa_jid import channel_type_label, resolve_target_jid
+
+    lead = None
+    if body.lead_id:
+        lead = db.query(Lead).filter(Lead.id == body.lead_id, Lead.org_id == auth.org.id).first()
+
+    account_id = body.account_id or ""
+    if lead is not None:
+        # The panel may send a stale pick; the conversation decides the line it is answered on.
+        account_id, _route = resolve_reply_account(db, auth.org.id, lead.id, account_id)
+        if not account_id:
+            raise HTTPException(
+                status_code=400,
+                detail="این گفتگو هنوز روی هیچ خطی در دسترس نیست؛ ابتدا پیامی از مشتری دریافت شود",
+            )
+
     acc = (
         db.query(ChannelAccount)
-        .filter(ChannelAccount.id == body.account_id, ChannelAccount.org_id == auth.org.id)
+        .filter(ChannelAccount.id == account_id, ChannelAccount.org_id == auth.org.id)
         .first()
     )
     if not acc:
         raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
 
-    from app.services.wa_jid import channel_type_label, resolve_target_jid
-
     link = None
-    lead = None
-    if body.lead_id:
-        lead = db.query(Lead).filter(Lead.id == body.lead_id, Lead.org_id == auth.org.id).first()
-        if lead:
-            link = (
-                db.query(LeadAccountLink)
-                .filter(
-                    LeadAccountLink.org_id == auth.org.id,
-                    LeadAccountLink.lead_id == lead.id,
-                    LeadAccountLink.account_id == body.account_id,
-                )
-                .first()
+    if lead is not None:
+        link = (
+            db.query(LeadAccountLink)
+            .filter(
+                LeadAccountLink.org_id == auth.org.id,
+                LeadAccountLink.lead_id == lead.id,
+                LeadAccountLink.account_id == account_id,
             )
+            .first()
+        )
 
     target_jid = resolve_target_jid(lead, link, account_channel=channel_type_label(acc))
+    if lead is not None and not target_jid:
+        # resolve_target_jid only returns an address shaped for this channel, so empty means
+        # this lead genuinely has no reachable id on the line we were about to send from.
+        raise HTTPException(
+            status_code=400,
+            detail=f"این مخاطب روی «{channel_type_label(acc)}» آدرس قابل‌ارسال ندارد",
+        )
     media_type, media_url, media_name = _sanitize_media_outbound(acc, body)
     buttons_json = _sanitize_buttons_outbound(acc, body)
     product_json = ""
@@ -2315,7 +2357,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         message_delivery = "scheduled"
     job = OutboundJob(
         org_id=auth.org.id,
-        account_id=body.account_id,
+        account_id=account_id,
         lead_id=body.lead_id,
         target_name=body.target_name,
         target_jid=target_jid,
@@ -2339,7 +2381,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         db.add(
             Message(
                 org_id=auth.org.id,
-                account_id=body.account_id,
+                account_id=account_id,
                 lead_id=body.lead_id,
                 direction=MessageDirection.outbound,
                 sender_type=SenderType(body.sender_type),
@@ -2358,7 +2400,7 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
         from app.services.sse_hub import publish_job_ready
 
         publish_job_ready(
-            body.account_id, job_id=job.id, reason="manual_send", org_id=auth.org.id
+            account_id, job_id=job.id, reason="manual_send", org_id=auth.org.id
         )
     except Exception:  # noqa: BLE001
         pass

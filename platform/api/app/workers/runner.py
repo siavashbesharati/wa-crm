@@ -243,7 +243,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 trace_id,
                 "auto_reply_skip",
                 reason="stage_not_allowed",
-                stage=lead.stage,
+                lead_stage=lead.stage,
             )
             safe_print(
                 f"[worker] auto_reply skip: stage={lead.stage!r} "
@@ -387,14 +387,12 @@ def handle_auto_reply(payload: dict) -> dict:
             .first()
         )
         if not link:
-            link = (
-                db.query(LeadAccountLink)
-                .filter(LeadAccountLink.org_id == org.id, LeadAccountLink.lead_id == lead.id)
-                .first()
-            )
-        if not link:
+            # A link on another account belongs to another channel; handing its id to this
+            # line would deliver the reply to whoever holds that address there.
+            trace_event(trace_id, "auto_reply_no_link", account_id=msg.account_id)
+        if not msg.account_id:
             trace_event(trace_id, "auto_reply_skip", reason="no_account_link")
-            safe_print(f"[worker] auto_reply skip: no LeadAccountLink lead={lead.id}")
+            safe_print(f"[worker] auto_reply skip: no account on message lead={lead.id}")
             return _auto_reply_result("skipped", "no_account_link")
 
         # Do NOT mutate lead_account_links here — filling external_chat_id can hit
@@ -697,14 +695,21 @@ def handle_campaign_send(payload: dict) -> dict:
                 .first()
             )
             if not link:
-                link = (
-                    db.query(LeadAccountLink)
-                    .filter(
-                        LeadAccountLink.org_id == org_id,
-                        LeadAccountLink.lead_id == lead.id,
+                # The campaign line never carried this conversation. Reach the buyer on the
+                # line they actually use instead of borrowing an id from another channel.
+                from app.services.thread_routing import route_for_lead
+
+                routed = route_for_lead(db, org_id, lead.id).reply
+                if routed is not None and routed.linked:
+                    link = (
+                        db.query(LeadAccountLink)
+                        .filter(
+                            LeadAccountLink.org_id == org_id,
+                            LeadAccountLink.lead_id == lead.id,
+                            LeadAccountLink.account_id == routed.account_id,
+                        )
+                        .first()
                     )
-                    .first()
-                )
             account_id = (link.account_id if link else None) or acc.id
             job_acc = db.get(ChannelAccount, account_id)
             target = resolve_outbound_target(lead, link)

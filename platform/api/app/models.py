@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.services.crm_taxonomy import AUTO_REPLY_STAGES
 
 
 def uid() -> str:
@@ -802,7 +803,7 @@ class AiPolicy(Base):
     group_keywords: Mapped[list] = mapped_column(JSON, default=list)
     min_confidence: Mapped[float] = mapped_column(Float, default=0.45)
     allowed_stages: Mapped[list] = mapped_column(
-        JSON, default=lambda: ["جدید", "پیگیری", "پیشنهاد"]
+        JSON, default=lambda: list(AUTO_REPLY_STAGES)
     )
     business_hours_only: Mapped[bool] = mapped_column(Boolean, default=False)
     hours_start: Mapped[str] = mapped_column(String(8), default="09:00")

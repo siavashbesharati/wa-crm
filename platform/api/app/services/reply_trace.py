@@ -27,7 +27,8 @@ def _prune_traces() -> None:
         _traces.pop(key, None)
 
 
-def trace_event(trace_id: str | None, stage: str, **fields: object) -> None:
+def trace_event(trace_id: str | None, stage: str, /, **fields: object) -> None:
+    """Head is positional-only so a ``stage=`` field can't out-shout the stage argument."""
     tid = (trace_id or "").strip()
     now = time.time()
     elapsed_ms = 0

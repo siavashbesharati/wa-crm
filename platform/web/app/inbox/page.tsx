@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
@@ -16,12 +16,13 @@ import {
   leadPhone,
   leadContactChannels,
   tagLabel,
+  CHANNEL_LABELS,
   SENTIMENT_LABELS_FA,
   type CrmTask,
   type Lead,
   type Member
 } from "@/components/crm/shared";
-import { ChannelBadge } from "@/components/channels/brand";
+import { ChannelBadge, ChannelBrand } from "@/components/channels/brand";
 import { LeadModal } from "@/components/crm/LeadModal";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
@@ -29,6 +30,18 @@ import { api } from "@/lib/api";
 import { linkifyMessageText } from "@/lib/linkify";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
+
+type ThreadAccount = {
+  account_id: string;
+  chat_name: string;
+  external_chat_id?: string | null;
+  channel?: string;
+  account_label?: string;
+  linked?: boolean;
+  message_count?: number;
+  last_at?: string;
+  inbound_last_at?: string;
+};
 
 type Thread = {
   lead: {
@@ -53,13 +66,11 @@ type Thread = {
       wa_username?: string;
     };
   };
-  accounts: {
-    account_id: string;
-    chat_name: string;
-    external_chat_id?: string | null;
-    channel?: string;
-    account_label?: string;
-  }[];
+  accounts: ThreadAccount[];
+  reply_account_id?: string;
+  reply_channel?: string;
+  reply_account_label?: string;
+  reply_reason?: string;
   last_message: {
     body: string;
     direction: string;
@@ -160,16 +171,41 @@ type SuggestDraft = {
   sources: string[];
 };
 
+/** The line the conversation is currently on: the account the buyer last used. */
+function replyLine(t: Thread): ThreadAccount | null {
+  const id = t.reply_account_id || "";
+  return (t.accounts || []).find((a) => a.account_id === id) || null;
+}
+
+/**
+ * Channels in the order the traffic says they matter. Lead metadata is the fallback, not
+ * the authority — it remembers where a person arrived, not where they are talking now.
+ */
 function threadChannels(t: Thread): string[] {
-  const fromLead = leadContactChannels(threadLead(t));
-  if (fromLead.length) return fromLead;
-  return (t.accounts || [])
+  const fromLines = (t.accounts || [])
     .map((a) => (a.channel || "").trim().toLowerCase())
     .filter(Boolean);
+  if (fromLines.length) return [...new Set(fromLines)];
+  return leadContactChannels(threadLead(t));
 }
 
 function channelOf(t: Thread) {
-  return threadChannels(t)[0] || "";
+  return (
+    (replyLine(t)?.channel || "").toLowerCase() ||
+    (t.reply_channel || "").toLowerCase() ||
+    threadChannels(t)[0] ||
+    ""
+  );
+}
+
+/** Every line this thread could leave from, active one first. */
+function threadLines(t: Thread): ThreadAccount[] {
+  return (t.accounts || []).filter((a) => (a.channel || "").trim());
+}
+
+function lineOf(accounts: ThreadAccount[], accountId?: string | null): ThreadAccount | null {
+  if (!accountId) return null;
+  return accounts.find((a) => a.account_id === accountId) || null;
 }
 
 /** Extract coords from a Google Maps link or a "lat,lng" pair. */
@@ -207,13 +243,28 @@ function formatProductPrice(p: Pick<CatalogProduct, "price" | "currency">) {
   return p.currency ? `${s} ${p.currency}` : s;
 }
 
-function pickAccountId(t: Thread, msgs?: Message[]): string | null {  const accounts = t.accounts || [];
-  if (!accounts.length) return null;
-  const fromMsg = [...(msgs || [])].reverse().find((m) => m.account_id)?.account_id;
-  if (fromMsg && accounts.some((a) => a.account_id === fromMsg)) return fromMsg;
-  const fromLast = t.last_message?.account_id;
-  if (fromLast && accounts.some((a) => a.account_id === fromLast)) return fromLast;
-  return accounts[0].account_id;
+/**
+ * Reply on the line the customer used. There is deliberately no "first account" fallback:
+ * that is what sent WhatsApp conversations out over Bale.
+ */
+function pickAccountId(t: Thread, msgs?: Message[]): string | null {
+  const lines = t.accounts || [];
+  const onLine = (id?: string | null) =>
+    id && lines.some((a) => a.account_id === id) ? id : null;
+  // /messages/inbox is newest-first — reversing it would pick the *oldest* inbound.
+  const newestFirst = msgs || [];
+  const inbound = newestFirst.find(
+    (m) => m.direction === "inbound" && m.account_id
+  )?.account_id;
+  const spoke = newestFirst.find((m) => m.account_id)?.account_id;
+  return (
+    onLine(inbound) ||
+    onLine(t.reply_account_id) ||
+    onLine(spoke) ||
+    inbound ||
+    t.reply_account_id ||
+    null
+  );
 }
 
 function formatTime(iso?: string) {
@@ -456,6 +507,7 @@ function InboxPageInner() {
   const suppressNextRowClick = useRef(false);
   const lastTypingSent = useRef(0);
   const openedFromQuery = useRef(false);
+  const linePinned = useRef(false);
 
   async function load(opts?: { quiet?: boolean }) {
     if (!opts?.quiet) setLoading(true);
@@ -550,7 +602,6 @@ function InboxPageInner() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return threads.filter((t) => {
-      const ch = channelOf(t);
       if (channelFilter !== "all" && !threadChannels(t).includes(channelFilter)) return false;
       if (!needle) return true;
       return (
@@ -565,8 +616,24 @@ function InboxPageInner() {
   }, [threads, q, channelFilter]);
 
   const chronological = useMemo(() => [...messages].reverse(), [messages]);
-  // Media + interactive buttons ship over the WhatsApp connector only
-  const isWaThread = !!active && channelOf(active) === "whatsapp";
+  const sendLine = useMemo(
+    () => (active ? lineOf(active.accounts || [], activeAccountId) : null),
+    [active, activeAccountId]
+  );
+  // Media + interactive buttons ship over the WhatsApp connector only, and which connector
+  // carries the message is the chosen reply line — not whatever the lead row says.
+  const sendChannel = (
+    (sendLine?.channel || (active ? channelOf(active) : "") || "")
+  ).toLowerCase();
+  const isWaThread = !!active && sendChannel === "whatsapp";
+  const multiChannel = !!active && threadChannels(active).length > 1;
+  const offRoute =
+    !!active && !!activeAccountId && !!active.reply_account_id &&
+    activeAccountId !== active.reply_account_id;
+  const channelOfMessage = useCallback(
+    (accountId?: string) => (active ? (lineOf(active.accounts || [], accountId)?.channel || "") : ""),
+    [active]
+  );
 
   useEffect(() => {
     const el = scroller.current;
@@ -576,6 +643,7 @@ function InboxPageInner() {
 
   async function openThread(t: Thread, opts?: { quiet?: boolean }) {
     setActive(t);
+    linePinned.current = false;
     setDraft(null);
     setActionBarFor(null);
     setSelectedProduct(null);
@@ -700,6 +768,7 @@ function InboxPageInner() {
     if (!active?.lead.id) return;
     let cancelled = false;
     const leadId = active.lead.id;
+    const thread = active;
     const tick = async () => {
       try {
         const [msgs, presence] = await Promise.all([
@@ -724,6 +793,11 @@ function InboxPageInner() {
           }
           return msgs;
         });
+        // The buyer may have moved to another line while this thread stayed open.
+        if (!linePinned.current) {
+          const next = pickAccountId(thread, msgs);
+          if (next) setActiveAccountId((cur) => (cur === next ? cur : next));
+        }
         const isTyping = !!presence.typing;
         setTyping(isTyping);
         setTypingKind(
@@ -746,11 +820,22 @@ function InboxPageInner() {
     };
   }, [active?.lead.id]);
 
+  function switchLine(accountId: string) {
+    if (!active || !accountId) return;
+    linePinned.current = true;
+    setActiveAccountId(accountId);
+    const leadId = active.lead.id;
+    void api("/messages/presence/subscribe", {
+      method: "POST",
+      body: JSON.stringify({ lead_id: leadId, account_id: accountId })
+    }).catch(() => undefined);
+  }
+
   async function send() {
     if (!active) return;
     if (!text.trim() && !attachment && !selectedProduct && !pollDraft && !locationDraft) return;
     if (!activeAccountId) {
-      toast.push("اکانت کانال برای این گفتگو موجود نیست", "err");
+      toast.push("این گفتگو روی هیچ خطی آدرس ندارد", "err");
       return;
     }
     const kinds = [
@@ -1343,11 +1428,18 @@ function InboxPageInner() {
                             {t.last_message?.body || "بدون پیام"}
                           </span>
                           <span className="chat-row-channels">
-                            {(threadChannels(t).length ? threadChannels(t) : ch ? [ch] : []).map(
-                              (c) => (
-                                <ChannelBadge key={c} channel={c} />
-                              )
-                            )}
+                            {ch ? <ChannelBadge channel={ch} /> : null}
+                            {threadChannels(t)
+                              .filter((c) => c !== ch)
+                              .map((c) => (
+                                <span
+                                  key={c}
+                                  className="chat-row-channel-ghost"
+                                  title={`خط پشتیبان: ${CHANNEL_LABELS[c] || c}`}
+                                >
+                                  <ChannelBrand channel={c} size="xs" />
+                                </span>
+                              ))}
                           </span>
                         </span>
                       </span>
@@ -1387,9 +1479,40 @@ function InboxPageInner() {
                     </Link>
                     <div className="chat-head-sub">
                       <span className="chat-head-channels">
-                        {threadChannels(active).map((c) => (
-                          <ChannelBadge key={c} channel={c} />
-                        ))}
+                        {(() => {
+                          const home = channelOf(active);
+                          return (
+                            <>
+                              {home ? (
+                                <span
+                                  className={`ch-line ${home}`}
+                                  title={
+                                    active.reply_reason === "last_inbound"
+                                      ? "آخرین پیام مشتری روی این خط آمده"
+                                      : "خط پیش‌فرض این گفتگو"
+                                  }
+                                >
+                                  <ChannelBrand channel={home} size="xs" />
+                                  <span>{CHANNEL_LABELS[home] || home}</span>
+                                  {active.reply_account_label ? (
+                                    <em dir="auto">{active.reply_account_label}</em>
+                                  ) : null}
+                                </span>
+                              ) : null}
+                              {threadChannels(active)
+                                .filter((c) => c !== home)
+                                .map((c) => (
+                                  <span
+                                    key={c}
+                                    className="chat-row-channel-ghost"
+                                    title={`خط دیگر این مخاطب: ${CHANNEL_LABELS[c] || c}`}
+                                  >
+                                    <ChannelBrand channel={c} size="xs" />
+                                  </span>
+                                ))}
+                            </>
+                          );
+                        })()}
                       </span>
                       {leadPhone(threadLead(active)) ? (
                         <span dir="ltr">{leadPhone(threadLead(active))}</span>
@@ -1568,6 +1691,24 @@ function InboxPageInner() {
                                 )}
                                 <span className="bubble-meta-sep">·</span>
                                 {formatTime(m.created_at)}
+                                {multiChannel ? (
+                                  <>
+                                    <span className="bubble-meta-sep">·</span>
+                                    <span
+                                      className={`bubble-chan ${channelOfMessage(m.account_id) || "unknown"}`}
+                                      title={
+                                        CHANNEL_LABELS[channelOfMessage(m.account_id)] ||
+                                        "خط نامشخص"
+                                      }
+                                    >
+                                      <i
+                                        className={`bubble-chan-dot ${channelOfMessage(m.account_id) || "unknown"}`}
+                                        aria-hidden
+                                      />
+                                      {CHANNEL_LABELS[channelOfMessage(m.account_id)] || "—"}
+                                    </span>
+                                  </>
+                                ) : null}
                                 {outbound ? (
                                   <>
                                     <span className="bubble-meta-sep">·</span>
@@ -1643,6 +1784,45 @@ function InboxPageInner() {
                     void send();
                   }}
                 >
+                  <div className="chat-route-bar">
+                    <span className="chat-route-label">پاسخ از طریق</span>
+                    {threadLines(active).length > 1 ? (
+                      <select
+                        className={`chat-route-select ${sendChannel}`}
+                        value={activeAccountId || ""}
+                        onChange={(e) => switchLine(e.target.value)}
+                        aria-label="انتخاب خط ارسال"
+                      >
+                        {threadLines(active).map((a) => {
+                          const c = (a.channel || "").toLowerCase();
+                          return (
+                            <option key={a.account_id} value={a.account_id}>
+                              {CHANNEL_LABELS[c] || c}
+                              {a.account_label ? ` · ${a.account_label}` : ""}
+                              {a.account_id === active.reply_account_id ? " (خط گفتگو)" : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    ) : sendLine ? (
+                      <span className={`ch-line ${sendChannel}`}>
+                        <ChannelBrand channel={sendChannel} size="xs" />
+                        <span>{CHANNEL_LABELS[sendChannel] || sendChannel}</span>
+                        {sendLine.account_label ? <em dir="auto">{sendLine.account_label}</em> : null}
+                      </span>
+                    ) : (
+                      <span className="chat-route-none">خطی برای پاسخ موجود نیست</span>
+                    )}
+                    {offRoute ? (
+                      <span
+                        className="chat-route-warn"
+                        title="پیام روی خطی می‌رود که مشتری آخرین بار آن را استفاده نکرده"
+                      >
+                        خارج از خط گفتگو
+                      </span>
+                    ) : null}
+                  </div>
+
                   {attachment ||
                   buttons.length ||
                   selectedProduct ||

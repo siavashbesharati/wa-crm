@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.services.crm_taxonomy import AUTO_REPLY_STAGES
+
 
 def _coerce_exact_date(value: Any) -> Any:
     """Accept ``YYYY-MM-DD`` or an ISO datetime and keep only the date part.
@@ -656,7 +658,8 @@ class LocationOutboundIn(BaseModel):
 
 
 class SendMessageIn(BaseModel):
-    account_id: str
+    # empty = route it from the conversation; a wrong explicit line is dropped, not obeyed
+    account_id: str = ""
     lead_id: str | None = None
     target_name: str
     body: str
@@ -715,7 +718,7 @@ class AiPolicyIn(BaseModel):
     group_reply_mode: str = "off"
     group_keywords: list[str] = Field(default_factory=list)
     min_confidence: float = 0.45
-    allowed_stages: list[str] = Field(default_factory=lambda: ["جدید", "پیگیری", "پیشنهاد"])
+    allowed_stages: list[str] = Field(default_factory=lambda: list(AUTO_REPLY_STAGES))
     business_hours_only: bool = False
     hours_start: str = "09:00"
     hours_end: str = "18:00"

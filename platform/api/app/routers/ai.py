@@ -1017,6 +1017,12 @@ def run_auto_reply_for_lead(
     if not is_fallback and not meets_min_confidence(policy, conf):
         return {"sent": False, "reason": "below_min_confidence", "confidence": result.get("confidence")}
 
+    from app.services.thread_routing import resolve_reply_account
+
+    account_id, _route = resolve_reply_account(db, auth.org.id, lead_id, account_id)
+    if not account_id:
+        return {"sent": False, "reason": "no_reply_line"}
+
     from app.models import LeadAccountLink, MessageDirection, OutboundJob, OutboundStatus, SenderType
     from app.services.queue import enqueue as enqueue_job
     from app.workers.runner import _outbound_target

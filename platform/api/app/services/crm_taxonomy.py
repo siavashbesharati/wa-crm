@@ -5,6 +5,8 @@ from __future__ import annotations
 # Funnel stages used across the CRM (keep in sync with leads router / web STAGES).
 FUNNEL_STAGES = ("جدید", "پیگیری", "پیشنهاد", "خرید", "بسته")
 TERMINAL_STAGES = frozenset({"بسته", "از دست رفته"})
+# «خرید» belongs here: a buyer asking a question is the last person to leave on read.
+AUTO_REPLY_STAGES = ["جدید", "پیگیری", "پیشنهاد", "خرید"]
 
 TAG_LABELS_FA: dict[str, str] = {
     "new_lead": "لید جدید",

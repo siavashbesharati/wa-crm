@@ -29,6 +29,7 @@ from app.models import (
     Organization,
     Payment,
 )
+from app.services.crm_taxonomy import AUTO_REPLY_STAGES
 from app.plans import (
     BUNDLE_PRODUCT,
     MEMBERSHIP_PRODUCT,
@@ -1099,7 +1100,7 @@ def persist(
             db.add(policy)
         policy.auto_send_enabled = bool(value)
         if not policy.allowed_stages:
-            policy.allowed_stages = ["جدید", "پیگیری", "پیشنهاد"]
+            policy.allowed_stages = list(AUTO_REPLY_STAGES)
         db.add(policy)
     elif sid == "kb_faq":
         ingest_knowledge(
