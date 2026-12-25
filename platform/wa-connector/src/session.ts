@@ -152,6 +152,9 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
   const composingStartedAt = new Map<string, number>();
   // Bumped on stop — invalidates startComposing registrations still in flight
   const composingGen = new Map<string, number>();
+  // pn → lid alias per chat: WhatsApp displays presence only when addressed to
+  // the LID the chat actually uses, but send/stop paths know only the PN form
+  const composingAlias = new Map<string, string>();
   const COMPOSING_REFRESH_MS = 3500;
   const COMPOSING_MAX_MS = 90_000;
 
@@ -184,6 +187,22 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         st as "available" | "unavailable" | "composing" | "recording" | "paused",
         jid || undefined
       );
+      // Panel manual typing is addressed by the PN jid, but WhatsApp only
+      // displays presence for the chat's LID — mirror to the alias.
+      if (jid) {
+        const alias = composingAlias.get(jid);
+        if (alias && alias !== jid) {
+          try {
+            await ensurePresenceSub(alias);
+            await sock.sendPresenceUpdate(
+              st as "available" | "unavailable" | "composing" | "recording" | "paused",
+              alias
+            );
+          } catch {
+            /* optional */
+          }
+        }
+      }
     } catch (err) {
       log.warn({ err, accountId, state: st, jid }, "sendPresenceUpdate failed");
     }
@@ -206,12 +225,35 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         /* optional */
       }
     }
+    // Sends stop by the PN jid, but the visible indicator was keyed by the
+    // chat's LID — clear that alias too or "typing…" lingers after the reply.
+    const alias = composingAlias.get(j);
+    if (alias && alias !== j) {
+      composingGen.set(alias, (composingGen.get(alias) || 0) + 1);
+      const aliasTimer = composingTimers.get(alias);
+      if (aliasTimer) {
+        clearInterval(aliasTimer);
+        composingTimers.delete(alias);
+      }
+      composingStartedAt.delete(alias);
+      if (sock && connected) {
+        try {
+          await sock.sendPresenceUpdate("paused", alias);
+        } catch {
+          /* optional */
+        }
+      }
+    }
   };
 
   const startComposing = (jid: string) => {
     const j = (jid || "").trim();
     if (!j || !sock || !connected || isJidBroadcast(j)) return;
-    if (composingTimers.has(j)) return;
+    if (composingTimers.has(j)) {
+      // A new message re-arms the window so a second reply is not cut short
+      composingStartedAt.set(j, Date.now());
+      return;
+    }
     composingStartedAt.set(j, Date.now());
     const gen = (composingGen.get(j) || 0) + 1;
     composingGen.set(j, gen);
@@ -598,13 +640,16 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
         if (!payload) return;
         if (suppressAutoReply) payload.suppress_auto_reply = true;
 
-        // The whole presence lifecycle (composing + paused) must use the SAME
-        // chat id the reply send uses — identity.externalChatId (PN form).
-        // remoteJid is often an @lid alias: composing sent to @lid and paused
-        // sent to @s.whatsapp.net never clear each other, so the customer's
-        // phone stays stuck on "typing…" after the reply has landed.
+        // WhatsApp displays presence only when it is addressed to the chat's
+        // LID (raw remoteJid) — composing sent to the PN form never shows. The
+        // reply send paths stop typing by the PN jid, so remember the pn→lid
+        // alias: stopComposing(pn) then also pauses the LID-keyed indicator.
+        // Keying one side on each form is what left "typing…" stuck earlier.
         const presenceJid =
           resolveChatIdentity(msg.key, jid.endsWith("@g.us")).externalChatId || jid;
+        if (jid && presenceJid && jid !== presenceJid) {
+          composingAlias.set(presenceJid, jid);
+        }
 
         if (!fromMe && !suppressAutoReply && sock) {
           // Mark inbound as read, then show typing while AI prepares a reply
@@ -614,11 +659,12 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
             log.warn({ err, accountId, jid }, "readMessages failed");
           }
           try {
-            await ensurePresenceSub(presenceJid);
+            await ensurePresenceSub(jid);
+            if (jid !== presenceJid) await ensurePresenceSub(presenceJid);
           } catch {
             /* optional */
           }
-          startComposing(presenceJid);
+          startComposing(jid);
         }
 
         const ingestOut = await api.ingest(accountId, payload);
@@ -627,8 +673,8 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           const jobId = (ingestOut?.job_id || "").trim();
           // Keep composing only while a reply job exists; otherwise clear typing
           if (!jobId) {
-            await stopComposing(presenceJid);
-            if (jid !== presenceJid) await stopComposing(jid);
+            await stopComposing(jid);
+            if (jid !== presenceJid) await stopComposing(presenceJid);
           }
         }
       } catch (err) {
@@ -638,8 +684,8 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
           const pj = raw
             ? resolveChatIdentity(msg.key, raw.endsWith("@g.us")).externalChatId || raw
             : "";
-          if (pj) await stopComposing(pj);
-          if (raw && raw !== pj) await stopComposing(raw);
+          if (raw) await stopComposing(raw);
+          if (pj && pj !== raw) await stopComposing(pj);
         } catch {
           /* ignore */
         }
