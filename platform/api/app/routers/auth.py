@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -221,12 +221,49 @@ def verify_otp(body: OtpVerifyIn, db: Session = Depends(get_db)):
 
 
 @router.post("/demo/login", response_model=TokenOut)
-def demo_login(db: Session = Depends(get_db)):
+def demo_login(
+    db: Session = Depends(get_db),
+    variant: str = Query("default", pattern="^(default|travel)$"),
+):
     """Sales / showcase login — bypasses OTP and seeds a fully-populated demo
     business on first call. Disabled in production unless DEMO_ENABLED=True.
+    variant=travel opens the travel-agency demo org instead of the default one.
     """
     if not settings.demo_enabled:
         raise HTTPException(status_code=404, detail="دمو در دسترس نیست")
+
+    if variant == "travel":
+        # Idempotently seed the travel demo org on first call
+        try:
+            from scripts.seed_demo_travel import seed as _seed_travel  # type: ignore
+
+            _seed_travel()
+        except Exception as exc:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("auth").warning("seed_demo_travel failed: %s", exc)
+        org = (
+            db.query(Organization)
+            .filter(Organization.name == settings.travel_demo_org_name)
+            .first()
+        )
+        if not org:
+            raise HTTPException(
+                status_code=503,
+                detail="دموی آژانس مسافرتی آماده نیست — seed_demo_travel.py را اجرا کنید",
+            )
+        membership = (
+            db.query(Membership)
+            .filter(Membership.org_id == org.id, Membership.role == MemberRole.owner)
+            .order_by(Membership.created_at.asc())
+            .first()
+        )
+        if not membership:
+            raise HTTPException(status_code=503, detail="مالک ارگ دمو پیدا نشد")
+        owner = db.get(User, membership.user_id)
+        if getattr(org, "status", "active") == "suspended":
+            raise HTTPException(status_code=403, detail="این کسب‌وکار موقتاً غیرفعال است")
+        return _token_out(db, owner, org, membership, is_new=False, is_demo=True)
 
     # Idempotently seed the demo org on first call (seed() uses its own session)
     try:
@@ -284,6 +321,10 @@ def demo_status():
     return {
         "enabled": bool(settings.demo_enabled),
         "org_name": settings.demo_org_name,
+        "variants": [
+            {"key": "default", "org_name": settings.demo_org_name},
+            {"key": "travel", "org_name": settings.travel_demo_org_name},
+        ],
     }
 
 

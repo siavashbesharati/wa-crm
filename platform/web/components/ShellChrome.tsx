@@ -462,9 +462,8 @@ export default function ShellChrome({
             <span className="demo-banner-dot" aria-hidden />
             <span className="demo-banner-label">حساب دمو</span>
             <span className="demo-banner-text">
-              شما در حال مشاهدهٔ نمونهٔ کامل «دپارتمان ملک پارامیس» هستید — همهٔ
-              داده‌ها از پیش بارگذاری شده‌اند. برای استفادهٔ واقعی، از دکمهٔ خروج
-              استفاده کنید.
+              شما در حال مشاهدهٔ یک حساب دمو هستید — همهٔ داده‌ها از پیش بارگذاری
+              شده‌اند. برای استفادهٔ واقعی، از دکمهٔ خروج استفاده کنید.
             </span>
             <button
               type="button"

@@ -223,6 +223,8 @@ class Settings(BaseSettings):
     demo_enabled: bool = True
     # Locked business name for the demo org (used by the seed + login endpoint)
     demo_org_name: str = "دپارتمان ملک پارامیس"
+    # Second showcase org (travel agency) — same demo behaviour, separate login
+    travel_demo_org_name: str = "آژانس مسافرتی آریا گشت"
     demo_owner_phone: str = "09120000000"
     demo_owner_name: str = "مدیر دمو"
 

@@ -15,7 +15,11 @@ import { versionLabel } from "@/lib/version";
 type Step = "phone" | "otp";
 const OTP_TTL = 60;
 
-type DemoStatus = { enabled: boolean; org_name?: string };
+type DemoStatus = {
+  enabled: boolean;
+  org_name?: string;
+  variants?: { key: string; org_name: string }[];
+};
 
 export default function BusinessLoginPage() {
   const router = useRouter();
@@ -194,10 +198,11 @@ export default function BusinessLoginPage() {
     }
   }
 
-  async function loginAsDemo() {
+  async function loginAsDemo(variant: "default" | "travel" = "default") {
     if (demoBusy) return;
     setDemoBusy(true);
     try {
+      const q = variant === "travel" ? "?variant=travel" : "";
       const tok = await api<{
         access_token: string;
         refresh_token: string;
@@ -206,12 +211,17 @@ export default function BusinessLoginPage() {
         role: string;
         is_demo?: boolean;
         onboarding_step?: string;
-      }>("/auth/demo/login", { method: "POST", auth: false });
+      }>(`/auth/demo/login${q}`, { method: "POST", auth: false });
       saveSession(tok);
       layoutRef.current?.playMascot();
       setEnterCopy({ title: "ورود موفق", sub: "در حال باز کردن حساب دمو…" });
       setEntering(true);
-      toast.push("به حساب دمو خوش آمدید", "ok");
+      toast.push(
+        variant === "travel"
+          ? "به دموی آژانس مسافرتی خوش آمدید"
+          : "به حساب دمو خوش آمدید",
+        "ok"
+      );
       router.replace("/home");
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا در ورود دمو", "err");
@@ -270,7 +280,7 @@ export default function BusinessLoginPage() {
                 <button
                   type="button"
                   className="auth-demo-btn"
-                  onClick={loginAsDemo}
+                  onClick={() => loginAsDemo("default")}
                   disabled={demoBusy}
                   aria-busy={demoBusy}
                 >
@@ -284,6 +294,25 @@ export default function BusinessLoginPage() {
                     </em>
                   </span>
                 </button>
+                {demoStatus.variants?.some((v) => v.key === "travel") && (
+                  <button
+                    type="button"
+                    className="auth-demo-btn"
+                    onClick={() => loginAsDemo("travel")}
+                    disabled={demoBusy}
+                    aria-busy={demoBusy}
+                  >
+                    <span className="auth-demo-btn-ico" aria-hidden>
+                      ✈
+                    </span>
+                    <span className="auth-demo-btn-text">
+                      <strong>ورود به دموی آژانس مسافرتی</strong>
+                      <em>
+                        نمونهٔ کامل «آژانس مسافرتی آریا گشت» — بدون نیاز به ثبت‌نام
+                      </em>
+                    </span>
+                  </button>
+                )}
               </>
             )}
           </>

@@ -13,11 +13,13 @@ from app.services.security import decode_access_token, get_membership, get_user
 
 
 def is_demo_org(org: Organization) -> bool:
-    """True when the org is the seeded sales-demo business, enabling simulated
+    """True when the org is a seeded sales-demo business, enabling simulated
     connector behaviour (connected channels, mock groups/contacts, …)."""
     from app.config import get_settings
 
-    return org.name == get_settings().demo_org_name
+    name = (org.name or "").strip()
+    settings = get_settings()
+    return name in {settings.demo_org_name, settings.travel_demo_org_name}
 
 
 @dataclass

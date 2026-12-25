@@ -47,7 +47,13 @@ _DEMO_LAST = [
 ]
 
 
-def _demo_groups() -> list[dict]:
+def _demo_groups(org: Organization | None = None) -> list[dict]:
+    if org is not None:
+        from app.config import get_settings
+        from app.services.demo_travel import travel_demo_groups
+
+        if (org.name or "").strip() == get_settings().travel_demo_org_name:
+            return travel_demo_groups()
     groups = []
     n = random.randint(3, 6)
     for subject in random.sample(_DEMO_GROUP_SUBJECTS, n):
@@ -62,7 +68,13 @@ def _demo_groups() -> list[dict]:
     return groups
 
 
-def _demo_participants(group_jid: str) -> dict:
+def _demo_participants(group_jid: str, org: Organization | None = None) -> dict:
+    if org is not None:
+        from app.config import get_settings
+        from app.services.demo_travel import travel_demo_participants
+
+        if (org.name or "").strip() == get_settings().travel_demo_org_name:
+            return travel_demo_participants(group_jid)
     parts = []
     used: set[str] = set()
     for _ in range(random.randint(8, 40)):
@@ -289,7 +301,7 @@ def list_groups(
     if (acc.connector_type or "") != "baileys":
         raise HTTPException(status_code=400, detail="فقط اکانت Baileys")
     if is_demo_org(auth.org):
-        return {"groups": _demo_groups()}
+        return {"groups": _demo_groups(auth.org)}
     if (acc.pairing_state or "") != "connected" and (acc.status or "") != "online":
         raise HTTPException(status_code=409, detail="واتساپ متصل نیست")
     import httpx
@@ -322,7 +334,7 @@ def group_participants(
     if "@g.us" not in group_jid:
         raise HTTPException(status_code=400, detail="jid گروه نامعتبر است")
     if is_demo_org(auth.org):
-        return _demo_participants(group_jid)
+        return _demo_participants(group_jid, auth.org)
     import httpx
     from urllib.parse import quote
 
