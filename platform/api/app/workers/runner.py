@@ -231,6 +231,17 @@ def handle_transcribe(payload: dict) -> dict:
             safe_print(f"[worker] transcribe error message={message_id}: {type(exc).__name__}")
             return {"status": "error", "reason": "provider_error"}
 
+        if (getattr(msg, "source", "") or "") == Message.SOURCE_EDGE:
+            # The note came up for one purpose, and the laptop keeps the recording itself.
+            msg.media_url = ""
+            db.commit()
+            trace_event(
+                trace_id,
+                "edge_voice_scrubbed",
+                message_id=msg.id,
+                bytes_in=int(out.get("bytes_in") or 0),
+            )
+
         text = str(out.get("text") or "")
         if not text:
             stt_service.record_event(

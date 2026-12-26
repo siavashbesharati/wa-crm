@@ -74,6 +74,18 @@ def _hosted_only() -> None:
         raise HTTPException(status_code=404, detail="در دسترس نیست")
 
 
+EDGE_VOICE_KEY = "edge_voice_mode"
+
+
+def voice_mode(db: Session) -> str:
+    """transcribe = the bytes ride up, become words and are dropped; off = they stay home."""
+    from app.models import PlatformSetting
+
+    row = db.get(PlatformSetting, EDGE_VOICE_KEY)
+    mode = str(((getattr(row, "value", None) or {}) or {}).get("mode") or "").strip().lower()
+    return mode if mode in ("transcribe", "off") else "transcribe"
+
+
 def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -243,18 +255,30 @@ def sync_accounts(
     return {"accounts": out}
 
 
-def _scrub_edge_media(item: MessageIngestIn) -> None:
+def _scrub_edge_media(item: MessageIngestIn, *, keep_audio: bool) -> None:
     """Keep the bytes the server actually needs, drop the ones the laptop should archive."""
     kind = (item.media_type or "").strip().lower()
     url = (item.media_url or "").strip()
     if not url:
         return
     if kind == "audio":
-        if len(url) > EDGE_AUDIO_MAX_CHARS:
+        # Bytes only earn the trip if something will read them; otherwise the recording stays on
+        # the customer's machine and only its caption comes up.
+        if not keep_audio or len(url) > EDGE_AUDIO_MAX_CHARS:
             item.media_url = ""
         return
     if kind in EDGE_DROP_MEDIA and url.startswith("data:"):
         item.media_url = ""
+
+
+def _stt_ready(db: Session, org_id: str) -> bool:
+    """Whether a speech-to-text call would actually run for this business."""
+    try:
+        from app.services import stt as stt_service
+
+        return bool(stt_service.stt_enabled_for_org(db, org_id))
+    except Exception:  # noqa: BLE001 — unknown means the recording does not get uploaded
+        return False
 
 
 @router.post("/sync")
@@ -284,6 +308,7 @@ def sync_messages(
         return {"deduped": True, "batch": body.client_batch_id, **stored}
 
     history = (body.mode or "live").strip().lower() == "history"
+    keep_audio = voice_mode(db) == "transcribe" and _stt_ready(db, install.org_id)
     results = []
     for item in body.items[:EDGE_MAX_ITEMS]:
         acc = db.get(ChannelAccount, item.account_id)
@@ -292,7 +317,7 @@ def sync_messages(
                 {"client_msg_id": item.client_msg_id, "ok": False, "error": "account_unknown"}
             )
             continue
-        _scrub_edge_media(item)
+        _scrub_edge_media(item, keep_audio=keep_audio)
         if history:
             item.suppress_auto_reply = True
         if not item.client_msg_id:
@@ -510,7 +535,12 @@ def heartbeat(
     install.last_error = (body.last_error or "")[:300]
     db.add(install)
     db.commit()
-    return {"ok": True, "server_time": datetime.utcnow().isoformat()}
+    # Told on the way back, the supervisor can skip reading the file off disk entirely.
+    return {
+        "ok": True,
+        "server_time": datetime.utcnow().isoformat(),
+        "voice": voice_mode(db) == "transcribe" and _stt_ready(db, install.org_id),
+    }
 
 
 @router.get("/installs")
@@ -546,6 +576,10 @@ def list_installs(
     ]
 
 
+class EdgeVoiceModeIn(BaseModel):
+    mode: str = Field(min_length=1, max_length=12)
+
+
 class EdgeRevokeIn(BaseModel):
     install_id: str = Field(min_length=1, max_length=36)
 
@@ -565,3 +599,26 @@ def revoke_install(
     db.add(row)
     db.commit()
     return {"ok": True, "status": row.status}
+
+
+@router.post("/voice-mode")
+def set_voice_mode(
+    body: EdgeVoiceModeIn,
+    _: SuperAuthContext = Depends(get_super_auth),
+    db: Session = Depends(get_db),
+):
+    """Super-only switch for how much of a customer's voice we are willing to hold."""
+    _hosted_only()
+    from app.models import PlatformSetting
+
+    mode = (body.mode or "").strip().lower()
+    if mode not in ("transcribe", "off"):
+        raise HTTPException(status_code=400, detail="mode should be transcribe or off")
+    row = db.get(PlatformSetting, EDGE_VOICE_KEY)
+    if row is None:
+        db.add(PlatformSetting(key=EDGE_VOICE_KEY, value={"mode": mode}))
+    else:
+        row.value = {**(row.value or {}), "mode": mode}
+        db.add(row)
+    db.commit()
+    return {"ok": True, "mode": mode}
