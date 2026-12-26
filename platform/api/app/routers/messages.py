@@ -2392,6 +2392,13 @@ def send_message(body: SendMessageIn, auth: AuthContext = Depends(get_auth), db:
     )
     if not acc:
         raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
+    if (getattr(acc, "hosting", "server") or "server").strip().lower() == "edge":
+        # This line is paired on the customer's own machine and this phase has no channel
+        # from the panel to it, so the message would sit queued until the laptop woke up.
+        raise HTTPException(
+            status_code=409,
+            detail="این خط روی رایانهٔ خود مشتری اجرا می‌شود؛ ارسال از پنل برای آن باز نیست",
+        )
 
     link = None
     if lead is not None:

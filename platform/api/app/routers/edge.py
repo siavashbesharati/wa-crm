@@ -12,15 +12,30 @@ import json
 import secrets
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
 from app.deps import SuperAuthContext, get_super_auth
-from app.models import ChannelAccount, ChannelType, EdgeInstall, EdgeSyncBatch
+from app.models import (
+    ChannelAccount,
+    ChannelType,
+    EdgeInstall,
+    EdgeSyncBatch,
+    Message,
+    OutboundJob,
+    OutboundStatus,
+)
 from app.routers.router import get_router_auth
+from app.routers.wa_connector import (
+    _parse_job_buttons,
+    _parse_job_location,
+    _parse_job_poll,
+    _parse_job_product,
+)
+from app.services.reply_trace import job_trace_id, trace_event
 from app.schemas import (
     EdgeAccountSyncIn,
     EdgeHeartbeatIn,
@@ -37,6 +52,15 @@ EDGE_DROP_MEDIA = {"image", "video", "document", "sticker"}
 EDGE_MAX_ITEMS = 200
 EDGE_MAX_INSTALLS = 5
 EDGE_ONLINE_SEC = 90
+# A reply the AI wrote while the laptop slept goes stale long before the machine wakes up.
+EDGE_JOB_TTL_SEC = 1_800
+EDGE_RECLAIM_SEC = 300
+# Keyed by ChannelType.value: str() of a str-enum is "ChannelType.whatsapp", not "whatsapp".
+_EXTERNAL_PREFIX = {"whatsapp": "wa:", "bale": "bale:", "divar": "divar:"}
+
+
+def _channel_value(channel: object) -> str:
+    return str(getattr(channel, "value", channel) or "")
 
 _CONNECTOR_BY_CHANNEL = {
     ChannelType.whatsapp: "baileys",
@@ -192,10 +216,12 @@ def sync_accounts(
                 connector_type=_CONNECTOR_BY_CHANNEL[channel],
                 pairing_state=(item.pairing_state or "connected")[:40],
                 hosting="edge",
+                install_id=install.install_id,
             )
             db.add(acc)
         else:
             acc.hosting = "edge"
+            acc.install_id = install.install_id
             if item.status:
                 acc.status = item.status[:40]
             if item.pairing_state:
@@ -304,6 +330,169 @@ def sync_messages(
     install.backlog = max(0, int(install.backlog or 0) - len(results))
     db.commit()
     return {"deduped": False, "batch": body.client_batch_id, "results": results}
+
+
+def _install_accounts(db: Session, install: EdgeInstall) -> list[ChannelAccount]:
+    return (
+        db.query(ChannelAccount)
+        .filter(
+            ChannelAccount.org_id == install.org_id,
+            ChannelAccount.hosting == "edge",
+            ChannelAccount.install_id == install.install_id,
+        )
+        .all()
+    )
+
+
+@router.post("/jobs/claim")
+def claim_edge_jobs(
+    limit: int = Query(default=5, ge=1, le=20),
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """Hand this machine the replies waiting on the lines it owns.
+
+    Same claim/reclaim contract as the hosted connectors — plus a deadline, because a
+    greeting delivered hours after the customer asked reads as a broken bot.
+    """
+    _hosted_only()
+    from app.services.outbound_results import apply_job_outcome
+
+    now = datetime.utcnow()
+    accounts = {a.id: a for a in _install_accounts(db, install)}
+    if not accounts:
+        return {"jobs": []}
+
+    waiting = (
+        db.query(OutboundJob)
+        .filter(
+            OutboundJob.org_id == install.org_id,
+            OutboundJob.account_id.in_(list(accounts)),
+            OutboundJob.status.in_([OutboundStatus.queued, OutboundStatus.claimed]),
+        )
+        .all()
+    )
+    deadline = now - timedelta(seconds=EDGE_JOB_TTL_SEC)
+    for job in waiting:
+        if job.created_at and job.created_at < deadline:
+            apply_job_outcome(
+                db, job, ok=False, error="مهلت ارسال تمام شد (لپ‌تاپ خاموش بود)"
+            )
+            trace_event(job_trace_id(job.id), "job_expired", job_id=job.id, connector="edge")
+        elif (
+            job.status == OutboundStatus.claimed
+            and job.updated_at
+            and job.updated_at < now - timedelta(seconds=EDGE_RECLAIM_SEC)
+        ):
+            # Taken and never reported back — the machine died mid-send.
+            job.status = OutboundStatus.queued
+            job.claimed_by_session_id = None
+            job.updated_at = now
+            db.add(job)
+    db.flush()
+
+    jobs = (
+        db.query(OutboundJob)
+        .filter(
+            OutboundJob.org_id == install.org_id,
+            OutboundJob.account_id.in_(list(accounts)),
+            OutboundJob.status == OutboundStatus.queued,
+        )
+        .order_by(OutboundJob.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    out = []
+    for job in jobs:
+        if int(getattr(job, "scheduled_at", 0) or 0) > int(now.timestamp()):
+            continue
+        acc = accounts.get(job.account_id)
+        channel = _channel_value(acc.channel) if acc else ""
+        job.status = OutboundStatus.claimed
+        job.claimed_by_session_id = install.id
+        job.updated_at = now
+        db.add(job)
+        out.append(
+            {
+                "id": job.id,
+                "account_id": job.account_id,
+                "channel": channel,
+                "lead_id": job.lead_id,
+                "target_name": job.target_name,
+                "target_jid": getattr(job, "target_jid", "") or "",
+                "body": job.body,
+                "media_type": getattr(job, "media_type", "") or "",
+                "media_url": getattr(job, "media_url", "") or "",
+                "media_name": getattr(job, "media_name", "") or "",
+                "buttons": _parse_job_buttons(getattr(job, "buttons_json", "") or ""),
+                "product": _parse_job_product(getattr(job, "product_json", "") or ""),
+                "poll": _parse_job_poll(getattr(job, "poll_json", "") or ""),
+                "location": _parse_job_location(getattr(job, "location_json", "") or ""),
+                "scheduled_at": int(getattr(job, "scheduled_at", 0) or 0),
+                "sender_type": job.sender_type.value,
+                "status": job.status.value,
+                "trace_id": job_trace_id(job.id),
+            }
+        )
+    db.commit()
+    return {"jobs": out}
+
+
+@router.post("/jobs/{job_id}/complete")
+def complete_edge_job(
+    job_id: str,
+    ok: bool = True,
+    error: str = "",
+    external_message_id: str = "",
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """Report what the laptop's connector managed (or failed) to post."""
+    _hosted_only()
+    from app.services.outbound_results import apply_job_outcome
+
+    job = db.get(OutboundJob, job_id)
+    if not job or job.org_id != install.org_id:
+        raise HTTPException(status_code=404, detail="job not found")
+    acc = db.get(ChannelAccount, job.account_id)
+    if acc is None or acc.hosting != "edge" or acc.install_id != install.install_id:
+        raise HTTPException(status_code=409, detail="این کار به این نصب سپرده نشده است")
+
+    channel = _channel_value(acc.channel)
+    ext = (external_message_id or "").strip()
+    marked = apply_job_outcome(
+        db,
+        job,
+        ok=ok,
+        error=error,
+        external_message_id=ext,
+        external_prefix=_EXTERNAL_PREFIX.get(channel, ""),
+    )
+    if (
+        ok
+        and channel == "whatsapp"
+        and int(getattr(job, "scheduled_at", 0) or 0)
+        and marked.get("message_id")
+    ):
+        # WhatsApp posts the text itself later; the bubble shows ⏰, not a sent tick.
+        msg = db.get(Message, marked["message_id"])
+        if msg is not None and msg.delivery_status in ("", "pending", "sent"):
+            msg.delivery_status = "scheduled"
+            db.add(msg)
+    db.commit()
+    trace_event(
+        job_trace_id(job_id),
+        "job_complete",
+        job_id=job_id,
+        ok=ok,
+        error=error or "",
+        target=job.target_name,
+        connector=f"edge:{channel}",
+        external_message_id=ext,
+        message_id=marked["message_id"],
+        delivery_status=marked["delivery_status"],
+    )
+    return {"ok": True}
 
 
 @router.post("/heartbeat")

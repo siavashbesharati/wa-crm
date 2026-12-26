@@ -535,6 +535,16 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text("ALTER TABLE channel_accounts ADD COLUMN hosting VARCHAR(12) DEFAULT 'server'")
                 )
+            if "install_id" not in cols:
+                conn.execute(
+                    text("ALTER TABLE channel_accounts ADD COLUMN install_id VARCHAR(64) DEFAULT ''")
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_channel_accounts_install_id "
+                        "ON channel_accounts (install_id)"
+                    )
+                )
     if "outbound_jobs" in tables:
         cols = {c["name"] for c in insp.get_columns("outbound_jobs")}
         if "target_jid" not in cols:

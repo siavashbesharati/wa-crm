@@ -416,6 +416,8 @@ class ChannelAccount(Base):
     pair_error: Mapped[str] = mapped_column(String(120), default="")
     # server = our connector holds the channel session; edge = the customer's machine does.
     hosting: Mapped[str] = mapped_column(String(12), default="server")
+    # Which desktop install owns an edge line, so its jobs never go to another machine.
+    install_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")

@@ -422,6 +422,9 @@ def claim_jobs(
     )
     if not acc:
         raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
+    if (getattr(acc, "hosting", "server") or "server").strip().lower() == "edge":
+        # Only the machine that paired this line may take its replies.
+        return {"jobs": []}
 
     # Server connectors own their outbound queues
     ctype = (getattr(acc, "connector_type", None) or "baileys")
