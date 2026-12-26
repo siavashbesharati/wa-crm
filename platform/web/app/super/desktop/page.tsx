@@ -502,6 +502,226 @@ function Allowlist() {
   );
 }
 
+type EdgeAccount = {
+  id: string;
+  org: string;
+  channel: string;
+  connector_type: string;
+  label: string;
+  external_id: string;
+  hosting: string;
+  install_id: string;
+  machine: string;
+  machine_seen_at: string | null;
+  pairing_state: string;
+  status: string;
+  pair_error: string;
+  has_session: boolean;
+  session_at: string | null;
+};
+
+const CHANNEL_FA: Record<string, string> = { whatsapp: "واتساپ", divar: "دیوار", bale: "بله" };
+
+const PAIR_FA: Record<string, string> = {
+  disconnected: "قطع",
+  qr_pending: "منتظر اسکن QR",
+  code_pending: "منتظر کد",
+  otp_pending: "منتظر کد",
+  connected: "وصل",
+  reconnecting: "در حال اتصال",
+  auth_required: "نشست باطل",
+};
+
+function Accounts() {
+  const toast = useToast();
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [rows, setRows] = useState<EdgeAccount[]>([]);
+
+  const load = useCallback(async () => {
+    const out = await api<{ accounts: EdgeAccount[] }>("/admin/edge/accounts", { platform: true });
+    setRows(out.accounts || []);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        await load();
+      } catch (e) {
+        toast.push(e instanceof Error ? e.message : "خطا", "err");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [load, toast]);
+
+  async function move(row: EdgeAccount, hosting: "edge" | "server", again = false) {
+    const name = row.external_id || row.label || row.id.slice(0, 8);
+    const toLaptop = hosting === "edge";
+    const text = again
+      ? `نشست جاماندهٔ «${name}» روی این سرور پاک شود؟`
+      : toLaptop
+        ? `«${name}» روی لپ‌تاپ مشتری اجرا شود؟\n\نشست فعلی همین سرور پاک می‌شود و تا مشتری روی لپ‌تاپش دوباره جفت نشود (QR تازه، یا کد OTP دیوار/بله) این خط خاموش است. هیچ کلید و کوکی و توکنی از اینجا به آن ماشین نمی‌رود.`
+        : `«${name}» به همین سرور برگردد؟\n\نشست لپ‌تاپ مشتری از اینجا پاک نمی‌شود — اگر همان شماره هنوز روی لپ‌تاپ وصل بماند، دو نشست هم‌زمان همدیگر را می‌بندند، پس اول از پنل لپ‌تاپ خارجش کنید. بعد از این کار باید QR روی همین پنل اسکن شود.`;
+    if (!window.confirm(text)) return;
+    setBusy(row.id);
+    try {
+      await api(`/admin/edge/accounts/${row.id}/hosting`, {
+        method: "POST",
+        platform: true,
+        body: JSON.stringify({ hosting }),
+      });
+      await load();
+      toast.push(
+        again
+          ? "نشست پاک شد"
+          : toLaptop
+            ? "این خط حالا مال لپ‌تاپ مشتری است — روی همان دستگاه جفتش کنید"
+            : "خط به سرور برگشت — باید اینجا جفت شود",
+        "ok",
+      );
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (loading) {
+    return (
+      <Card title="کانال‌ها و میزبانانشان">
+        <PageLoading />
+      </Card>
+    );
+  }
+
+  const onEdge = rows.filter((r) => r.hosting === "edge").length;
+
+  return (
+    <Card
+      title={`کانال‌ها و میزبانانشان (${rows.length})`}
+      help={{
+        title: "جابه‌جایی یعنی حذف، نه کپی",
+        body: "کلید نشست واتساپ، کوکی دیوار و توکن بله هیچ‌وقت بین این سرور و ماشین مشتری مسافرت نمی‌کند. خطی که به مشتری می‌دهید باید روی لپ‌تاپ خودش اسکن شود و خطی که پس می‌گیرید باید دوباره اینجا جفت شود؛ تا آن لحظه هیچ پیامی رد و بدل نمی‌شود. دو نشست هم‌زمان برای یک شماره همدیگر را می‌بندند، پس ترتیب مهم است.",
+      }}
+    >
+      {rows.length ? (
+        <>
+          <p style={{ margin: "0 0 12px", opacity: 0.7, fontSize: 13 }}>
+            {onEdge} خط روی ماشین مشتری می‌چرخد، {rows.length - onEdge} خط روی این سرور.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>کانال</th>
+                <th>کسب‌وکار</th>
+                <th>میزبان</th>
+                <th>وضعیت</th>
+                <th>نشست</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const name = row.external_id || row.label || row.id.slice(0, 8);
+                const edge = row.hosting === "edge";
+                const stale = edge && row.has_session;
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      {CHANNEL_FA[row.channel] || row.channel}
+                      <div dir="ltr" style={{ opacity: 0.7, fontSize: 12 }}>
+                        {name}
+                      </div>
+                      {row.label && row.external_id ? (
+                        <div style={{ opacity: 0.6, fontSize: 12 }}>{row.label}</div>
+                      ) : null}
+                    </td>
+                    <td>{row.org || "—"}</td>
+                    <td>
+                      {edge ? (
+                        <Badge tone="accent">لپ‌تاپ مشتری</Badge>
+                      ) : (
+                        <Badge tone="default">این سرور</Badge>
+                      )}
+                      {row.machine ? (
+                        <div dir="ltr" style={{ opacity: 0.65, fontSize: 12 }}>
+                          …{row.machine.slice(-8)}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <Badge tone={row.status === "online" || row.pairing_state === "connected" ? "online" : "offline"}>
+                        {PAIR_FA[row.pairing_state] || row.pairing_state || "—"}
+                      </Badge>
+                      {row.machine_seen_at ? (
+                        <div style={{ opacity: 0.6, fontSize: 12 }}>
+                          آخرین تماس: {new Date(row.machine_seen_at).toLocaleString("fa-IR")}
+                        </div>
+                      ) : null}
+                      {row.pair_error ? (
+                        <div dir="ltr" style={{ opacity: 0.6, fontSize: 11 }}>
+                          {row.pair_error}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      {stale ? (
+                        <Badge tone="danger">جامانده روی سرور</Badge>
+                      ) : row.has_session ? (
+                        <Badge tone="success">مخزن شده</Badge>
+                      ) : (
+                        <Badge tone="default">بی‌نشست</Badge>
+                      )}
+                      {row.session_at ? (
+                        <div style={{ opacity: 0.6, fontSize: 11 }}>{faDay(row.session_at)}</div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        {edge ? (
+                          <>
+                            {stale ? (
+                              <Button
+                                variant="secondary"
+                                disabled={busy === row.id}
+                                onClick={() => move(row, "edge", true)}
+                              >
+                                پاک کردن نشست سرور
+                              </Button>
+                            ) : null}
+                            <Button
+                              variant="secondary"
+                              disabled={busy === row.id}
+                              onClick={() => move(row, "server")}
+                            >
+                              به سرور برگردان
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            disabled={busy === row.id}
+                            onClick={() => move(row, "edge")}
+                          >
+                            به لپ‌تاپ مشتری منتقل کن
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      ) : (
+        <p style={{ margin: 0, opacity: 0.75 }}>هنوز هیچ کانالی ثبت نشده است.</p>
+      )}
+    </Card>
+  );
+}
+
 export default function SuperDesktopPage() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -553,6 +773,7 @@ export default function SuperDesktopPage() {
     <SuperShell title="نسخه دسکتاپ" sub="نسخه‌های ویندوز که روی سرور منتشر شده‌اند">
       <div className="stack" style={{ display: "grid", gap: 16 }}>
         <Allowlist />
+        <Accounts />
         {!releases.length ? (
           <Card
             title="هنوز فایلی منتشر نشده"

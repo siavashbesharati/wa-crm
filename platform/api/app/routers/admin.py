@@ -2306,3 +2306,150 @@ def admin_patch_membership(
     )
     state = membership_billing.membership_state(db, row)
     return {"ok": True, "membership": state | {"holder": row.holder or ""}}
+
+
+# ------------------------------------------------------------------ channel hosting (edge <-> server)
+
+
+class EdgeHostingIn(BaseModel):
+    hosting: str = Field(pattern="^(edge|server)$")
+
+
+def _channel_value(acc: ChannelAccount) -> str:
+    return str(getattr(acc.channel, "value", acc.channel))
+
+
+def _auth_model(channel: str):
+    """The table holding this channel's session, or None if the channel stores nothing.
+
+    Imported here rather than at the top: admin.py is loaded by every worker boot and these three
+    tables belong to the connectors, not to the platform admin surface.
+    """
+    from app.models import BaleAuthState, DivarAuthState, WaAuthState
+
+    return {"whatsapp": WaAuthState, "divar": DivarAuthState, "bale": BaleAuthState}.get(channel)
+
+
+@router.get("/edge/accounts")
+def admin_list_edge_accounts(
+    db: Session = Depends(get_db),
+    _auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Every channel line we know about, and whose machine is allowed to drive it.
+
+    The migration board. `has_session` is the tell that matters when a line moves: each connector
+    writes its pairing state back on every refresh, so a session row still sitting here after a
+    move to edge is one the hosted connector had not released yet — re-issuing the move drops it.
+    """
+    from app.models import EdgeInstall
+
+    rows = db.query(ChannelAccount).order_by(ChannelAccount.created_at.desc()).limit(500).all()
+    orgs = {o.id: (o.name or "") for o in db.query(Organization).all()}
+    installs = {}
+    for i in db.query(EdgeInstall).all():
+        if i.install_id:
+            installs[i.install_id] = i
+    accounts = []
+    for acc in rows:
+        channel = _channel_value(acc)
+        model = _auth_model(channel)
+        state = None
+        if model is not None:
+            state = db.query(model).filter(model.account_id == acc.id).first()
+        machine = installs.get(acc.install_id or "")
+        accounts.append(
+            {
+                "id": acc.id,
+                "org": orgs.get(acc.org_id, ""),
+                "channel": channel,
+                "connector_type": acc.connector_type or "",
+                "label": acc.label or "",
+                "external_id": acc.external_id or "",
+                "hosting": acc.hosting or "server",
+                "install_id": acc.install_id or "",
+                "machine": (machine.hostname or machine.install_id) if machine else "",
+                "machine_seen_at": machine.last_seen_at.isoformat() if machine and machine.last_seen_at else None,
+                "pairing_state": acc.pairing_state or "",
+                "status": acc.status or "",
+                "pair_error": acc.pair_error or "",
+                "has_session": state is not None,
+                "session_at": state.updated_at.isoformat() if state is not None and state.updated_at else None,
+            }
+        )
+    return {
+        "ok": True,
+        "count": len(accounts),
+        "edge": sum(1 for a in accounts if a["hosting"] == "edge"),
+        "accounts": accounts,
+    }
+
+
+@router.post("/edge/accounts/{account_id}/hosting")
+def admin_set_account_hosting(
+    account_id: str,
+    body: EdgeHostingIn,
+    db: Session = Depends(get_db),
+    auth: SuperAuthContext = Depends(get_super_auth),
+):
+    """Say which machine owns this line, and wipe the session on the other one.
+
+    Deleting rather than handing over is the point. Two live Baileys sessions for one JID log each
+    other out within seconds, and a Divar cookie or Bale token that leaves our database is a
+    customer account handed to whoever finds the file. So the line goes dark on the side being left
+    and comes back only by pairing again there.
+
+    Flipping `hosting` is what cuts the hosted connectors off: the session lists and the job claims
+    in wa_connector / bale_connector / divar_connector all filter it out, and the WhatsApp connector
+    stops any session that vanished from its list. Re-sending the current value is not a no-op — it
+    re-wipes a credential the connector re-saved while it was still winding down.
+    """
+    acc = db.get(ChannelAccount, account_id)
+    if not acc:
+        raise HTTPException(status_code=404, detail="کانال پیدا نشد")
+    channel = _channel_value(acc)
+    want = (body.hosting or "").strip().lower()
+    before = acc.hosting or "server"
+
+    deleted = 0
+    model = _auth_model(channel)
+    if model is not None:
+        deleted = db.query(model).filter(model.account_id == acc.id).delete(synchronize_session=False)
+    # qr_payload too: a QR left over from a pairing nobody will finish is worse than none, because
+    # the panel would show a code that belongs to a session this server no longer holds.
+    acc.qr_payload = ""
+    acc.install_id = ""
+    acc.status = "offline"
+    # Not qr_pending, even for a move to edge: the QR is drawn on the laptop's own panel now, and a
+    # hosted row claiming to wait for a scan would wait for one this server can never serve. The
+    # laptop reports its real state up on its next accounts/sync.
+    acc.pairing_state = "disconnected"
+    acc.pair_error = ""
+    acc.hosting = want
+    db.add(acc)
+    db.commit()
+    db.refresh(acc)
+    audit.record(
+        db,
+        "channel.hosting",
+        user_id=auth.user.id,
+        message=(
+            f"کانال {acc.external_id or acc.label or acc.id[:8]} → "
+            + ("اجرا روی لپ‌تاپ مشتری" if want == "edge" else "اجرا روی سرور")
+        ),
+        meta={
+            "account_id": acc.id,
+            "channel": channel,
+            "from": before,
+            "to": want,
+            "sessions_deleted": deleted,
+        },
+        commit=True,
+    )
+    return {
+        "ok": True,
+        "account_id": acc.id,
+        "hosting": want,
+        "changed": before != want,
+        "sessions_deleted": deleted,
+        "pairing_state": acc.pairing_state,
+    }
