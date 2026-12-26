@@ -252,7 +252,12 @@ def sync_accounts(
             }
         )
     db.commit()
-    return {"accounts": out}
+    # The laptop has to know whether voice bytes are wanted before it builds its first batch,
+    # and this is the call it makes at boot anyway.
+    return {
+        "accounts": out,
+        "voice": voice_mode(db) == "transcribe" and _stt_ready(db, install.org_id),
+    }
 
 
 def _scrub_edge_media(item: MessageIngestIn, *, keep_audio: bool) -> None:
@@ -535,7 +540,6 @@ def heartbeat(
     install.last_error = (body.last_error or "")[:300]
     db.add(install)
     db.commit()
-    # Told on the way back, the supervisor can skip reading the file off disk entirely.
     return {
         "ok": True,
         "server_time": datetime.utcnow().isoformat(),

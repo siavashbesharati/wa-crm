@@ -625,6 +625,45 @@ class EdgeInstall(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class EdgePushItem(Base):
+    """What this machine has already shown the server, one row per local message.
+
+    Only the laptop writes it: a row is confirmed, retried with its count up, or finally given up.
+    A retry carries its spent tries in the batch id, because the hosted whole-batch dedup would
+    otherwise hand the refusal back for the rest of time. It stays empty in a hosted database.
+    """
+
+    __tablename__ = "edge_push_items"
+
+    message_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    # confirmed | pending | givenup
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class EdgeRelay(Base):
+    """A reply the hosted server asked this machine to deliver, and the local send it became.
+
+    The pair is what keeps one answer from becoming two: the local bubble carries
+    "relay:<hosted job id>" as its client_msg_id, so the uplink never mirrors it back up.
+    """
+
+    __tablename__ = "edge_relays"
+
+    hosted_job_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    local_job_id: Mapped[str] = mapped_column(String(36), default="", index=True)
+    local_message_id: Mapped[str] = mapped_column(String(36), default="")
+    # queued | reported | expired | gone
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class EdgeSyncBatch(Base):
     """Whole-batch idempotency: a laptop that retries a push must not cause a second reply."""
 

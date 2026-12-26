@@ -424,6 +424,17 @@ def run_supervisor(port: int) -> int:
     )
 
 
+def run_edge_sync() -> int:
+    _setup_session_log("edge-sync")
+    import edge_sync
+
+    return edge_sync.run(
+        data_dir=_data_dir(),
+        server=(os.environ.get("BIDAR_EDGE_SERVER") or "").strip(),
+        version=(os.environ.get("BIDAR_VERSION") or "").strip(),
+    )
+
+
 def main(argv: list[str]) -> int:
     _env()
     mode = (argv[1] if len(argv) > 1 else "api").strip().lower()
@@ -450,7 +461,9 @@ def main(argv: list[str]) -> int:
         return run_api(port)
     if mode in ("worker", "workers"):
         return run_worker()
-    print(f"unknown mode: {mode} (use api or worker)", file=sys.stderr)
+    if mode in ("edge-sync", "sync"):
+        return run_edge_sync()
+    print(f"unknown mode: {mode} (use api, worker or supervisor)", file=sys.stderr)
     return 2
 
 

@@ -82,6 +82,15 @@ def plan(
             "key_env": "",
         },
         {
+            # Needs the hosted server and the local database, nothing else: it keeps mirroring
+            # even while a connector is down, and a connector crash cannot stall the outbox.
+            "name": "edge-sync",
+            "argv": [python_bin, str(script), "edge-sync"],
+            "env": {},
+            "key_file": "",
+            "key_env": "",
+        },
+        {
             "name": "wa",
             "argv": [node_bin, str(bundle)] if node_bin and bundle.is_file() else [],
             "env": {"WA_API_BASE_URL": api_base, "WA_CONNECTOR_PORT": "8090"},
