@@ -27,6 +27,7 @@ type Policy = {
   hours_end: string;
   agent_role: string;
   system_prompt: string;
+  payment_guidance: string;
   fallback_message: string;
   auto_apply_stage: boolean;
   pause_bot_on_escalate: boolean;
@@ -743,6 +744,22 @@ export default function AiSettingsPage() {
                 value={policy.system_prompt || ""}
                 onChange={(e) => setPolicy({ ...policy, system_prompt: e.target.value })}
                 placeholder="دستورها و قواعد پاسخ‌گویی این کسب‌وکار"
+                style={{ width: "100%" }}
+              />
+            </label>
+            <label className="full" style={{ display: "block", marginTop: 14 }}>
+              <strong>راهنمای پرداخت مشتری</strong>
+              <div className="hint" style={{ margin: "4px 0 8px" }}>
+                فقط وقتی مشتری قصد خرید نشان می‌دهد به پاسخ اضافه می‌شود، حداکثر یک بار در
+                هر ۲۴ ساعت؛ اگر خالی بماند هرگز استفاده نمی‌شود.
+              </div>
+              <textarea
+                rows={3}
+                value={policy.payment_guidance || ""}
+                onChange={(e) =>
+                  setPolicy({ ...policy, payment_guidance: e.target.value })
+                }
+                placeholder="متن لینک یا مسیر پرداخت که فقط وقتی مشتری قصد خرید دارد پیشنهاد می‌شود"
                 style={{ width: "100%" }}
               />
             </label>

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Lead, Sprint, Task, TaskStatus, User
 from app.schemas import TaskOut
+from app.services.crm_taxonomy import normalize_stage
 from app.services.task_work_items import clean_tags, log_history, normalize_priority
 
 TASK_STATUSES = {s.value for s in TaskStatus}
@@ -53,6 +54,7 @@ def create_task_for_contact(
     status: str | None = None,
     source: str = "manual",
     source_message_id: str = "",
+    stage: str | None = None,
     conversation_excerpt: str = "",
     priority: int = 2,
     story_points: float | None = None,
@@ -98,6 +100,8 @@ def create_task_for_contact(
         parent = db.query(Task).filter(Task.id == parent_id, Task.org_id == org_id).first()
         if not parent:
             parent_id = None
+    # Human tasks are never deduped; stage only drives board grouping.
+    task_stage = (stage or "").strip() or (normalize_stage(lead.stage) or "")
 
     task = Task(
         org_id=org_id,
@@ -112,6 +116,7 @@ def create_task_for_contact(
         board_order=next_board_order(db, org_id, task_status),
         source=src,
         source_message_id=(source_message_id or "").strip(),
+        stage=task_stage,
         priority=normalize_priority(priority),
         story_points=story_points,
         remaining_work=remaining_work,
@@ -173,6 +178,7 @@ def task_to_out(
         board_order=int(getattr(t, "board_order", 0) or 0),
         source=getattr(t, "source", None) or "manual",
         source_message_id=getattr(t, "source_message_id", None) or "",
+        stage=getattr(t, "stage", None) or "",
         reminder_push=getattr(t, "reminder_push", None) or None,
         created_at=t.created_at,
         updated_at=getattr(t, "updated_at", None),

@@ -515,6 +515,7 @@ class TaskOut(BaseModel):
     status: str
     board_order: int = 0
     source: str = "manual"
+    stage: str = ""
     source_message_id: str = ""
     # what the last reminder push decided, and how its job got on: reminders.push_reminder
     reminder_push: dict | None = None
@@ -725,6 +726,8 @@ class AiPolicyIn(BaseModel):
     hours_end: str = "18:00"
     agent_role: str = ""
     system_prompt: str = ""
+    # Empty = payment guidance is never offered
+    payment_guidance: str = ""
     # Empty string = use platform global fallback_message
     fallback_message: str = ""
     auto_apply_stage: bool = False

@@ -659,6 +659,7 @@ class Task(Base):
     status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.open)
     board_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | ai | system
+    stage: Mapped[str] = mapped_column(String(20), default="", index=True)
     source_message_id: Mapped[str] = mapped_column(String(120), default="")
     # What push_reminder decided the last time this due time fired:
     # {"state": queued|skipped|disabled, "reason": …, "job_id": …, "at": iso}
@@ -853,6 +854,8 @@ class AiPolicy(Base):
     hours_end: Mapped[str] = mapped_column(String(8), default="18:00")
     agent_role: Mapped[str] = mapped_column(String(200), default="")
     system_prompt: Mapped[str] = mapped_column(Text, default="")
+    # Empty = the payment guidance is never offered.
+    payment_guidance: Mapped[str] = mapped_column(Text, default="")
     # Empty = inherit platform ai_defaults.fallback_message
     fallback_message: Mapped[str] = mapped_column(Text, default="")
     # server = platform-controlled LLM; byok = organization-owned provider credentials.

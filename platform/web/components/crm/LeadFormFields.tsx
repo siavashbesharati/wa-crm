@@ -30,6 +30,196 @@ function Section({ children }: { children: string }) {
   return <div className="form-section full">{children}</div>;
 }
 
+const NOTE_BULLET_RE = /^(\s*[-*•]\s*\[)([ xX✓])(\][ \t]*)(.*)$/;
+const NOTE_RESOLVE_MARK = "| حل شد:";
+const NOTE_RESOLUTION_MAX = 160;
+
+type NoteLine = {
+  index: number;
+  kind: "open" | "resolved" | "ai" | "free";
+  raw: string;
+  text: string;
+  resolution: string;
+};
+
+/** Same grammar as services/lead_notes.py: a bullet without [ ]/[x] is prose. */
+function parseNoteLine(raw: string, index: number): NoteLine | null {
+  if (!raw.trim()) return null;
+  if (raw.trimStart().startsWith("[AI "))
+    return { index, kind: "ai", raw, text: raw.trim(), resolution: "" };
+  const m = NOTE_BULLET_RE.exec(raw);
+  if (!m) return { index, kind: "free", raw, text: raw.trim(), resolution: "" };
+  const at = m[4].indexOf(NOTE_RESOLVE_MARK);
+  return {
+    index,
+    kind: m[2] === "x" || m[2] === "X" || m[2] === "✓" ? "resolved" : "open",
+    raw,
+    text: (at >= 0 ? m[4].slice(0, at) : m[4]).trim(),
+    resolution: at >= 0 ? m[4].slice(at + NOTE_RESOLVE_MARK.length).trim() : ""
+  };
+}
+
+function resolveNoteLine(line: NoteLine, resolution: string) {
+  const m = NOTE_BULLET_RE.exec(line.raw);
+  if (!m) return line.raw;
+  const note = resolution
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, NOTE_RESOLUTION_MAX);
+  return `${m[1]}x${m[3]}${m[4]} ${NOTE_RESOLVE_MARK} ${note}`;
+}
+
+function replaceNoteLine(notes: string, index: number, nextRaw: string) {
+  const rows = notes.split("\n");
+  if (index < 0 || index >= rows.length) return notes;
+  rows[index] = nextRaw;
+  return rows.join("\n");
+}
+
+/**
+ * Renders the notes column as directives. Without `onChange` it is a plain
+ * read-only view of the same text.
+ */
+export function NoteLines({
+  value,
+  onChange
+}: {
+  value: string;
+  onChange?: (next: string) => void;
+}) {
+  const editable = !!onChange;
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const [freeOpen, setFreeOpen] = useState(false);
+  const [draftIndex, setDraftIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+
+  const lines: NoteLine[] = [];
+  value.split("\n").forEach((raw, index) => {
+    const line = parseNoteLine(raw, index);
+    if (line) lines.push(line);
+  });
+
+  useEffect(() => {
+    if (!freeOpen) return;
+    const area = areaRef.current;
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+  }, [freeOpen]);
+
+  function cancelDraft() {
+    setDraftIndex(null);
+    setDraft("");
+  }
+
+  function commitDraft(line: NoteLine) {
+    const note = draft.trim();
+    if (!note) {
+      cancelDraft();
+      return;
+    }
+    onChange?.(replaceNoteLine(value, line.index, resolveNoteLine(line, note)));
+    cancelDraft();
+  }
+
+  function addDirective() {
+    const base = value.replace(/\s+$/, "");
+    onChange?.(`${base ? `${base}\n` : ""}- [ ] `);
+    setFreeOpen(true);
+  }
+
+  const list = lines.length ? (
+    <div className="note-lines">
+      {lines.map((line) => (
+        <div className={`note-line note-line--${line.kind}`} key={line.index}>
+          <span className="note-line-text">{line.text || line.raw.trim()}</span>
+          {line.resolution ? (
+            <span className="note-line-resolution">{line.resolution}</span>
+          ) : null}
+          {editable && line.kind === "open" ? (
+            draftIndex === line.index ? (
+              <>
+                <input
+                  value={draft}
+                  maxLength={NOTE_RESOLUTION_MAX}
+                  placeholder="چه‌کاری انجام شد؟"
+                  autoFocus
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitDraft(line);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelDraft();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn secondary sm"
+                  onClick={() => commitDraft(line)}
+                >
+                  ثبت
+                </button>
+                <button type="button" className="btn ghost sm" onClick={cancelDraft}>
+                  انصراف
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="note-line-toggle"
+                onClick={() => {
+                  setDraftIndex(line.index);
+                  setDraft("");
+                }}
+              >
+                حل شد
+              </button>
+            )
+          ) : null}
+        </div>
+      ))}
+    </div>
+  ) : null;
+
+  if (!editable) return list;
+
+  return (
+    <div className="full tag-field">
+      <span className="tag-field-label">یادداشت</span>
+      {list}
+      <div className="lead-modal-actions">
+        <button
+          type="button"
+          className="note-line-toggle"
+          aria-pressed={freeOpen}
+          onClick={() => setFreeOpen((open) => !open)}
+        >
+          ویرایش متن آزاد
+        </button>
+        <button type="button" className="btn ghost sm" onClick={addDirective}>
+          افزودن دستور
+        </button>
+      </div>
+      {freeOpen ? (
+        <textarea
+          ref={areaRef}
+          rows={3}
+          value={value}
+          onChange={(e) => onChange?.(e.target.value)}
+          placeholder="توضیحات و خواسته‌های مخاطب…"
+        />
+      ) : (
+        <span className="field-hint">
+          هر خط «- [ ]» دستوری برای هوش مصنوعی است؛ خط‌های [AI] یادداشت خودش است.
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function LeadFormFields({
   form,
   onChange,
@@ -294,15 +484,7 @@ export function LeadFormFields({
           Enter یا ویرگول بزنید تا برچسب به شکل نشان دربیاید
         </span>
       </div>
-      <label className="full">
-        یادداشت
-        <textarea
-          rows={3}
-          value={form.notes}
-          onChange={(e) => set("notes", e.target.value)}
-          placeholder="توضیحات و خواسته‌های مخاطب…"
-        />
-      </label>
+      <NoteLines value={form.notes} onChange={(next) => set("notes", next)} />
 
       <Switch
         full

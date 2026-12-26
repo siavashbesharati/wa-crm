@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import time
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -20,6 +22,7 @@ from app.models import (
 )
 from app.services import gemini, llm_trace, openai_compat
 from app.services.channel_labels import format_channel_awareness_for_prompt
+from app.services.lead_notes import render_directive_block
 
 AI_DEFAULTS_KEY = "ai_defaults"
 # Recent turns included in LLM context (inbound + outbound)
@@ -457,6 +460,45 @@ def _format_knowledge_blocks(hits: list[tuple[KnowledgeChunk, float]]) -> str:
     return "\n\n".join(blocks)
 
 
+PAYMENT_CTA_COOLDOWN_HOURS = 24
+
+
+def _guidance_token(guidance: str) -> str:
+    """The slice of the org's payment text that proves the model actually used it."""
+    g = (guidance or "").strip()
+    if not g:
+        return ""
+    m = re.search(r"https?://\S+", g)
+    if m:
+        return m.group(0).rstrip(").,،؛")
+    return re.sub(r"\s+", "", g)[:12]
+
+
+def _payment_cta_elapsed(lead: Lead | None) -> bool:
+    """Naive-UTC repo timestamps; a missing or unreadable stamp means "long ago"."""
+    meta = getattr(lead, "ai_meta", None)
+    raw = str(meta.get("payment_cta_at") or "") if isinstance(meta, dict) else ""
+    raw = raw.strip()
+    if not raw:
+        return True
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+    return datetime.utcnow() - stamp >= timedelta(hours=PAYMENT_CTA_COOLDOWN_HOURS)
+
+
+def _payment_offer_allowed(lead: Lead | None, message: str) -> bool:
+    # lead_enrich imports this module at top level, so that import stays function-local.
+    from app.services.lead_enrich import _looks_like_buy_intent
+
+    if not (message or "").strip():
+        return False
+    return bool(_looks_like_buy_intent(message)) and _payment_cta_elapsed(lead)
+
+
 def _compose_llm_prompts(
     *,
     platform: dict,
@@ -465,6 +507,7 @@ def _compose_llm_prompts(
     message: str,
     hits: list[tuple[KnowledgeChunk, float]],
     history_text: str = "",
+    payment_guidance: str = "",
 ) -> tuple[str, str]:
     """
     Prompt stack:
@@ -487,8 +530,24 @@ def _compose_llm_prompts(
     if kb_text:
         business_sections.append(f"## دانش سازمانی\n{kb_text}")
 
+    # Team directives are operator instructions, not org knowledge — hence its own heading.
+    directives = render_directive_block((lead.notes if lead else "") or "")
+    if directives:
+        business_sections.append(f"## دستور تیم برای این مخاطب\n{directives}")
+
     if business_sections:
         system_sections.append("\n\n".join(business_sections))
+
+    # Org personas vary, but a canned closing question is never wanted; the payment
+    # section below is the only thing allowed to invite the next step.
+    system_sections.append(
+        "## سبک پیام\n"
+        "پیام را با سوال اکشن یا پیشنهاد اضافه در پایان نبند (مثل «فعال کنم؟»، "
+        "«می‌خوای لینک بفرستم؟»، «سفارش رو ثبت کنم؟»)؛ همان چیزی که مشتری پرسیده را جواب "
+        "بده و تصمیم بعدی را به او واگذار کن. این یعنی خداحافظی با متن قالبی تبلیغاتی، "
+        "نه حذف راهنمای پرداخت: اگر پایین‌تر بخشی با عنوان راهنمای پرداخت آمده، همان را در "
+        "یک جملهٔ کوتاه و طبیعی داخل همان پیام بیاور."
+    )
 
     # Anti-hallucination guard, appended last so it gets the most attention.
     # Nothing in the context carries the business's address/phone — the model
@@ -497,8 +556,19 @@ def _compose_llm_prompts(
         "## قواعد داده\n"
         "فقط از اطلاعات واقعی همین پرامپت استفاده کن (نقش، دانش سازمانی، تاریخچه گفتگو). "
         "هرگز آدرس، شماره تلفن، ساعت کاری، لینک یا هر اطلاعات تماسی را از خودت نساز یا حدس نزن — "
-        "اگر در داده‌ها نیامده است یعنی ثبت نشده؛ بگو این اطلاعات هنوز ثبت نشده و همکاران در صورت نیاز پیگیری می‌کنند."
+        "اگر در داده‌ها نیامده است یعنی ثبت نشده؛ بگو این اطلاعات هنوز ثبت نشده و همکاران در صورت نیاز پیگیری می‌کنند. "
+        "دستور تیم می‌تواند نام یا شمارهٔ درست همین مخاطب را مشخص کند، "
+        "اما هرگز مجوز ساختن لینک، مبلغ یا جزئیات پرداخت نیست."
     )
+
+    guidance = (payment_guidance or "").strip()
+    if guidance:
+        system_sections.append(
+            "## راهنمای پرداخت (فقط در همین پیام)\n"
+            f"{guidance[:1200]}\n"
+            "اگر طبیعی نیست که الان دربارهٔ پرداخت حرف بزنی، اصلاً اشاره نکن. "
+            "لینک یا مسیر پرداخت را عیناً از متن بالا بردار و هیچ لینک، مبلغ یا شماره کارتی نساز."
+        )
 
     system_prompt = "\n\n---\n\n".join(system_sections)
 
@@ -610,6 +680,7 @@ def _fallback_result(
         "model": "",
         "fallback_reason": reason,
         "error_detail": (error_detail or "")[:240],
+        "payment_included": False,
     }
 
 
@@ -645,6 +716,9 @@ def generate_reply(
         )
     history_text = format_chat_history(history_msgs, current_message=message)
 
+    payment_guidance = str(getattr(policy, "payment_guidance", "") or "").strip()
+    offer_payment = bool(payment_guidance) and _payment_offer_allowed(lead, message)
+
     if not llm_is_configured(platform):
         return _fallback_result(fallback_text, reason="llm_not_configured")
 
@@ -655,6 +729,7 @@ def generate_reply(
         message=message,
         hits=hits,
         history_text=history_text,
+        payment_guidance=payment_guidance if offer_payment else "",
     )
     org_llm_settings = getattr(policy, "llm_settings", None)
     configured_reply_tokens = (
@@ -696,7 +771,9 @@ def generate_reply(
         return _fallback_result(fallback_text, reason="empty_reply")
 
     confidence = round(max(0.5, min(0.98, 0.55 + top_score * 0.4)), 3)
+    token = _guidance_token(payment_guidance) if offer_payment else ""
     return {
+        "payment_included": bool(token and token in reply),
         "reply": reply,
         "confidence": confidence,
         "sources": sources,

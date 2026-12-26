@@ -381,6 +381,12 @@ def _ensure_db_columns() -> None:
                         "ALTER TABLE ai_policies ADD COLUMN pause_bot_on_escalate BOOLEAN DEFAULT 1"
                     )
                 )
+            if "payment_guidance" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE ai_policies ADD COLUMN payment_guidance TEXT DEFAULT ''"
+                    )
+                )
     if "pricing_plans" in tables:
         cols = {c["name"] for c in insp.get_columns("pricing_plans")}
         with engine.begin() as conn:
@@ -495,9 +501,15 @@ def _ensure_db_columns() -> None:
         if "parent_id" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN parent_id VARCHAR(36)"))
+        if "stage" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE tasks ADD COLUMN stage VARCHAR(20) DEFAULT ''")
+                )
         with engine.begin() as conn:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_sprint_id ON tasks (sprint_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_parent_id ON tasks (parent_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_stage ON tasks (stage)"))
     if "channel_accounts" in tables:
         cols = {c["name"] for c in insp.get_columns("channel_accounts")}
         with engine.begin() as conn:

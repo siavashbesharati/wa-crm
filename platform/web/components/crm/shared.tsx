@@ -240,6 +240,7 @@ export type CrmTask = {
   board_order?: number;
   source?: string;
   source_message_id?: string;
+  stage?: string | null;
   priority?: number;
   story_points?: number | null;
   remaining_work?: number | null;

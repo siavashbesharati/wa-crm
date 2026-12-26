@@ -1,6 +1,16 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type TouchEvent
+} from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Shell from "@/components/Shell";
@@ -78,6 +88,16 @@ type Thread = {
     account_id?: string;
   } | null;
 };
+
+/** Fixed overlays open against the reading direction, so an RTL menu grows leftwards. */
+function placeFixed(x: number, y: number, w: number, h: number, gap = 6) {
+  const rtl = document.documentElement.dir === "rtl";
+  const left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8));
+  const flip = y + h > window.innerHeight - 8;
+  return { left, top: Math.max(8, flip ? y - h - gap : y) };
+}
+
+type ContactMenuState = { thread: Thread; x: number; y: number };
 
 function threadLead(t: Thread): Lead {
   return {
@@ -451,7 +471,12 @@ function InboxPageInner() {
   const [typing, setTyping] = useState(false);
   const [typingKind, setTypingKind] = useState<"composing" | "recording" | "">("");
   const [members, setMembers] = useState<Member[]>([]);
-  const [contactMenu, setContactMenu] = useState<Thread | null>(null);
+  const [contactMenu, setContactMenu] = useState<ContactMenuState | null>(null);
+  const [contactMenuPos, setContactMenuPos] = useState({ left: 0, top: 0 });
+  const [contactMenuPlaced, setContactMenuPlaced] = useState(false);
+  const [headPopOpen, setHeadPopOpen] = useState(false);
+  const [headPopPos, setHeadPopPos] = useState({ left: 0, top: 0 });
+  const [headPopPlaced, setHeadPopPlaced] = useState(false);
   const [taskLeadId, setTaskLeadId] = useState("");
   const [contactModalLead, setContactModalLead] = useState<Lead | null>(null);
   const [editContactOnOpen, setEditContactOnOpen] = useState(false);
@@ -499,6 +524,8 @@ function InboxPageInner() {
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const contactMenuRef = useRef<HTMLDivElement>(null);
+  const headPopRef = useRef<HTMLDivElement>(null);
+  const headPopBtnRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimer = useRef<number | null>(null);
@@ -579,6 +606,55 @@ function InboxPageInner() {
     };
   }, [contactMenu]);
 
+  useLayoutEffect(() => {
+    if (!contactMenu) {
+      setContactMenuPlaced(false);
+      return;
+    }
+    const box = contactMenuRef.current?.getBoundingClientRect();
+    if (!box) return;
+    setContactMenuPos(placeFixed(contactMenu.x, contactMenu.y, box.width, box.height));
+    setContactMenuPlaced(true);
+  }, [contactMenu]);
+
+  const placeHeadPop = useCallback(() => {
+    const btn = headPopBtnRef.current;
+    const pop = headPopRef.current;
+    if (!btn || !pop) return;
+    const rect = btn.getBoundingClientRect();
+    const box = pop.getBoundingClientRect();
+    setHeadPopPos(placeFixed(rect.right, rect.bottom + 6, box.width, box.height, 12));
+    setHeadPopPlaced(true);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!headPopOpen) {
+      setHeadPopPlaced(false);
+      return;
+    }
+    placeHeadPop();
+  }, [headPopOpen, active, placeHeadPop]);
+
+  useEffect(() => {
+    if (!headPopOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (headPopRef.current?.contains(target) || headPopBtnRef.current?.contains(target)) return;
+      setHeadPopOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setHeadPopOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", placeHeadPop);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", placeHeadPop);
+    };
+  }, [headPopOpen, placeHeadPop]);
+
   useEffect(
     () => () => {
       if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
@@ -646,6 +722,7 @@ function InboxPageInner() {
     setActive(t);
     linePinned.current = false;
     setDraft(null);
+    setHeadPopOpen(false);
     setActionBarFor(null);
     setSelectedProduct(null);
     setCatalogOpen(false);
@@ -690,8 +767,8 @@ function InboxPageInner() {
     }
   }
 
-  function openContactMenu(thread: Thread) {
-    setContactMenu(thread);
+  function openContactMenu(thread: Thread, x: number, y: number) {
+    setContactMenu({ thread, x, y });
   }
 
   async function openContactModal(thread: Thread, edit: boolean) {
@@ -722,7 +799,7 @@ function InboxPageInner() {
       suppressClickTimer.current = window.setTimeout(() => {
         suppressNextRowClick.current = false;
       }, 1000);
-      openContactMenu(thread);
+      openContactMenu(thread, clientX, clientY);
     }, 500);
   }
 
@@ -1408,7 +1485,7 @@ function InboxPageInner() {
                       }}
                       onContextMenu={(event) => {
                         event.preventDefault();
-                        openContactMenu(t);
+                        openContactMenu(t, event.clientX, event.clientY);
                       }}
                       onTouchStart={(event) => onContactTouchStart(event, t)}
                       onTouchMove={onContactTouchMove}
@@ -1467,6 +1544,7 @@ function InboxPageInner() {
                       setActive(null);
                       setMessages([]);
                       setDraft(null);
+                      setHeadPopOpen(false);
                     }}
                   >
                     <IconBack size={20} />
@@ -1478,97 +1556,46 @@ function InboxPageInner() {
                     <Link href={leadHref(active.lead.id)} className="chat-head-name" dir="auto">
                       {leadDisplayName(threadLead(active))}
                     </Link>
-                    <div className="chat-head-sub">
-                      <span className="chat-head-channels">
-                        {(() => {
-                          const home = channelOf(active);
-                          return (
-                            <>
-                              {home ? (
+                    <span className="chat-head-channels">
+                      {(() => {
+                        const home = channelOf(active);
+                        return (
+                          <>
+                            {home ? (
+                              <span
+                                className={`ch-line ${home}`}
+                                title={
+                                  active.reply_reason === "last_inbound"
+                                    ? "آخرین پیام مشتری روی این خط آمده"
+                                    : "خط پیش‌فرض این گفتگو"
+                                }
+                              >
+                                <ChannelBrand channel={home} size="xs" />
+                                <span>{CHANNEL_LABELS[home] || home}</span>
+                                {active.reply_account_label ? (
+                                  <em dir="auto">{active.reply_account_label}</em>
+                                ) : null}
+                              </span>
+                            ) : null}
+                            {threadChannels(active)
+                              .filter((c) => c !== home)
+                              .map((c) => (
                                 <span
-                                  className={`ch-line ${home}`}
-                                  title={
-                                    active.reply_reason === "last_inbound"
-                                      ? "آخرین پیام مشتری روی این خط آمده"
-                                      : "خط پیش‌فرض این گفتگو"
-                                  }
+                                  key={c}
+                                  className="chat-row-channel-ghost"
+                                  title={`خط دیگر این مخاطب: ${CHANNEL_LABELS[c] || c}`}
                                 >
-                                  <ChannelBrand channel={home} size="xs" />
-                                  <span>{CHANNEL_LABELS[home] || home}</span>
-                                  {active.reply_account_label ? (
-                                    <em dir="auto">{active.reply_account_label}</em>
-                                  ) : null}
+                                  <ChannelBrand channel={c} size="xs" />
                                 </span>
-                              ) : null}
-                              {threadChannels(active)
-                                .filter((c) => c !== home)
-                                .map((c) => (
-                                  <span
-                                    key={c}
-                                    className="chat-row-channel-ghost"
-                                    title={`خط دیگر این مخاطب: ${CHANNEL_LABELS[c] || c}`}
-                                  >
-                                    <ChannelBrand channel={c} size="xs" />
-                                  </span>
-                                ))}
-                            </>
-                          );
-                        })()}
+                              ))}
+                          </>
+                        );
+                      })()}
+                    </span>
+                    {leadPhone(threadLead(active)) ? (
+                      <span className="chat-head-phone" dir="ltr">
+                        {leadPhone(threadLead(active))}
                       </span>
-                      {leadPhone(threadLead(active)) ? (
-                        <span dir="ltr">{leadPhone(threadLead(active))}</span>
-                      ) : null}
-                      {active.lead.stage ? <span>{active.lead.stage}</span> : null}
-                      {activeScore > 0 ? <span>امتیاز {activeScore}</span> : null}
-                      {active.lead.bot_paused ? (
-                        <>
-                          <span className="chat-risk">ربات متوقف</span>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            loading={busy}
-                            onClick={() => void resumeBot()}
-                          >
-                            شروع ربات
-                          </Button>
-                        </>
-                      ) : null}
-                      {isWaThread ? (
-                        <button
-                          type="button"
-                          className={`chat-assign-chip${activeAssigneeName ? " assigned" : ""}`}
-                          title="اختصاص چت به عامل واتساپ"
-                          aria-label="اختصاص چت"
-                          onClick={() => void openWaAssign()}
-                        >
-                          👤 {activeAssigneeName || "اختصاص مسئول"}
-                        </button>
-                      ) : activeAssigneeName ? (
-                        <span className="chat-assign-chip assigned">👤 {activeAssigneeName}</span>
-                      ) : null}
-                      {active.lead.ai_meta?.wa_username ? (
-                        <span className="chat-username-chip" dir="ltr">
-                          @{active.lead.ai_meta.wa_username}
-                        </span>
-                      ) : null}
-                    </div>
-                    {activeTags.length > 0 || activeSentiment ? (
-                      <div className="chat-head-tags">
-                        {activeSentiment ? (
-                          <span className={`chat-tag${activeSentiment === "negative" ? " danger" : ""}`}>
-                            {SENTIMENT_LABELS_FA[activeSentiment] || activeSentiment}
-                          </span>
-                        ) : null}
-                        {activeTags.slice(0, 6).map((t) => (
-                          <span key={t} className="chat-tag">
-                            {tagLabel(t)}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {isRiskLead(active.lead) ? (
-                      <div className="chat-risk-banner">این گفتگو ریسک دارد یا نیاز به کارشناس دارد.</div>
                     ) : null}
                     {typing ? (
                       <div className="chat-typing" aria-live="polite">
@@ -1577,21 +1604,106 @@ function InboxPageInner() {
                           <i />
                           <i />
                         </span>
-                        {typingKind === "recording"
-                          ? "در حال ضبط صدا…"
-                          : "در حال نوشتن…"}
+                        {typingKind === "recording" ? "در حال ضبط صدا…" : "در حال نوشتن…"}
                       </div>
                     ) : null}
-                    {suggestedStage && suggestedStage !== active.lead.stage ? (
-                      <div className="chat-stage-suggest">
-                        <span>پیشنهاد مرحله: {suggestedStage}</span>
-                        <Button type="button" size="sm" variant="secondary" onClick={() => void applySuggestedStage()}>
-                          اعمال
+                    {active.lead.bot_paused ? (
+                      <span className="chat-head-alert">
+                        <span className="chat-risk">ربات متوقف</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          loading={busy}
+                          onClick={() => void resumeBot()}
+                        >
+                          شروع ربات
                         </Button>
-                      </div>
+                      </span>
                     ) : null}
+                    {isRiskLead(active.lead) ? (
+                      <div className="chat-risk-banner">این گفتگو ریسک دارد یا نیاز به کارشناس دارد.</div>
+                    ) : null}
+                    <button
+                      type="button"
+                      ref={headPopBtnRef}
+                      className="chat-detail-btn"
+                      aria-haspopup="dialog"
+                      aria-expanded={headPopOpen}
+                      aria-controls="chat-head-detail"
+                      onClick={() => setHeadPopOpen((v) => !v)}
+                    >
+                      جزئیات
+                    </button>
                   </div>
                 </header>
+                {headPopOpen
+                  ? createPortal(
+                      <div
+                        ref={headPopRef}
+                        id="chat-head-detail"
+                        className="chat-head-pop"
+                        role="dialog"
+                        aria-label="جزئیات گفتگو"
+                        style={{
+                          left: headPopPos.left,
+                          top: headPopPos.top,
+                          visibility: headPopPlaced ? "visible" : "hidden"
+                        }}
+                      >
+                        <div className="chat-head-sub">
+                          {active.lead.stage ? <span>{active.lead.stage}</span> : null}
+                          {activeScore > 0 ? <span>امتیاز {activeScore}</span> : null}
+                          {isWaThread ? (
+                            <button
+                              type="button"
+                              className={`chat-assign-chip${activeAssigneeName ? " assigned" : ""}`}
+                              title="اختصاص چت به عامل واتساپ"
+                              aria-label="اختصاص چت"
+                              onClick={() => void openWaAssign()}
+                            >
+                              👤 {activeAssigneeName || "اختصاص مسئول"}
+                            </button>
+                          ) : activeAssigneeName ? (
+                            <span className="chat-assign-chip assigned">👤 {activeAssigneeName}</span>
+                          ) : null}
+                          {active.lead.ai_meta?.wa_username ? (
+                            <span className="chat-username-chip" dir="ltr">
+                              @{active.lead.ai_meta.wa_username}
+                            </span>
+                          ) : null}
+                        </div>
+                        {activeTags.length > 0 || activeSentiment ? (
+                          <div className="chat-head-tags">
+                            {activeSentiment ? (
+                              <span className={`chat-tag${activeSentiment === "negative" ? " danger" : ""}`}>
+                                {SENTIMENT_LABELS_FA[activeSentiment] || activeSentiment}
+                              </span>
+                            ) : null}
+                            {activeTags.slice(0, 6).map((t) => (
+                              <span key={t} className="chat-tag">
+                                {tagLabel(t)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {suggestedStage && suggestedStage !== active.lead.stage ? (
+                          <div className="chat-stage-suggest">
+                            <span>پیشنهاد مرحله: {suggestedStage}</span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void applySuggestedStage()}
+                            >
+                              اعمال
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>,
+                      document.body
+                    )
+                  : null}
 
                 <div className="chat-scroll" ref={scroller}>
                   {opening ? (
@@ -2400,42 +2512,50 @@ function InboxPageInner() {
           </section>
         </div>
       )}
-      {contactMenu ? (
-        <div
-          ref={contactMenuRef}
-          className="chat-contact-menu"
-          role="menu"
-          aria-label={`عملیات مخاطب ${leadDisplayName(threadLead(contactMenu))}`}
-        >
-          <div className="chat-contact-menu-title" dir="auto">
-            {leadDisplayName(threadLead(contactMenu))}
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setTaskLeadId(contactMenu.lead.id);
-              setContactMenu(null);
-            }}
-          >
-            افزودن وظیفه
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => void openContactModal(contactMenu, true)}
-          >
-            ویرایش مخاطب
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => void openContactModal(contactMenu, false)}
-          >
-            اطلاعات مخاطب
-          </button>
-        </div>
-      ) : null}
+      {contactMenu
+        ? createPortal(
+            <div
+              ref={contactMenuRef}
+              className="chat-contact-menu"
+              role="menu"
+              aria-label={`عملیات مخاطب ${leadDisplayName(threadLead(contactMenu.thread))}`}
+              style={{
+                left: contactMenuPos.left,
+                top: contactMenuPos.top,
+                visibility: contactMenuPlaced ? "visible" : "hidden"
+              }}
+            >
+              <div className="chat-contact-menu-title" dir="auto">
+                {leadDisplayName(threadLead(contactMenu.thread))}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setTaskLeadId(contactMenu.thread.lead.id);
+                  setContactMenu(null);
+                }}
+              >
+                افزودن وظیفه
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void openContactModal(contactMenu.thread, true)}
+              >
+                ویرایش مخاطب
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void openContactModal(contactMenu.thread, false)}
+              >
+                اطلاعات مخاطب
+              </button>
+            </div>,
+            document.body
+          )
+        : null}
       <LeadModal
         open={!!contactModalLead}
         lead={contactModalLead}

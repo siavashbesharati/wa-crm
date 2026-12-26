@@ -13,6 +13,7 @@ import { formatJalali } from "@/lib/jalali";
 import { ChannelBadge } from "@/components/channels/brand";
 import {
   STAGE_DOT,
+  STAGES,
   leadPhone,
   leadContactId,
   leadContactChannels,
@@ -38,7 +39,7 @@ import {
   type EditForm,
   type LeadAvatarChange
 } from "./lead-form";
-import { LeadFormFields } from "./LeadFormFields";
+import { LeadFormFields, NoteLines } from "./LeadFormFields";
 import { IconEdit } from "@/components/ui/Icons";
 
 type LeadModalProps = {
@@ -300,11 +301,18 @@ function LeadDetailView({
       {lead.notes ? (
         <section className="lead-modal-section">
           <span className="lead-modal-section-label">یادداشت</span>
-          <div className="lead-modal-notes-box">{lead.notes}</div>
+          <div className="lead-modal-notes-box">
+            <NoteLines value={lead.notes} />
+          </div>
         </section>
       ) : null}
     </div>
   );
+}
+
+/** The API may not expose `stage` on tasks yet. */
+function taskStage(t: CrmTask) {
+  return String(t.stage || "").trim();
 }
 
 function LeadTasksSection({
@@ -342,6 +350,13 @@ function LeadTasksSection({
   const openTasks = tasks.filter((t) => t.status === "open" || t.status === "in_progress");
   const doneTasks = tasks.filter((t) => t.status !== "open" && t.status !== "in_progress");
 
+  const groups: [string, CrmTask[]][] = STAGES.map((stage) => [
+    stage,
+    openTasks.filter((t) => taskStage(t) === stage)
+  ]);
+  const unstaged = openTasks.filter((t) => !STAGES.some((s) => taskStage(t) === s));
+  if (unstaged.length) groups.push(["بی‌مرحله", unstaged]);
+
   return (
     <div className="lead-modal-section lead-tasks-block">
       <div className="lead-tasks-head">
@@ -365,34 +380,47 @@ function LeadTasksSection({
           هنوز وظیفه بازی برای این مخاطب نیست.
         </p>
       ) : (
-        <div className="lead-task-list">
-          {openTasks.map((t) => {
-            const who = members.find((m) => m.user_id === t.assignee_id);
-            return (
-              <button
-                key={t.id}
-                type="button"
-                className="lead-task-item"
-                onClick={() => onTaskOpen(t)}
-              >
-                <div className="lead-task-copy">
-                  <strong>
-                    {t.title}
-                    {t.source === "ai" ? " · AI" : ""}
-                  </strong>
-                  <Badge tone={t.status === "in_progress" ? "accent" : "default"}>
-                    {TASK_STATUS_LABELS[t.status] || t.status}
-                  </Badge>
-                  {t.message ? <span className="hint">{t.message}</span> : null}
-                  {t.due_at ? (
-                    <span className="hint">سررسید: {formatJalali(t.due_at)}</span>
-                  ) : null}
-                  {who ? <span className="hint">ارجاع: {memberLabel(who)}</span> : null}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        groups
+          .filter(([, items]) => items.length > 0)
+          .map(([stage, items]) => (
+            <div
+              key={stage}
+              className="lead-task-group"
+              style={{ display: "grid", gap: "6px" }}
+            >
+              <span className="lead-modal-section-label">{stage}</span>
+              <div className="lead-task-list">
+                {items.map((t) => {
+                  const who = members.find((m) => m.user_id === t.assignee_id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="lead-task-item"
+                      onClick={() => onTaskOpen(t)}
+                    >
+                      <div className="lead-task-copy">
+                        <strong>
+                          {t.title}
+                          {t.source === "ai" ? " · AI" : ""}
+                        </strong>
+                        <Badge tone={t.status === "in_progress" ? "accent" : "default"}>
+                          {TASK_STATUS_LABELS[t.status] || t.status}
+                        </Badge>
+                        {t.message ? <span className="hint">{t.message}</span> : null}
+                        {t.due_at ? (
+                          <span className="hint">سررسید: {formatJalali(t.due_at)}</span>
+                        ) : null}
+                        {who ? (
+                          <span className="hint">ارجاع: {memberLabel(who)}</span>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))
       )}
 
       {doneTasks.length > 0 ? (

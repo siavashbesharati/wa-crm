@@ -518,6 +518,19 @@ def handle_auto_reply(payload: dict) -> dict:
             heal_divar_peer_ids(db, org.id, lead)
             db.flush()
         reply = _strip_decorative_lines(str(result.get("reply") or "")) or result["reply"]
+        if result.get("payment_included"):
+            meta = dict(lead.ai_meta or {}) if isinstance(lead.ai_meta, dict) else {}
+            meta["payment_cta_at"] = datetime.utcnow().isoformat()
+            lead.ai_meta = meta
+            db.add(lead)
+            record_ai_event(
+                db,
+                org_id=org.id,
+                event_type="payment_guidance_offered",
+                lead_id=lead.id,
+                payload={"message_id": msg.id, "confidence": conf},
+            )
+            trace_event(trace_id, "payment_guidance_offered", lead_id=lead.id)
         job = OutboundJob(
             org_id=org.id,
             account_id=account_id,

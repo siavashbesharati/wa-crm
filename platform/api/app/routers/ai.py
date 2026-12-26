@@ -58,6 +58,7 @@ def _policy_out(policy: AiPolicy, *, plan_allows_auto: bool = True, plan_allows_
         "hours_end": policy.hours_end,
         "agent_role": getattr(policy, "agent_role", "") or "",
         "system_prompt": getattr(policy, "system_prompt", "") or "",
+        "payment_guidance": getattr(policy, "payment_guidance", "") or "",
         "fallback_message": getattr(policy, "fallback_message", "") or "",
         "auto_apply_stage": bool(getattr(policy, "auto_apply_stage", False)),
         "pause_bot_on_escalate": bool(getattr(policy, "pause_bot_on_escalate", True)),
@@ -549,6 +550,7 @@ def put_policy(
     policy.hours_end = body.hours_end
     policy.agent_role = (body.agent_role or "").strip()
     policy.system_prompt = (body.system_prompt or "").strip()
+    policy.payment_guidance = (body.payment_guidance or "").strip()[:4000]
     policy.fallback_message = (body.fallback_message or "").strip()
     policy.auto_apply_stage = bool(body.auto_apply_stage)
     policy.pause_bot_on_escalate = bool(body.pause_bot_on_escalate)

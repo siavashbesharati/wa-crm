@@ -22,6 +22,7 @@ from app.services.lead_contact_capture import (
     apply_contact_fields_to_lead,
     looks_like_person_name,
 )
+from app.services import lead_notes
 from app.services.crm_taxonomy import (
     ALLOWED_TAGS,
     FUNNEL_STAGES,
@@ -252,18 +253,35 @@ def parse_enrichment(raw: dict[str, Any] | None, *, message: str = "") -> dict[s
             priority = None
         if priority is not None:
             priority = max(1, min(4, priority))
+        reuse = str(task.get("reuse") or "").strip()[:200] or None
         if title or message_body:
             task_out = {
                 "title": title or (message_body[:80] if message_body else "پیگیری AI"),
                 "message": message_body or title,
                 "due_hours": due_hours,
                 "priority": priority,
+                "reuse": reuse,
             }
 
     contact_name = str(data.get("contact_name") or "").strip()[:200]
     if contact_name and not looks_like_person_name(contact_name):
         contact_name = ""
     contact_phone = str(data.get("contact_phone") or "").strip()
+
+    resolved_directives: list[dict[str, str]] = []
+    items = data.get("resolved_directives")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            directive = str(item.get("line") or "").strip()[:200]
+            if not directive:
+                continue
+            resolved_directives.append(
+                {"line": directive, "resolution": str(item.get("resolution") or "").strip()[:160]}
+            )
+            if len(resolved_directives) >= 5:
+                break
 
     parsed = {
         "tags_add": tags_add,
@@ -278,11 +296,42 @@ def parse_enrichment(raw: dict[str, Any] | None, *, message: str = "") -> dict[s
         "buying_intent": buying_intent,
         "contact_name": contact_name,
         "contact_phone": contact_phone,
+        "resolved_directives": resolved_directives,
     }
     return sanitize_enrichment(parsed, message=message)
 
 
-def build_enrich_prompts(*, lead: Lead, history_text: str, message: str) -> tuple[str, str]:
+def list_open_task_labels(db: Session, *, org_id: str, lead_id: str) -> list[str]:
+    """Titles handed to the LLM so it reuses a task instead of piling up near-duplicates."""
+    rows = (
+        db.query(Task)
+        .filter(
+            Task.org_id == org_id,
+            Task.lead_id == lead_id,
+            Task.status.in_([TaskStatus.open, TaskStatus.in_progress]),
+        )
+        .order_by(Task.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    out: list[str] = []
+    for t in rows:
+        title = (t.title or "").strip()
+        if not title:
+            continue
+        stage = str(getattr(t, "stage", "") or "").strip()
+        out.append(f"{title} ({stage})" if stage else title)
+    return out
+
+
+def build_enrich_prompts(
+    *,
+    lead: Lead,
+    history_text: str,
+    message: str,
+    open_directives: list[str] | None = None,
+    open_tasks: list[str] | None = None,
+) -> tuple[str, str]:
     allowed = ", ".join(sorted(ALLOWED_TAGS))
     stages = ", ".join(FUNNEL_STAGES)
     current_tags = ", ".join(lead.tags or []) or "(none)"
@@ -310,7 +359,9 @@ def build_enrich_prompts(*, lead: Lead, history_text: str, message: str) -> tupl
         '  "lead_score": 0-100,\n'
         '  "buying_intent": 0-100,\n'
         f'  "suggested_stage": یکی از [{stages}],\n'
-        '  "task": null یا {"title":"...","message":"...","due_hours":24,"priority":1-4},\n'
+        '  "task": null یا {"title":"...","message":"...","due_hours":24,"priority":1-4,'
+        '"reuse":"عنوان یکی از وظایف باز یا null"},\n'
+        '  "resolved_directives": [],\n'
         '  "escalation": false,\n'
         '  "confidence": 0-1\n'
         "}\n"
@@ -321,6 +372,23 @@ def build_enrich_prompts(*, lead: Lead, history_text: str, message: str) -> tupl
         f"فقط از این برچسب‌ها استفاده کن: {allowed}\n"
         "اگر پیگیری فوری لازم نیست task را null بگذار."
     )
+    directives = [str(d).strip() for d in (open_directives or []) if str(d).strip()]
+    if directives:
+        user += (
+            "\n\nدستورهای باز تیم روی این مخاطب (یادداشت اپراتور، نه دانش سازمانی):\n"
+            + "\n".join(f"- {d}" for d in directives[:8])
+            + '\nاگر پیام‌های اخیر مشتری یکی از این موارد را واقعاً قطعی کرد، در "resolved_directives" بیاور:\n'
+            '{"line":"چند کلمه از همان دستور","resolution":"چه شد، کوتاه"}\n'
+            "فقط دربارهٔ دستورهای انسانی؛ خطوط [AI …] را هرگز فهرست نکن و اگر چیزی حل نشده فهرست را خالی بگذار."
+        )
+    tasks = [str(t).strip() for t in (open_tasks or []) if str(t).strip()]
+    if tasks:
+        user += (
+            "\n\nوظایف باز این مخاطب:\n"
+            + "\n".join(f"- {t}" for t in tasks[:5])
+            + "\nاگر پیگیری جدید همان یکی از این وظایف است، در task مقدار reuse را عیناً روی همان عنوان بگذار و "
+            "توضیح اضافه را در message بنویس؛ وظیفهٔ تازه فقط برای موضوع واقعاً جدید."
+        )
     if resolve_lead_channel_slug(lead) == "divar":
         user += (
             "\n\nدیوار — اگر در آخرین پیام یا تاریخچه مشتری نام حقیقی یا موبایل ۰۹… داد، "
@@ -356,7 +424,13 @@ def generate_enrichment(
     history = load_chat_history(db, org_id=org_id, lead_id=lead.id, limit=12)
     history_text = format_chat_history(history, current_message=message)
     system_prompt, user_prompt = build_enrich_prompts(
-        lead=lead, history_text=history_text, message=message
+        lead=lead,
+        history_text=history_text,
+        message=message,
+        open_directives=[
+            ln.text for ln in lead_notes.parse_notes(lead.notes or "") if ln.kind == "directive"
+        ],
+        open_tasks=list_open_task_labels(db, org_id=org_id, lead_id=lead.id),
     )
     try:
         result = generate_llm_text(
@@ -443,6 +517,7 @@ def maybe_create_ai_task(
     source_message_id: str = "",
     summary: str = "",
     tags: list[str] | None = None,
+    suggested_stage: str = "",
 ) -> Any | None:
     if not task_spec:
         return None
@@ -452,22 +527,6 @@ def maybe_create_ai_task(
     title = str(task_spec.get("title") or "").strip()
     if not title:
         return None
-
-    since = datetime.utcnow() - timedelta(hours=24)
-    existing = (
-        db.query(Task)
-        .filter(
-            Task.org_id == org_id,
-            Task.lead_id == lead.id,
-            Task.source == "ai",
-            Task.status.in_([TaskStatus.open, TaskStatus.in_progress]),
-            Task.created_at >= since,
-        )
-        .all()
-    )
-    for t in existing:
-        if (t.title or "").strip() == title:
-            return None
 
     due_hours = float(task_spec.get("due_hours") or 24)
     due_at = datetime.utcnow() + timedelta(hours=due_hours)
@@ -489,6 +548,28 @@ def maybe_create_ai_task(
         description.append(f"خلاصه مکالمه توسط هوش مصنوعی :\n{summary_text}")
     if task_message and task_message != summary_text:
         description.append(f"اقدام پیشنهادی:\n{task_message}")
+    body = "\n\n".join(description) or task_message
+
+    stage = normalize_stage(str(suggested_stage or "")) or normalize_stage(getattr(lead, "stage", ""))
+    # task_merge owns the board columns, so this stays a function-local import.
+    from app.services import task_merge
+
+    candidate = task_merge.find_merge_candidate(
+        db,
+        org_id=org_id,
+        lead_id=lead.id,
+        stage=stage or "",
+        title=title,
+        reuse=str(task_spec.get("reuse") or "").strip()[:200] or None,
+    )
+    if candidate is not None:
+        return task_merge.apply_merge(
+            db,
+            candidate,
+            message=body,
+            due_hours=int(round(due_hours)),
+            priority=int(priority or 2),
+        )
     today = date.today()
     active_sprint = (
         db.query(Sprint)
@@ -501,13 +582,14 @@ def maybe_create_ai_task(
         .first()
     )
     try:
-        return create_task_for_contact(
+        task = create_task_for_contact(
             db,
             org_id=org_id,
             lead_id=lead.id,
             sprint_id=active_sprint.id if active_sprint else None,
             title=title,
-            message="\n\n".join(description) or task_message,
+            stage=stage or "",
+            message=body,
             due_at=due_at,
             source="ai",
             source_message_id=source_message_id or "",
@@ -517,6 +599,7 @@ def maybe_create_ai_task(
         )
     except HTTPException:
         return None
+    return task
 
 
 def apply_enrichment_to_lead(
@@ -550,6 +633,19 @@ def apply_enrichment_to_lead(
     note = str(enrichment.get("note") or "").strip()
     if note:
         lead.notes = append_ai_note(lead.notes or "", note)
+
+    for item in list(enrichment.get("resolved_directives") or []):
+        if not isinstance(item, dict):
+            continue
+        directive = str(item.get("line") or "").strip()
+        if not directive:
+            continue
+        before = lead.notes or ""
+        after = lead_notes.resolve_line(
+            before, directive, str(item.get("resolution") or "").strip()[:160]
+        )
+        if after != before:
+            lead.notes = after
 
     score = _clamp_score(enrichment.get("lead_score"))
     lead.lead_score = score
@@ -603,6 +699,7 @@ def apply_enrichment_to_lead(
         source_message_id=message_id,
         summary=note,
         tags=new_tags,
+        suggested_stage=suggested or "",
     )
 
     escalated = False
