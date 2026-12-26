@@ -64,8 +64,13 @@ def plan(
     """
     api_base = f"http://127.0.0.1:{api_port}/api"
     wa_dir = root / "platform" / "wa-connector"
-    bundle = wa_dir / "dist" / "edge-connector.cjs"
-    node_bin = shutil.which("node") or ""
+    bundle = wa_dir / "dist" / "edge-connector.mjs"
+    # The payload carries its own node.exe beside bidar.cmd, because a customer machine has no
+    # Node and installing one is not on offer. Anywhere else — this server, a developer's box —
+    # fall back to PATH, and with neither the wa child stays "absent" while everything else runs:
+    # a missing WhatsApp must not take the panel down with it.
+    bundled = root / "node.exe"
+    node_bin = str(bundled) if bundled.is_file() else (shutil.which("node") or "")
     return [
         {
             "name": "api",
@@ -371,6 +376,21 @@ class Runner:
                 break
 
 
+def resolve_root(script: Path) -> Path:
+    """The folder that holds platform/ — the payload root, or the exe's own directory.
+
+    The payload lays this file out as <root>/platform/desktop/bidar_desktop.py, so parents[2] is
+    the answer there. A frozen exe is not: its API and UI sit inside the archive and the connectors
+    never do, so the only place they can be is beside the .exe the customer double-clicked.
+    """
+    beside_script = script.parents[2]
+    if (beside_script / "platform" / "desktop").is_dir():
+        return beside_script
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return beside_script
+
+
 def run(
     *,
     script: Path,
@@ -381,7 +401,7 @@ def run(
     version: str = "",
 ) -> int:
     script = Path(script).resolve()
-    root = script.parents[2]
+    root = resolve_root(script)
     specs = plan(root=root, script=script, python_bin=sys.executable, data_dir=data_dir, api_port=api_port)
     runner = Runner(
         specs, root=root, data_dir=data_dir, logs_dir=logs_dir, server=server, version=version

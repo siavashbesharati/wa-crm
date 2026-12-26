@@ -2,10 +2,10 @@
 # Assemble the Windows desktop build on Linux — no Windows machine, no CI runner.
 #
 # PyInstaller cannot cross-compile, which is why platform/desktop/build.ps1 exists. But an exe
-# is not the only shippable form: python.org publishes an *embeddable* CPython for Windows, and
-# PyPI publishes win_amd64 wheels for everything in requirements-win.txt. Both are just files to
-# copy, so the payload here is that runtime + those unpacked wheels + the API source + the static
-# UI export. Nothing is compiled; "build" is download, unzip, zip.
+# is not the only shippable form: python.org publishes an *embeddable* CPython, nodejs.org a bare
+# node.exe, and PyPI win_amd64 wheels for everything in requirements-win.txt. So the payload here
+# is those two runtimes + the unpacked wheels + the API source + the UI export + the three channel
+# connectors, with esbuild as the only tool that runs. No compiler, ever.
 #
 # Output: <out>/bidar-desktop-<version>-win-x64-<stamp>.zip (+ .sha256) — the exact name
 # platform/api/app/routers/desktop.py lists and serves, so dropping it in the releases dir is
@@ -33,6 +33,12 @@ PYTAG="312"
 RUNTIME_ZIP="python-$CPYTHON-embed-amd64.zip"
 RUNTIME_URL="https://www.python.org/ftp/python/$CPYTHON/$RUNTIME_ZIP"
 
+# Node 20 because that is the image the WhatsApp connector runs in on the server, and an LTS.
+# Only node.exe is wanted: no npm, no installer, nothing added to the customer's PATH.
+NODE="20.19.0"
+NODE_EXE="node-v$NODE-win-x64.exe"
+NODE_URL="https://nodejs.org/dist/v$NODE/win-x64/node.exe"
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) VERSION="${2:?}"; shift 2 ;;
@@ -59,7 +65,7 @@ ZIP_NAME="bidar-desktop-$VERSION-win-x64-$STAMP.zip"
 
 say "== bidar windows payload =="
 say "   version  : $VERSION ($STAMP)"
-say "   runtime  : CPython $CPYTHON embeddable win-amd64"
+say "   runtime  : CPython $CPYTHON embeddable + node $NODE, win-amd64"
 say "   out      : $OUT/$ZIP_NAME"
 
 # ---------------------------------------------------------------- UI export
@@ -82,6 +88,15 @@ if [ ! -s "$RUNTIME_CACHED" ]; then
 fi
 [ -s "$RUNTIME_CACHED" ] || die "runtime download failed"
 
+NODE_CACHED="$CACHE/$NODE_EXE"
+if [ ! -s "$NODE_CACHED" ]; then
+    curl -fL --retry 3 -o "$NODE_CACHED.part" "$NODE_URL"
+    # A short node.exe is the worst kind of truncation: Windows refuses to run it, and the wa
+    # connector would then look like a packaging bug rather than a broken download.
+    [ "$(wc -c <"$NODE_CACHED.part")" -gt 60000000 ] || die "node.exe came down short"
+    mv "$NODE_CACHED.part" "$NODE_CACHED"
+fi
+
 # ---------------------------------------------------------------- wheels
 # --only-binary=:all: is the whole point: if PyPI ever lacks a Windows wheel, this fails here
 # instead of shipping a payload that crashes on the customer's machine.
@@ -95,13 +110,38 @@ if [ "$REFRESH_DEPS" -eq 1 ] || [ ! -d "$SITE" ]; then
         --target "$SITE" -r "$HERE/requirements-win.txt"
 fi
 [ -d "$SITE/fastapi" ] || die "dependency cache is incomplete: $SITE"
+[ -d "$SITE/bale" ] || die "no bale package in $SITE — the Bale connector cannot run"
+
+# ---------------------------------------------------------------- whatsapp bundle
+# Baileys is a graph of ESM modules plus a wasm codec that cannot be flattened into a module.
+# esbuild — which the connector's own dependency tree already carries through tsx — produces one
+# .mjs file, and the wasm pair is copied beside it; the connector resolves the codec relative to
+# the bundle, never to the working directory, so the supervisor can start it from anywhere.
+WA_SRC="$ROOT/platform/wa-connector"
+WA_BUILD="$CACHE/wa-build"
+if [ "$REFRESH_DEPS" -eq 1 ] || [ ! -x "$WA_BUILD/node_modules/.bin/esbuild" ]; then
+    say "-- connector node_modules (esbuild + baileys-core)"
+    command -v npm >/dev/null || die "npm is required to bundle the WhatsApp connector"
+    rm -rf "$WA_BUILD"
+    mkdir -p "$WA_BUILD"
+    cp "$WA_SRC/package.json" "$WA_BUILD/"
+    # The lock file when there is one: the same tree the server image installs.
+    [ -f "$WA_SRC/package-lock.json" ] && cp "$WA_SRC/package-lock.json" "$WA_BUILD/"
+    (cd "$WA_BUILD" && npm install --no-audit --no-fund --silent)
+fi
+[ -x "$WA_BUILD/node_modules/.bin/esbuild" ] || die "esbuild is not reachable from wa-connector/package.json"
+WASM_SRC="$WA_BUILD/node_modules/baileys-core/dist/wasm"
+[ -d "$WASM_SRC" ] || die "baileys-core/dist/wasm missing under $WA_BUILD"
+# The bundle is ESM, so require() does not exist — and pino still calls it.
+ESB_BANNER="import { createRequire as __bidarRequire } from 'node:module'; const require = __bidarRequire(import.meta.url);"
 
 # ---------------------------------------------------------------- stage
 STAGE="$OUT/.stage-$STAMP"
 PAYLOAD="$STAGE/bidar"
 say "-- assembling $PAYLOAD"
 rm -rf "$STAGE"
-mkdir -p "$PAYLOAD/platform/api" "$PAYLOAD/platform/desktop" "$PAYLOAD/platform/web" "$PAYLOAD/Lib"
+mkdir -p "$PAYLOAD/platform/api" "$PAYLOAD/platform/desktop" "$PAYLOAD/platform/web" \
+    "$PAYLOAD/platform/wa-connector/dist/wasm" "$PAYLOAD/Lib"
 "$PYTHON_BIN" -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$RUNTIME_CACHED" "$PAYLOAD"
 mv "$SITE" "$PAYLOAD/Lib/site-packages"
 # pip --target drops console-script shims in bin/; they are Unix shells and dead weight here.
@@ -113,6 +153,19 @@ sed -e 's/$/\r/' "$HERE/payload/bidar.cmd" > "$PAYLOAD/bidar.cmd"
 printf '%s\r\n' "$VERSION" > "$PAYLOAD/version.txt"
 cp -r "$ROOT/platform/api/app" "$PAYLOAD/platform/api/app"
 cp "$ROOT/platform/desktop/bidar_desktop.py" "$PAYLOAD/platform/desktop/bidar_desktop.py"
+# bidar.cmd hands the work to the supervisor, which launches edge_sync.py as one of its children:
+# leave either file out and the customer's first double-click dies before it opens a window.
+cp "$ROOT/platform/desktop/supervisor.py" "$PAYLOAD/platform/desktop/supervisor.py"
+cp "$ROOT/platform/desktop/edge_sync.py" "$PAYLOAD/platform/desktop/edge_sync.py"
+cp -r "$ROOT/platform/bale-connector" "$PAYLOAD/platform/bale-connector"
+cp -r "$ROOT/platform/divar-connector" "$PAYLOAD/platform/divar-connector"
+say "-- bundling the WhatsApp connector"
+"$WA_BUILD/node_modules/.bin/esbuild" "$WA_SRC/src/index.ts" \
+    --bundle --platform=node --format=esm --target=node20 \
+    --banner:js="$ESB_BANNER" \
+    --outfile="$PAYLOAD/platform/wa-connector/dist/edge-connector.mjs"
+cp "$WASM_SRC"/*.wasm "$PAYLOAD/platform/wa-connector/dist/wasm/"
+cp "$NODE_CACHED" "$PAYLOAD/node.exe"
 cp -r "$WEB_OUT" "$PAYLOAD/platform/web/out"
 find "$PAYLOAD" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
@@ -128,6 +181,17 @@ PYD=$(find "$PAYLOAD/Lib/site-packages" -name '*.pyd' | wc -l | tr -d ' ')
 [ -f "$PAYLOAD/sqlite3.dll" ] || die "sqlite3.dll missing — the desktop database cannot open"
 [ -f "$PAYLOAD/platform/api/app/main.py" ] || die "API source missing"
 [ -f "$PAYLOAD/platform/web/out/index.html" ] || die "UI export missing from the payload"
+for need in \
+    "platform/desktop/supervisor.py|the supervisor is what starts everything else" \
+    "platform/desktop/edge_sync.py|the laptop cannot reach the server without it" \
+    "platform/bale-connector/main.py|the Bale connector is not in the payload" \
+    "platform/divar-connector/main.py|the Divar connector is not in the payload" \
+    "platform/wa-connector/dist/edge-connector.mjs|the WhatsApp bundle never built" \
+    "node.exe|no node runtime, so WhatsApp cannot pair on the laptop"; do
+    [ -f "$PAYLOAD/${need%%|*}" ] || die "${need#*|} (${need%%|*} missing)"
+done
+WASM=$(find "$PAYLOAD/platform/wa-connector/dist/wasm" -name '*.wasm' | wc -l | tr -d ' ')
+[ "$WASM" -ge 2 ] || die "the Baileys wasm codec did not come along ($WASM of 2 files)"
 
 say "-- payload: $PYD windows extensions, 0 linux objects, $(du -sh "$PAYLOAD" | cut -f1) unpacked"
 

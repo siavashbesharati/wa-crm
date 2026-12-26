@@ -2,17 +2,16 @@
 #
 # Every line here must have a prebuilt win_amd64/cp312 wheel, because
 # build-payload.sh installs with --only-binary=:all: on a Linux box (no compiler, ever).
-# Verified set: 32 wheels, 0 source distributions.
+# Verified set: 39 wheels, 0 source distributions, 0 linux .so objects.
 #
 # Deliberately absent (each one either has no Windows wheel or is server-only):
-#   uvicorn[standard] -> uvloop, httptools, websockets, watchfiles   uvloop has no win_amd64
-#       wheel and is what broke the first probe; uvicorn/loops/auto.py falls back to asyncio
-#       when the import fails, and the desktop app has no websocket or reload path.
+#   uvicorn[standard] -> uvloop, httptools, watchfiles   uvloop has no win_amd64 wheel and is
+#       what broke the first probe; uvicorn/loops/auto.py falls back to asyncio when the import
+#       fails, and the desktop panel has no reload path. That extra's websockets does land here —
+#       through bale-sdk below, which needs it, not through uvicorn.
 #   psycopg[binary]   app/ never imports it and EDITION=desktop forces SQLite (config._apply_edition)
 #   pinecone, pgvector  lazy imports inside the knowledge-base worker; AI runs server-side
 #   zibal             payments are server-edition only; import is lazy and guarded
-#   bale-sdk          the Bale connector is not in the desktop build; bale_auth already raises a
-#       Persian "not installed on the server" error when the import fails
 #   redis             app/services/queue.py imports it lazily and falls back to the DB queue
 #   passlib, alembic  no reference anywhere in app/ (hashing is hashlib/pbkdf2, migrations are
 #       hand-rolled in app/schema_migrations.py)
@@ -28,3 +27,7 @@ httpx>=0.28.0
 requests>=2.32.0
 # pure-python, py3-none-any wheel — safe for --only-binary=:all:
 jdatetime>=5.0.0
+# The Bale connector runs on the customer's machine now. `from bale import ...` is a lazy import
+# inside session.py, so without this line a Bale session dies at pair time instead of at boot.
+# Three wheels: bale-sdk, protobuf, websockets — pure python, no linux objects.
+bale-sdk>=0.1.0

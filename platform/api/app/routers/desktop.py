@@ -187,19 +187,23 @@ try { $rel = Invoke-RestMethod -Uri "$base/api/desktop/releases" -UseBasicParsin
 catch { throw "cannot reach $base - check your internet connection" }
 if (-not $rel.count) { throw 'no build is published yet' }
 
-$latest = "$($rel.latest)"
+# Only a zip can be installed here: an exe is a double-click file that cannot be unpacked
+# into the $app folder the way a zip can, and it carries no connectors. So the newest zip wins,
+# and the exe channel keeps its own numbering for the self-updater.
+$row = $rel.releases | Where-Object { $_.kind -eq 'zip' } | Select-Object -First 1
+if (-not $row) { throw 'no zip build is published yet' }
+$built = "$($row.filename)"
 $have = ''
 if (Test-Path $stamp) { $have = ((Get-Content $stamp -Raw) -as [string]).Trim() }
-if ($have -eq $latest -and (Test-Path $cmd)) {
-    Write-Host "Bidar $latest is already installed - starting."
+if ($have -eq $built -and (Test-Path $cmd)) {
+    Write-Host "Bidar $built is already installed - starting."
     & $cmd
     return
 }
 
-$row = $rel.releases | Where-Object { $_.version -eq $latest } | Select-Object -First 1
 $zip = Join-Path $env:TEMP 'bidar-win-x64.zip'
 $mb = [math]::Round(($row.size_bytes / 1MB), 1)
-Write-Host "Downloading Bidar $latest ($mb MB)..."
+Write-Host "Downloading Bidar $built ($mb MB)..."
 Invoke-WebRequest -Uri "$base$($row.download_url)" -OutFile $zip -UseBasicParsing
 
 $want = "$($row.sha256)".ToLower()
@@ -212,11 +216,13 @@ if ($want.Length -eq 64) {
 }
 
 Write-Host 'Installing...'
-Get-Process python, pythonw -ErrorAction SilentlyContinue |
+# node is in the list because the WhatsApp connector is its own child process and would otherwise
+# hold files open straight through the Remove-Item below.
+Get-Process python, pythonw, node -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -like "$app*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 if (Test-Path $app) { Remove-Item -LiteralPath $app -Recurse -Force }
 Expand-Archive -LiteralPath $zip -DestinationPath $root -Force
-Set-Content -LiteralPath $stamp -Value $latest -Encoding ASCII
+Set-Content -LiteralPath $stamp -Value $built -Encoding ASCII
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
 try {
@@ -228,7 +234,7 @@ try {
     $lnk.Save()
 } catch { }
 
-Write-Host "Bidar $latest is ready - starting. Look for Bidar in the Start Menu."
+Write-Host "Bidar $built is ready - starting. Look for Bidar in the Start Menu."
 & $cmd
 """
 

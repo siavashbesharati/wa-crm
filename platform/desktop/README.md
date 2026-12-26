@@ -4,7 +4,7 @@ Turn this checkout into something a customer runs without installing Python, Nod
 
 | file | runs on | does |
 | --- | --- | --- |
-| `build-payload.sh` | this Linux server | embeddable CPython + win_amd64 wheels + API source + UI export → zip |
+| `build-payload.sh` | this Linux server | embeddable CPython + `node.exe` + win_amd64 wheels + API source + UI export + the three connectors → zip |
 | `requirements-win.txt` | (read by the script) | the desktop dependency set — only packages with Windows wheels |
 | `payload/python312._pth` | inside the zip | sys.path of the shipped runtime; ignores the customer's own Python |
 | `payload/bidar.cmd` | inside the zip | the launcher the customer double-clicks |
@@ -66,8 +66,10 @@ never writes it; a missing file (fresh clone) shows as `dev` rather than failing
 version is monotonic because `D<commit-count>` counts commits — never reissue a version production
 already serves.
 
-`build-payload.sh` is the no-Windows fallback: it assembles an embeddable CPython plus win_amd64
-wheels into a **zip**, not an exe, so it is for verification only.
+`build-payload.sh` is the no-Windows route, and the one a customer is installed from: it assembles
+an embeddable CPython, a bare `node.exe`, the win_amd64 wheels and all three channel connectors into
+a **zip**. `install.ps1` takes the newest zip in the releases directory; the exe stays a
+double-clickable, API-only bundle.
 
 ## What the customer does
 
@@ -77,9 +79,11 @@ One line in `cmd` (no admin, no downloads page, no other software):
 powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr https://bidar-app.ir/api/desktop/install.ps1 -UseBasicParsing | iex"
 ```
 
-Served by `GET /api/desktop/install.ps1`. It reads `/api/desktop/releases`, skips the download when
-`%LOCALAPPDATA%\Bidar\installed.txt` already matches the latest version, verifies SHA-256, extracts
-to `%LOCALAPPDATA%\Bidar\bidar`, adds a Start Menu shortcut, and starts the app. Re-running the same
+Served by `GET /api/desktop/install.ps1`. It reads `/api/desktop/releases` and takes the newest
+**zip** — an exe cannot be unpacked into a folder — skipping the download when
+`%LOCALAPPDATA%\Bidar\installed.txt` already holds that file name (the build stamp inside the name
+is what makes a rebuild install, not just a version bump), verifies SHA-256, extracts to
+`%LOCALAPPDATA%\Bidar\bidar`, adds a Start Menu shortcut, and starts the app. Re-running the same
 line is the update path. The program folder sits *inside* the data folder, so updating replaces code
 but never the database.
 
@@ -87,7 +91,15 @@ Same artifact without the script: unzip, double-click `bidar\bidar.cmd`.
 
 ## What lands on the customer machine
 
-- `bidar\python.exe`, `bidar\Lib\site-packages\`, `bidar\platform\api\app\`, `bidar\platform\web\out\`.
+- `bidar\python.exe` (embeddable CPython), `bidar\node.exe`, `bidar\Lib\site-packages\`,
+  `bidar\platform\api\app\`, `bidar\platform\web\out\`, and the connectors under
+  `bidar\platform\{wa,bale,divar}-connector\` — WhatsApp as a single bundled
+  `dist\edge-connector.mjs` with its `.wasm` codec beside it.
+- `bidar.cmd` runs `bidar_desktop.py supervisor`, which keeps six children up: the API, the worker,
+  the edge sync client and the three connectors. Each connector gets the loopback API address and its
+  own machine-local key file, and writes its own pairing state (Baileys creds, Bale/Divar sessions)
+  into the local database. Nothing of theirs leaves the machine except what `edge_sync` carries: the
+  messages it pushes up and the AI replies it asks for.
 - Data goes to `%LOCALAPPDATA%\Bidar\` — SQLite DB, per-install JWT secret, connector keys
   (encrypted). Never next to the program: it must survive an update.
 - Logs go to `%LOCALAPPDATA%\Bidar\logs\session-<mode>-<stamp>-<pid>.log`, one new file per launch.
@@ -124,10 +136,10 @@ first real run is a one-command test on any Windows 10/11 machine.
 
 | missing | why | where it is tracked |
 | --- | --- | --- |
-| WhatsApp / Bale / Divar connectors | WA is a Node + Baileys process, so it needs a bundled `node.exe`; Bale/Divar libraries are not in `requirements-win.txt` (their imports stay guarded and raise a Persian "not installed" error). The connector *routes* (`wa_connector.py`, `divar_connector.py`, `bale_connector.py`) are in the exe, so a desktop install queues jobs that nothing dequeues — the outbound stays `pending` rather than failing loudly | server-brain `architecture/desktop-distribution.md` §5, §6 |
+| connectors inside the **exe** | `build-payload.sh` carries all three now; `bidar-app.*.exe` does not — PyInstaller was never asked to swallow a 71 MB `node.exe`. A customer who needs WhatsApp/Bale/Divar gets the zip | server-brain `architecture/desktop-distribution.md` §5, §6 |
+| attachments other than voice | only a recording travels (transcribed server-side, then dropped); a photo or a document stays on the laptop and reaches the hosted panel as its kind alone | §5 |
 | entitlement without a key | the operator's ruling removed licence keys and the activation screen: what entitles a machine is its phone number on the server allowlist (`app/services/entitlements.py`), re-asked every 30 minutes by `app/services/entitlement_keeper.py`. None of that runs on a customer laptop yet — the published payload is from before it, so the key-era path is what a current install still carries | §7 |
 | AI / SMS provider keys | never ship in the exe: OTP and LLM calls go through `https://bidar-app.ir/api/router/*` (override with `ROUTER_BASE_URL`) and need internet | §8 |
-| worker process | `bidar.cmd` starts the API only; `bidar_desktop.py worker` exists but nothing launches it | §6 |
 | code signing | needs a certificate | §D2 |
 | installer, updater UI, tray/Tauri shell | the one-line install is enough to test with a real customer | §6 |
 | Vazirmatn self-hosted | the export drops the jsdelivr `<link>`; Windows falls back to Tahoma | — |

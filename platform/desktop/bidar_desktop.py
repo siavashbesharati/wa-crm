@@ -8,9 +8,13 @@ relative to __file__.
 Modes:
   api     (default) FastAPI + the exported Next UI, preceded by a tiny local loader page.
   worker  the background loop (campaign sends, follow-ups, AI queue).
+  sync    the laptop's uplink to the hosted server on its own.
+  supervisor  what bidar.cmd runs: this process plus the worker, the sync client and the three
+              channel connectors, each restarted if it dies.
 
-Channel connectors are not started here: the WhatsApp connector is Node, and Bale/Divar need
-their own frozen entry points. See platform/desktop/README.md for what v1 covers.
+The connectors are children of the supervisor, not of this process: WhatsApp is a bundled Node
+file needing node.exe, Bale and Divar are their own Python trees — all of them beside this file in
+the payload zip, and none of them inside the frozen exe. See platform/desktop/README.md.
 """
 
 from __future__ import annotations
