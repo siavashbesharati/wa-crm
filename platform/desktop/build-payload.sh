@@ -60,7 +60,10 @@ command -v curl >/dev/null || die "curl is required"
 
 WEB_OUT="$ROOT/platform/web/out"
 STAMP="$(date +%Y%m%d-%H%M)"
-[ -n "$VERSION" ] || VERSION="$("$PYTHON_BIN" -c "import json;print(json.load(open('$ROOT/platform/web/package.json')).get('version','0.0.0'))")"
+# The commit count, so a payload and an exe built from the same commit carry the same number
+# (deploy-server.sh does the same for the web images). install.ps1 keys its "already installed"
+# check on the file name, so the build stamp inside it is what makes a rebuild install.
+[ -n "$VERSION" ] || VERSION="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)"
 ZIP_NAME="bidar-desktop-$VERSION-win-x64-$STAMP.zip"
 
 say "== bidar windows payload =="
