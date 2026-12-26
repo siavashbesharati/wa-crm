@@ -107,10 +107,22 @@ Run on Windows after the payload zip exists:
 It needs Inno Setup 6.4+ (`winget install JRSoftware.InnoSetup`), extracts the payload to a staging
 folder, checks that `bidar.cmd`, `python.exe`, `node.exe` and the connector bundle are in it, and
 compiles `bidar-setup.iss` into `bidar-setup-<version>-win-x64-<stamp>.exe` plus its `.sha256`
-sidecar, reusing the payload's own version and stamp so the two artifacts carry one number. Signing
-is opt-in and takes the whole command line —
-`-SignCommand "signtool sign /fd SHA256 /a /tr <tsa> /td SHA256 $f"` — which signs the uninstaller too.
-Nothing in the installer adds a firewall rule, an exclusion, a scheduled task or an autostart entry.
+sidecar, reusing the payload's own version and stamp so the two artifacts carry one number.
+
+Signing is opt-in and takes the whole signtool command line, in **single quotes** - in double quotes
+PowerShell expands `$f` to nothing before the script ever sees it:
+
+```powershell
+.\platform\desktop\build-setup.ps1 -SignCommand 'signtool sign /fd SHA256 /a /tr <tsa> /td SHA256 $f'
+```
+
+That line is handed to ISCC as the sign tool the installer script names, and it signs the uninstaller
+too, which Windows checks separately when setup replaces an install.
+
+Nothing in the installer adds a firewall rule, an exclusion, a scheduled task or an autostart entry. An
+upgrade clears the payload's own `Lib` and `platform` trees before writing the new ones, Inno's install
+log goes to the user's TEMP folder and never to the data folder, and a declined UAC prompt makes
+`install.ps1` run the same installer again with `/CURRENTUSER` so the update still lands per-user.
 
 Copy `bidar-setup-*.exe` and its `.sha256` next to the payload files in `BIDAR_RELEASES_DIR`
 (`/var/lib/bidar/releases/`); from that moment `install.ps1` and the panel hand customers the

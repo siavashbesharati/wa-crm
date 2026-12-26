@@ -72,24 +72,37 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-; The dialog and the /NOALLUSERS switch both let a machine without an admin answer take the
-; per-user route rather than being stuck with a failed install.
+; The dialog and the /CURRENTUSER switch both let a machine without an admin answer take the
+; per-user route rather than being stuck with a failed install. /VERYSILENT suppresses the dialog, so
+; install.ps1 passes the switch itself when setup reports that it could not get administrator rights.
 PrivilegesRequiredOverridesAllowed=dialog commandline
 ; force, not yes: this runs as /VERYSILENT from install.ps1, where a prompt cannot be answered and
 ; a locked file would simply fail the upgrade. Applies to the uninstaller as well.
 CloseApplications=force
 RestartApplications=no
-; A sign command turns into one named tool plus the line that selects it; the uninstaller is
-; signed by the same command, because Windows checks it on its own during an upgrade.
+; Inno puts the setup log in the user's TEMP folder, never under {app}, so an upgrade that did not
+; replace a file can be read from the log the customer sends instead of reproduced on their machine.
+SetupLogging=yes
+; Inno looks a sign tool up by name, and a name it does not know is a compile error, so
+; build-setup.ps1 declares it on the command line as -sbidar=$p: $p stands for the parameters, which is
+; where the line below is substituted, and $f inside it becomes each file in turn. The uninstaller is
+; signed by the same command, because Windows checks it on its own when setup replaces an install.
 #ifdef SignCmd
 SignTool=bidar {#SignCmd}
-Sign=bidar
 SignedUninstaller=yes
 #endif
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional:"; Flags: unchecked
 Name: "launch"; Description: "Start {#AppName} when the installation finishes"; GroupDescription: "Additional:"
+
+[InstallDelete]
+; ignoreversion replaces the files a build ships and leaves the ones it dropped. A stale module under
+; Lib or an old connector under platform is invisible from the app and very hard to explain from a
+; support ticket, so the two trees that every payload ships whole are cleared first. Program code
+; only - nothing under {localappdata} is ever named here.
+Type: filesandordirs; Name: "{app}\Lib"
+Type: filesandordirs; Name: "{app}\platform"
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -108,18 +121,26 @@ var
   ResultCode: Integer;
   Args: String;
   Root: String;
+  Legacy: String;
   Quote: String;
 begin
+  { Two trees can hold a running copy of the same app: this install, and the older zip layout under
+    %LOCALAPPDATA%\Bidar\bidar, which an upgrade-over-zip does not own but absolutely shares a database
+    with. Both are checked - two supervisors on one sqlite file is a corrupted install waiting to
+    happen. The path alone is not enough either: these three executable names are shared with anything
+    else the customer runs, a bare folder prefix also matches a sibling whose name merely starts the
+    same way, and unins000.exe lives in {app} while an uninstall is running, so it must not be caught. }
   Root := ExpandConstant('{app}');
-  if not DirExists(Root) then Exit;
-  { The supervisor's children are the API, the worker, the sync client and three channel
-    connectors, and every one of them runs from this folder. Matching on the executable path is what
-    makes this safe to do: python.exe, pythonw.exe and node.exe are shared names, and killing them by
-    name would take whatever else the customer happens to run down with them. }
+  Legacy := ExpandConstant('{localappdata}\{#AppName}\bidar');
+  if not (DirExists(Root) or DirExists(Legacy)) then Exit;
+  if Root[Length(Root)] <> '\' then Root := Root + '\';
+  if Legacy[Length(Legacy)] <> '\' then Legacy := Legacy + '\';
   Quote := Chr(39);
   Args := '-NoProfile -Command "Get-CimInstance Win32_Process | ' +
-    'Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith(' + Quote + Root + Quote +
-    ', [StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Where-Object { $_.Name -match ' + Quote + '^(python|pythonw|node)\.exe$' + Quote +
+    ' -and $_.ExecutablePath -and ($_.ExecutablePath.StartsWith(' + Quote + Root + Quote +
+    ', [StringComparison]::OrdinalIgnoreCase) -or $_.ExecutablePath.StartsWith(' +
+    Quote + Legacy + Quote + ', [StringComparison]::OrdinalIgnoreCase)) } | ' +
     'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Args, '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode) then

@@ -211,6 +211,9 @@ def download(version: str, kind: str = Query(default="", pattern="^(setup|exe|zi
 _CUSTOMER_SCRIPT = """# Bidar - install / update, Windows 10+. Prefers the published installer, else the payload zip.
 # Python and Node travel inside the download, so nothing has to be installed on the machine first.
 $ErrorActionPreference = 'Stop'
+# The progress bar Invoke-WebRequest draws is slower than the transfer itself, and over a few hundred
+# megabytes it is enough to make a customer think the line has hung.
+$ProgressPreference = 'SilentlyContinue'
 if ($PSVersionTable.PSVersion.Major -lt 5) { throw 'Windows 10 or newer is required' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -249,6 +252,19 @@ function Find-BidarLauncher {
     )
     return ($places | Where-Object { Test-Path $_ } | Select-Object -First 1)
 }
+
+# Stopping the code that is about to be replaced, by full path, and only the three names the payload
+# runs. Get-Process is not used: reading .Path off a process this session cannot query throws, and with
+# Stop as the preference one inaccessible system process ends the whole install instead of being
+# skipped. Get-CimInstance keeps that failure inside the cmdlet, where SilentlyContinue can eat it.
+function Stop-BidarCode([string]$dir) {
+    if (-not $dir) { return }
+    $prefix = $dir.TrimEnd('\\') + '\\'
+    Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, 'OrdinalIgnoreCase') } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 1200
+}
 $launch = Find-BidarLauncher
 $have = ''
 if (Test-Path $stamp) { $have = ((Get-Content $stamp -Raw) -as [string]).Trim() }
@@ -279,20 +295,32 @@ if ($want.Length -eq 64) {
 if ($via -eq 'setup') {
     # A machine that came from the zip layout runs its code out of $app, which the installer does
     # not own and therefore cannot stop. Left alone, it keeps its channels open beside the new copy.
-    Get-Process python, pythonw, node -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$app*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-BidarCode $app
     Write-Host "Installing (a UAC prompt is expected) - your data in $root is left untouched."
-    $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+    $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-')
+    $p = Start-Process -FilePath $file -ArgumentList $flags -Wait -PassThru
+    $code = $p.ExitCode
+    if ($code -eq 1 -or $code -eq 3 -or $code -eq 5 -or $code -eq 6) {
+        # All four mean the elevation answer was never given. The installer is built with
+        # PrivilegesRequiredOverridesAllowed, but /VERYSILENT suppresses the dialog that offers another
+        # way, so the switch is the other way: the same file installs into this user's own Program
+        # folder. Refusing the prompt must not be the end of an update.
+        Write-Host "Setup did not get administrator rights (code $code) - installing per-user instead."
+        $flags += '/CURRENTUSER'
+        $p = Start-Process -FilePath $file -ArgumentList $flags -Wait -PassThru
+        $code = $p.ExitCode
+    }
+    if ($null -ne $code -and $code -ne 0) {
+        throw "the installer stopped with code $code - $file is left in place if you would rather run it by hand"
+    }
     Remove-Item $file -Force -ErrorAction SilentlyContinue
-    if ($p.ExitCode -ne 0) { throw "the installer stopped with code $($p.ExitCode) (1 usually means elevation was refused - run it yourself, or accept the prompt)" }
     $launch = Find-BidarLauncher
     if (-not $launch) { throw 'the installer reported success but no bidar.cmd was found' }
 } else {
     Write-Host 'Installing...'
-    # node is in the list because the WhatsApp connector is its own child process and would otherwise
-    # hold files open straight through the Remove-Item below.
-    Get-Process python, pythonw, node -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$app*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    # node is among the names the helper stops because the WhatsApp connector is its own child process
+    # and would otherwise hold files open straight through the Remove-Item below.
+    Stop-BidarCode $app
     if (Test-Path $app) { Remove-Item -LiteralPath $app -Recurse -Force }
     Expand-Archive -LiteralPath $file -DestinationPath $root -Force
     Remove-Item $file -Force -ErrorAction SilentlyContinue

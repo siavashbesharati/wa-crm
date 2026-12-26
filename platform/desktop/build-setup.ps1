@@ -4,13 +4,14 @@ Wraps the Linux-built payload zip in an Inno Setup installer: bidar-setup.<versi
 
   .\platform\desktop\build-setup.ps1
   .\platform\desktop\build-setup.ps1 -PayloadZip D:\out\bidar-desktop-418-win-x64-20261226-1116.zip
-  .\platform\desktop\build-setup.ps1 -SignCommand "signtool sign /fd SHA256 /a /tr http://timestamp.digicert.com /td SHA256 `$f"
+  .\platform\desktop\build-setup.ps1 -SignCommand 'signtool sign /fd SHA256 /a /tr http://timestamp.digicert.com /td SHA256 $f'
 
 Reads the version and the build stamp out of the payload file name, so the installer and the payload
 it carries are numbered the same. Needs Inno Setup 6.4 or newer (winget install JRSoftware.InnoSetup)
 and, for signing, signtool.exe from the Windows SDK on PATH plus a code-signing certificate in the
-machine's certificate store (or /p12 + /pfxpass inside the sign command). This script signs what it
-is given and builds nothing itself.
+machine's certificate store (or /p12 + /pfxpass inside the sign command). The sign command goes in
+single quotes: PowerShell expands an unquoted $f in a double-quoted argument, and ISCC is then handed a
+sign command with no file in it. This script signs what it is given and builds nothing itself.
 #>
 [CmdletBinding()]
 param(
@@ -72,8 +73,11 @@ if (Test-Path -LiteralPath $Icon) {
 } else {
     Write-Host "   no $Icon - the shortcuts will show the generic batch-file icon" -ForegroundColor Yellow
 }
-if ((Get-Content -LiteralPath (Join-Path $Payload "version.txt") -Raw).Trim() -ne $Version) {
-    Write-Host "   note: version.txt says $((Get-Content -LiteralPath (Join-Path $Payload "version.txt") -Raw).Trim()), the file name says $Version" -ForegroundColor Yellow
+# Get-Content -Raw gives $null for a zero-length file, and StrictMode refuses .Trim() on it.
+$VersionTxt = (Get-Content -LiteralPath (Join-Path $Payload "version.txt") -Raw)
+if ($VersionTxt) { $VersionTxt = "$VersionTxt".Trim() } else { $VersionTxt = "" }
+if ($VersionTxt -ne $Version) {
+    Write-Host "   note: version.txt says '$VersionTxt', the file name says $Version" -ForegroundColor Yellow
 }
 
 # ---------------------------------------------------------------- iscc
@@ -96,6 +100,10 @@ $Defines = @("/DAppVersion=$Version", "/DAppStamp=$Stamp", "/DPayloadDir=$Payloa
 if ($SignCommand) {
     if (-not (Get-Command signtool.exe -ErrorAction SilentlyContinue)) { Fail "a sign command was given but signtool.exe is not on PATH - install the Windows SDK signing tools" }
     $Defines += "/DSignCmd=$SignCommand"
+    # bidar-setup.iss selects the sign tool by name, and Inno only knows a name it was handed on the
+    # command line, so this is what makes that line compile. $p is the tool's parameters - the
+    # /DSignCmd value above - and the single quotes keep PowerShell from interpolating it away.
+    $Defines += '/Sbidar=$p'
 } else {
     Write-Host "   unsigned build: SmartScreen will warn on a machine that has never seen this file" -ForegroundColor Yellow
 }
