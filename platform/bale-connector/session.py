@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import random
@@ -25,9 +26,21 @@ from mapper import (
     parse_token_blob,
     peer_key,
     phone_from_contact_records,
+    voice_file_ref,
 )
 
 log = logging.getLogger("bale-connector.session")
+
+VOICE_MAX_BYTES = 6_000_000
+
+
+def _fetch_voice_bytes(url: str) -> bytes:
+    import requests
+
+    resp = requests.get(url, timeout=30)
+    resp.raise_for_status()
+    body = resp.content or b""
+    return body if len(body) <= VOICE_MAX_BYTES else b""
 
 
 class SessionHandle:
@@ -375,6 +388,34 @@ class SessionHandle:
                 pass
         log.info("[Bale] Dialog sync completed account=%s dialogs=%s", self.account_id, len(dialogs))
 
+    async def _attach_voice(self, client: Any, event: Any, payload: dict[str, Any]) -> None:
+        """Put the voice note bytes on the payload so the API can transcribe them.
+
+        Bale hands out a short-lived URL for the file, and the API only reads audio
+        from a `data:…;base64` URI, so the download has to happen here.
+        """
+        if payload.get("direction") != "inbound" or payload.get("media_type") != "audio":
+            return
+        ref = voice_file_ref(getattr(event, "content", None))
+        if ref is None:
+            return
+        file_id, access_hash, mime = ref
+        try:
+            resp = await client.files.GetNasimFileUrl(
+                file={"fileId": file_id, "accessHash": access_hash}
+            )
+            url = str(getattr(getattr(resp, "fileUrl", None), "url", "") or "")
+            if not url.startswith("http"):
+                return
+            data = await asyncio.to_thread(_fetch_voice_bytes, url)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("[Bale] voice fetch failed: %s", type(exc).__name__)
+            return
+        if not data:
+            return
+        payload["media_url"] = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+        log.info("[Bale] Voice note attached account=%s bytes=%s", self.account_id, len(data))
+
     async def _handle_event(self, client: Any, event: Any) -> None:
         title = ""
         username = ""
@@ -395,6 +436,7 @@ class SessionHandle:
         )
         if not payload:
             return
+        await self._attach_voice(client, event, payload)
         log.info("[Bale] Incoming message received account=%s", self.account_id)
         try:
             api.ingest(self.account_id, payload)

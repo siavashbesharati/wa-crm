@@ -173,6 +173,21 @@ def content_body(content: Any) -> tuple[str, str]:
     return str(text or f"[{kind}]"), kind or "text"
 
 
+def voice_file_ref(content: Any) -> tuple[int, int, str] | None:
+    """(file_id, access_hash, mime) for a voice note, or None when not downloadable."""
+    if content is None or str(getattr(content, "kind", "") or "") != "media":
+        return None
+    media = getattr(content, "media", None)
+    if media is None or str(getattr(media, "kind", "") or "") not in ("voice", "audio"):
+        return None
+    file_id = int(getattr(media, "file_id", 0) or 0)
+    access_hash = int(getattr(media, "access_hash", 0) or 0)
+    if not file_id or not access_hash:
+        return None
+    mime = (str(getattr(media, "mime", "") or "").split(";")[0].strip() or "audio/ogg")
+    return file_id, access_hash, mime
+
+
 def map_history_message(
     *,
     account_id: str,
