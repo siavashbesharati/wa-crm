@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.deps import SuperAuthContext, get_super_auth
+from app.deps import AuthContext, SuperAuthContext, get_auth, get_super_auth
 from app.models import (
     ChannelAccount,
     ChannelType,
@@ -582,6 +582,49 @@ class EdgeVoiceModeIn(BaseModel):
 
 class EdgeRevokeIn(BaseModel):
     install_id: str = Field(min_length=1, max_length=36)
+
+
+@router.get("/my-installs")
+def list_my_installs(
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """This business's own machines, so their panel can say why the AI went quiet."""
+    _hosted_only()
+    now = datetime.utcnow()
+    cutoff = now - timedelta(seconds=EDGE_ONLINE_SEC)
+    rows = (
+        db.query(EdgeInstall)
+        .filter(EdgeInstall.org_id == auth.org.id, EdgeInstall.status == "active")
+        .order_by(EdgeInstall.last_seen_at.desc())
+        .limit(10)
+        .all()
+    )
+    lines: dict[str, int] = {}
+    for acc in (
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.hosting == "edge")
+        .all()
+    ):
+        lines[acc.install_id] = lines.get(acc.install_id, 0) + 1
+    out = []
+    for row in rows:
+        seen = row.last_seen_at
+        out.append(
+            {
+                "id": row.id,
+                "hostname": row.hostname,
+                "app_version": row.app_version,
+                "online": bool(seen and seen >= cutoff),
+                "seconds_since_seen": int((now - seen).total_seconds()) if seen else None,
+                "backlog": int(row.backlog or 0),
+                "services": json.loads(row.services_json or "{}"),
+                "last_error": row.last_error,
+                "lines": lines.get(row.install_id, 0),
+                "last_seen_at": seen.isoformat() if seen else "",
+            }
+        )
+    return out
 
 
 @router.post("/installs/revoke")
