@@ -11,7 +11,7 @@ import { useToast } from "@/components/ui/Toast";
 type Release = {
   version: string;
   filename: string;
-  kind: "exe" | "zip";
+  kind: "setup" | "exe" | "zip";
   size_bytes: number;
   built_at: number;
   sha256: string;
@@ -26,6 +26,12 @@ type ReleasesOut = {
 };
 
 const LATEST_DOWNLOAD_URL = "/api/desktop/download/latest";
+
+function kindLabel(kind: string) {
+  if (kind === "setup") return "نصب‌کننده، دو کلیک";
+  if (kind === "exe") return "تک‌فایل، دو کلیک";
+  return "zip، باید استخراج شود";
+}
 
 function sizeLabel(bytes: number) {
   if (!bytes) return "—";
@@ -800,6 +806,7 @@ export default function SuperDesktopPage() {
               <thead>
                 <tr>
                   <th>نسخه</th>
+                  <th>قالب</th>
                   <th>حجم</th>
                   <th>ساخت</th>
                   <th>SHA-256</th>
@@ -818,6 +825,7 @@ export default function SuperDesktopPage() {
                         </>
                       ) : null}
                     </td>
+                    <td>{kindLabel(release.kind)}</td>
                     <td>{sizeLabel(release.size_bytes)}</td>
                     <td>{new Date(release.built_at * 1000).toLocaleString("fa-IR")}</td>
                     <td>
@@ -850,7 +858,7 @@ export default function SuperDesktopPage() {
                 ↓ {releases[0].filename}
               </a>
               <span style={{ opacity: 0.75 }}>
-                {sizeLabel(releases[0].size_bytes)} · {releases[0].kind === "exe" ? "تک‌فایل، دو کلیک" : "zip، باید استخراج شود"}
+                {sizeLabel(releases[0].size_bytes)} · {kindLabel(releases[0].kind)}
               </span>
               <button type="button" className="btn btn-sm" onClick={() => copyLink(LATEST_DOWNLOAD_URL)}>
                 کپی لینک
@@ -858,12 +866,12 @@ export default function SuperDesktopPage() {
             </div>
           </Card>
         ) : null}
-        {releases.some((r) => r.kind === "zip") ? (
+        {releases.some((r) => r.kind === "setup" || r.kind === "zip") ? (
           <Card
             title="دستور نصب برای مشتری"
             help={{
               title: "چطور کار می‌کند",
-              body: "مشتری همین یک خط را در cmd اجرا می‌کند: نسخه آخر را از همین سرور می‌گیرد، sha256 را می‌سنجد، در %LOCALAPPDATA%\\Bidar باز می‌کند و برنامه را بالا می‌آورد. اجرای دوباره همان خط یعنی آپدیت. نه ادمین لازم دارد، نه پایتون یا نود."
+              body: "مشتری همین یک خط را در cmd اجرا می‌کند: نصب‌کنندهٔ آخر را از همین سرور می‌گیرد، sha256 را می‌سنجد و بی‌سؤال نصبش می‌کند؛ برنامه در Program Files و دیتابیس و نشست کانال‌ها در %LOCALAPPDATA%\\Bidar. اجرای دوباره همان خط یعنی آپدیت. اگر فقط zip منتشر شده باشد همان را نصب می‌کند. پایتون و نود لازم نیست؛ برای نصب‌کننده یک بار تأیید UAC می‌آید."
             }}
           >
             <div dir="ltr" style={{ display: "flex", gap: 8, alignItems: "stretch", flexWrap: "wrap" }}>

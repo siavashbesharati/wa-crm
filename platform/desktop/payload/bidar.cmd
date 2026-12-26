@@ -5,6 +5,7 @@ rem (unzipping a newer build over this one) cannot touch the database.
 setlocal
 chcp 65001 >nul
 set "PYTHONUTF8=1"
+set "PYTHONDONTWRITEBYTECODE=1"
 set "EDITION=desktop"
 set "APP_ENV=production"
 cd /d "%~dp0"

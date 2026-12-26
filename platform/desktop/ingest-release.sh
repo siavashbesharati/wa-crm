@@ -5,7 +5,7 @@
 # into `test -z M path` on the server.
 #
 #   pre   prepare the checkout and the staging directory (runs before the scp)
-#   post  verify the upload, install it, deploy (runs after the scp)
+#   post  verify everything that was staged, install it, deploy (runs after the scp)
 set -euo pipefail
 
 phase="${1:-}"
@@ -31,29 +31,47 @@ pre)
     printf 'Server at %s, staging in %s\n' "$(git rev-parse --short HEAD)" "$stage"
     ;;
 post)
-    exe="${6:-}"
-    sidecar="${7:-}"
-    [ -f "$stage/$exe" ] || { printf 'Upload missing: %s/%s\n' "$stage" "$exe" >&2; exit 1; }
-    [ -f "$stage/$sidecar" ] || { printf 'Upload missing: %s/%s\n' "$stage" "$sidecar" >&2; exit 1; }
-    expected="$(cut -d ' ' -f 1 "$stage/$sidecar" | tr 'A-F' 'a-f' | tr -d '\r\n')"
-    actual="$(sha256sum "$stage/$exe" | cut -d ' ' -f 1)"
-    [ "$expected" = "$actual" ] || {
-        printf 'Checksum mismatch for %s\nexpected %s\nactual   %s\n' "$exe" "$expected" "$actual" >&2
-        exit 1
-    }
+    # One build can arrive as two artifacts — the frozen exe and the installer wrapped around a
+    # payload — so the upload is a directory, not a filename: every artifact in it is checked against
+    # its own sidecar before anything is allowed to land.
+    shopt -s nullglob
+    uploads=("$stage"/*.exe "$stage"/*.zip)
+    [ "${#uploads[@]}" -gt 0 ] || { printf 'Nothing was staged in %s\n' "$stage" >&2; exit 1; }
     cd "$repo"
-    # The UI version string is compiled into the archive on Windows, so the file name is only a
-    # claim: an exe exported without NEXT_PUBLIC_APP_VERSION shows an old number forever and keeps
-    # telling its customers an update exists. Read the claim back out of the binary before it lands.
-    if command -v python3 >/dev/null 2>&1; then
-        python3 "$repo/platform/desktop/inspect-exe.py" "$stage/$exe"
-    else
-        printf 'python3 is not installed here, the bundled UI version was NOT verified\n' >&2
-    fi
-    mv -f "$stage/$exe" "$releases/$exe"
-    mv -f "$stage/$sidecar" "$releases/$sidecar"
+    # Nothing lands until every upload has been checked: a build published as two artifacts where one
+    # arrived truncated should leave the previous release whole rather than half-swapped.
+    verified=()
+    for file in "${uploads[@]}"; do
+        name="$(basename "$file")"
+        sidecar="$file.sha256"
+        [ -f "$sidecar" ] || { printf 'Upload missing checksum: %s\n' "$sidecar" >&2; exit 1; }
+        expected="$(cut -d ' ' -f 1 "$sidecar" | tr 'A-F' 'a-f' | tr -d '\r\n')"
+        actual="$(sha256sum "$file" | cut -d ' ' -f 1)"
+        [ "$expected" = "$actual" ] || {
+            printf 'Checksum mismatch for %s\nexpected %s\nactual   %s\n' "$name" "$expected" "$actual" >&2
+            exit 1
+        }
+        # The UI version string is compiled into the archive on Windows, so the file name is only a
+        # claim: an exe exported without NEXT_PUBLIC_APP_VERSION shows an old number forever and keeps
+        # telling its customers an update exists. Read the claim back out of the binary before it
+        # lands. A payload zip and the installer built from it carry their own version.txt instead.
+        case "$name" in
+        bidar-app.*.exe | bidar-desktop-*.exe)
+            if command -v python3 >/dev/null 2>&1; then
+                python3 "$repo/platform/desktop/inspect-exe.py" "$file"
+            else
+                printf 'python3 is not installed here, the bundled UI version was NOT verified\n' >&2
+            fi
+            ;;
+        esac
+        verified+=("$file" "$sidecar" "$name")
+    done
+    for ((i = 0; i < ${#verified[@]}; i += 3)); do
+        mv -f "${verified[i]}" "$releases/${verified[i + 2]}"
+        mv -f "${verified[i + 1]}" "$releases/${verified[i + 2]}.sha256"
+    done
     rmdir "$stage"
-    printf 'Installed %s (sha256 %s)\n' "$exe" "$actual"
+    printf 'Installed %s\n' "$(for ((i = 2; i < ${#verified[@]}; i += 3)); do printf '%s ' "${verified[i]}"; done)"
     bash platform/desktop/fetch-release.sh
     # The build runs detached behind a lock: deploy-server.sh needs minutes, and a Windows ssh
     # session that drops mid-build used to leave the deploy half-done with nothing to read back.
@@ -73,7 +91,7 @@ post)
     [ "$rc" -eq 0 ] || exit 1
     ;;
 *)
-    printf 'Usage: ingest-release.sh pre|post <repo> <branch> <stage> <releases> [exe] [sidecar]\n' >&2
+    printf 'Usage: ingest-release.sh pre|post <repo> <branch> <stage> <releases>\n' >&2
     exit 2
     ;;
 esac

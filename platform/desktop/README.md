@@ -12,7 +12,7 @@ Turn this checkout into something a customer runs without installing Python, Nod
 | `bidar.spec` | Windows (via PyInstaller) | freeze recipe; bundles `platform/web/out` as `web/`, uses `bidar.ico` |
 | `bidar_desktop.py` | either | the entry point: sets `EDITION=desktop`, serves, opens a browser |
 | `publish.ps1` | Windows | one-shot release: build, push the branch, ship the exe to this server, deploy |
-| `ingest-release.sh` | this Linux server (via ssh) | the server half of `publish.ps1`: `pre` pulls and opens the staging dir, `post` verifies, installs, deploys |
+| `ingest-release.sh` | this Linux server (via ssh) | the server half of `publish.ps1`: `pre` pulls and opens the staging dir, `post` verifies every staged artifact, installs them, deploys |
 | `fetch-release.sh` | this Linux server | verifies every release binary and its checksum in `platform/desktop/releases` |
 | `inspect-exe.py` | either (stdlib only) | reads the version literal back out of an exe's bundled UI, so a wrong label cannot be published |
 
@@ -27,11 +27,12 @@ PyInstaller cannot cross-compile, and the operator's own Windows machine is the 
 .\platform\desktop\build.ps1                        # build only -> dist\desktop\bidar-app.D<commit-count>.exe
 ```
 
-`publish.ps1` resolves the branch and version itself: it builds, verifies the exe against its
-`.sha256`, pushes the branch, then asks the server for two things through `ingest-release.sh` —
+`publish.ps1` resolves the branch and version itself: it builds, verifies every artifact against its
+`.sha256` — the frozen exe, plus the newest `bidar-setup-*-win-x64-*.exe` whenever `build-setup.ps1`
+has produced one — pushes the branch, then asks the server for two things through `ingest-release.sh` —
 `pre` (clean tree, else it prints the offending files and stops) `pull --ff-only` and open a `/tmp`
-staging dir, then `post` (re-check the checksum on the server, move both files into
-`platform/desktop/releases`, run `fetch-release.sh`, then `deploy-server.sh` **detached** behind
+staging dir, then `post` (re-check each checksum on the server, and only once all of them pass move
+the files into `platform/desktop/releases`, run `fetch-release.sh`, then `deploy-server.sh` **detached** behind
 `/tmp/bidar-deploy.lock` so a reset connection cannot abort a build halfway). `-SkipBuild`,
 `-SkipWeb` and `-SkipServer` do one half at a time. The remote work sits in a shell file on purpose:
 Windows PowerShell 5.1 strips double quotes from native arguments, which used to turn
@@ -80,12 +81,40 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr https://bidar-app.ir
 ```
 
 Served by `GET /api/desktop/install.ps1`. It reads `/api/desktop/releases` and takes the newest
-**zip** — an exe cannot be unpacked into a folder — skipping the download when
-`%LOCALAPPDATA%\Bidar\installed.txt` already holds that file name (the build stamp inside the name
-is what makes a rebuild install, not just a version bump), verifies SHA-256, extracts to
-`%LOCALAPPDATA%\Bidar\bidar`, adds a Start Menu shortcut, and starts the app. Re-running the same
-line is the update path. The program folder sits *inside* the data folder, so updating replaces code
-but never the database.
+**installer**, falling back to the newest **zip** when only a payload has been published (an
+`exe` is a frozen single file and cannot be unpacked into a folder, so it is never installed this
+way). It skips the download when `%LOCALAPPDATA%\Bidar\installed.txt` already holds that file name
+(the build stamp inside the name is what makes a rebuild install, not just a version bump), verifies
+SHA-256, installs, and starts the app. Re-running the same line is the update path.
+
+With an installer the program folder goes to `%ProgramFiles%\Bidar` (or the user's own Programs
+folder when UAC is refused), the Start Menu entry and the Add/Remove Programs entry are the
+installer's, and upgrading stops the running processes by path before replacing files. With the zip
+fallback the program folder sits *inside* the data folder instead. Either way the customer database,
+channel sessions and connector keys stay in `%LOCALAPPDATA%\Bidar`, which no update or uninstall
+step touches.
+
+### `build-setup.ps1` — the installer
+
+Run on Windows after the payload zip exists:
+
+```powershell
+.\platform\desktop\build.ps1          # (optional) the frozen single-file exe, API only
+# copy the payload zip from the server, then:
+.\platform\desktop\build-setup.ps1 -PayloadZip .\dist\desktop\bidar-desktop-418-win-x64-20261226-1116.zip
+```
+
+It needs Inno Setup 6.4+ (`winget install JRSoftware.InnoSetup`), extracts the payload to a staging
+folder, checks that `bidar.cmd`, `python.exe`, `node.exe` and the connector bundle are in it, and
+compiles `bidar-setup.iss` into `bidar-setup-<version>-win-x64-<stamp>.exe` plus its `.sha256`
+sidecar, reusing the payload's own version and stamp so the two artifacts carry one number. Signing
+is opt-in and takes the whole command line —
+`-SignCommand "signtool sign /fd SHA256 /a /tr <tsa> /td SHA256 $f"` — which signs the uninstaller too.
+Nothing in the installer adds a firewall rule, an exclusion, a scheduled task or an autostart entry.
+
+Copy `bidar-setup-*.exe` and its `.sha256` next to the payload files in `BIDAR_RELEASES_DIR`
+(`/var/lib/bidar/releases/`); from that moment `install.ps1` and the panel hand customers the
+installer instead of the zip, and the payload stays published for anyone who wants the folder.
 
 Same artifact without the script: unzip, double-click `bidar\bidar.cmd`.
 
