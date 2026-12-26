@@ -410,10 +410,34 @@ def run_worker() -> int:
     return 0
 
 
+def run_supervisor(port: int) -> int:
+    _setup_session_log("supervisor")
+    import supervisor
+
+    return supervisor.run(
+        script=Path(__file__).resolve(),
+        data_dir=_data_dir(),
+        logs_dir=_logs_dir(),
+        api_port=port,
+        server=(os.environ.get("BIDAR_EDGE_SERVER") or "").strip(),
+        version=(os.environ.get("BIDAR_VERSION") or "").strip(),
+    )
+
+
 def main(argv: list[str]) -> int:
     _env()
     mode = (argv[1] if len(argv) > 1 else "api").strip().lower()
     port = _port()
+    if mode in ("supervisor", "all", "start"):
+        # Already running is the common case, not an error: give them the window that exists.
+        if not _port_is_free(port):
+            url = f"http://127.0.0.1:{port}/"
+            if _browser_disabled():
+                print(f"already running: {url}", file=sys.stderr)
+            else:
+                webbrowser.open(url)
+            return 0
+        return run_supervisor(port)
     if mode in ("api", "serve", ""):
         # A second launch is a user asking for the app, not an error: show the running one.
         if not _port_is_free(port):

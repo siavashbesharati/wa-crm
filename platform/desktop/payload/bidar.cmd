@@ -8,7 +8,7 @@ set "PYTHONUTF8=1"
 set "EDITION=desktop"
 set "APP_ENV=production"
 cd /d "%~dp0"
-"%~dp0python.exe" -X utf8 "%~dp0platform\desktop\bidar_desktop.py" api
+"%~dp0python.exe" -X utf8 "%~dp0platform\desktop\bidar_desktop.py" supervisor
 if errorlevel 1 (
     echo.
     echo Bidar stopped with an error. Screenshot this window and send it to support.
