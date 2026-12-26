@@ -18,6 +18,7 @@ from app.services.ai_reply import (
     load_chat_history,
 )
 from app.services.channel_labels import resolve_lead_channel_slug
+from app.services.jalali import now_label
 from app.services.lead_contact_capture import (
     apply_contact_fields_to_lead,
     looks_like_person_name,
@@ -336,6 +337,7 @@ def build_enrich_prompts(
     stages = ", ".join(FUNNEL_STAGES)
     current_tags = ", ".join(lead.tags or []) or "(none)"
     user = (
+        f"امروز: {now_label()}\n"
         f"نام لید: {lead.name or 'مشتری'}\n"
         f"مرحله فعلی: {lead.stage or 'جدید'}\n"
         f"برچسب‌های فعلی: {current_tags}\n"

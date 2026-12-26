@@ -248,6 +248,35 @@ def jalali_date_label(dt_utc: datetime) -> str:
     return str(jdate.strftime("%Y-%m-%d").translate(_TO_DIGITS))
 
 
+def now_label(dt_utc: datetime | None = None) -> str:
+    """The authoritative clock for prompts: «جمعه ۵ دی ۱۴۰۴، ساعت ۱۴:۳۰ تهران (…)»."""
+    import jdatetime
+
+    tehran = to_tehran(dt_utc or datetime.utcnow())
+    jdate = jdatetime.date.fromgregorian(date=tehran)
+    j_year = str(jdate.year).translate(_TO_DIGITS)
+    j_day = str(jdate.day).translate(_TO_DIGITS)
+    clock = tehran.strftime("%H:%M").translate(_TO_DIGITS)
+    return (
+        f"{WEEKDAYS[_jindex(tehran)]} {j_day} {MONTHS[jdate.month - 1]} {j_year}، "
+        f"ساعت {clock} تهران ({tehran.strftime('%Y-%m-%d')})"
+    )
+
+
+def day_label(dt_utc: datetime, *, tehnow: datetime | None = None) -> str:
+    """Day tag for a stored timestamp: «امروز»، «دیروز»، or a Jalali date."""
+    import jdatetime
+
+    now = tehnow or to_tehran(datetime.utcnow())
+    day = to_tehran(dt_utc).date()
+    if day == now.date():
+        return "امروز"
+    if day == now.date() - timedelta(days=1):
+        return "دیروز"
+    jdate = jdatetime.date.fromgregorian(date=day)
+    return str(jdate.strftime("%Y-%m-%d").translate(_TO_DIGITS))
+
+
 def has_schedule(text: str) -> bool:
     """Does this message name a time at all? Lets the agent skip due_at silently."""
     normalized = normalize(text or "")

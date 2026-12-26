@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.services import gemini, llm_trace, openai_compat
 from app.services.channel_labels import format_channel_awareness_for_prompt
+from app.services.jalali import day_label, now_label, to_tehran
 from app.services.lead_notes import render_directive_block
 
 AI_DEFAULTS_KEY = "ai_defaults"
@@ -521,6 +522,16 @@ def _compose_llm_prompts(
     if channel_ctx:
         system_sections.append(channel_ctx)
 
+    # Without a clock the model happily confirms a weekday the customer invented,
+    # years after the message that mentioned it was sent.
+    system_sections.append(
+        "## زمان امروز\n"
+        f"الان {now_label()} است.\n"
+        "این تنها منبع درست تاریخ و ساعت است. اگر مشتری روز یا تاریخ دیگری را گفت، آن را تأیید نکن "
+        "و همان تاریخ بالا را به کار ببر؛ برای «فردا»، «هفتهٔ بعد» یا «ساعت ۱۰» هم از همین الان حساب "
+        "کن. تاریخی که داخل پیام‌های قدیمی تاریخچه آمده مربوط به همان روز است، نه امروز."
+    )
+
     business_sections: list[str] = []
     role = _business_role_text(policy)
     if role:
@@ -558,7 +569,8 @@ def _compose_llm_prompts(
         "هرگز آدرس، شماره تلفن، ساعت کاری، لینک یا هر اطلاعات تماسی را از خودت نساز یا حدس نزن — "
         "اگر در داده‌ها نیامده است یعنی ثبت نشده؛ بگو این اطلاعات هنوز ثبت نشده و همکاران در صورت نیاز پیگیری می‌کنند. "
         "دستور تیم می‌تواند نام یا شمارهٔ درست همین مخاطب را مشخص کند، "
-        "اما هرگز مجوز ساختن لینک، مبلغ یا جزئیات پرداخت نیست."
+        "اما هرگز مجوز ساختن لینک، مبلغ یا جزئیات پرداخت نیست. "
+        "روز و تاریخ را هرگز از حرف مشتری یا پیام‌های قدیمی برندار؛ تنها منبع زمان، بخش «زمان امروز» است."
     )
 
     guidance = (payment_guidance or "").strip()
@@ -633,11 +645,15 @@ def format_chat_history(
 ) -> str:
     """Format CRM messages for the prompt; ensure current inbound is present."""
     lines: list[str] = []
+    tehnow = to_tehran(datetime.utcnow())
     for m in messages:
         body = _clip_msg(message_text(m))
         if not body:
             continue
-        lines.append(f"{_speaker_label(m)}: {body}")
+        # Today stays untagged so the current-message de-dup below still matches.
+        stamp = day_label(m.created_at, tehnow=tehnow) if m.created_at else ""
+        prefix = f"[{stamp}] " if stamp and stamp != "امروز" else ""
+        lines.append(f"{prefix}{_speaker_label(m)}: {body}")
 
     cur = _clip_msg(current_message)
     if cur:
