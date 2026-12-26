@@ -545,6 +545,16 @@ def _ensure_db_columns() -> None:
                         "ON channel_accounts (install_id)"
                     )
                 )
+            if "edge_client_id" not in cols:
+                conn.execute(
+                    text("ALTER TABLE channel_accounts ADD COLUMN edge_client_id VARCHAR(36) DEFAULT ''")
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_channel_accounts_edge_client_id "
+                        "ON channel_accounts (edge_client_id)"
+                    )
+                )
     if "outbound_jobs" in tables:
         cols = {c["name"] for c in insp.get_columns("outbound_jobs")}
         if "target_jid" not in cols:

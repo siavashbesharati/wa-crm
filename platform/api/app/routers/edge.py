@@ -181,6 +181,46 @@ def register_install(
     }
 
 
+def _adopt_account(db: Session, install: EdgeInstall, channel: ChannelType, item):
+    """The hosted row for a line this machine is claiming, when its ids do not line up.
+
+    A number registered here and paired on the laptop later is one line under two names, and the
+    hosted row is the one its history belongs to. Typed phone numbers drift — 0919…, 919…,
+    +98919… — so a strict miss falls back to the other spellings of the same number. Only for the
+    channels a phone addresses: a Divar external_id is a session label, and matching on the digits
+    inside a label would weld two unrelated sessions together.
+    """
+    typed = (item.external_id or "").strip()
+    if not typed:
+        return None
+    exact = (
+        db.query(ChannelAccount)
+        .filter(
+            ChannelAccount.org_id == install.org_id,
+            ChannelAccount.channel == channel,
+            ChannelAccount.external_id == typed,
+        )
+        .first()
+    )
+    if exact is not None:
+        return exact
+    if channel not in (ChannelType.whatsapp, ChannelType.bale):
+        return None
+    from app.services.phone import ascii_digits, phone_aliases
+
+    if len(ascii_digits(typed)) < 10:
+        return None
+    return (
+        db.query(ChannelAccount)
+        .filter(
+            ChannelAccount.org_id == install.org_id,
+            ChannelAccount.channel == channel,
+            ChannelAccount.external_id.in_(phone_aliases(typed)),
+        )
+        .first()
+    )
+
+
 @router.post("/accounts/sync")
 def sync_accounts(
     items: list[EdgeAccountSyncIn],
@@ -206,16 +246,8 @@ def sync_accounts(
             raise HTTPException(
                 status_code=409, detail="این شناسه اکانت برای کسب‌وکار دیگری ثبت شده است"
             )
-        if acc is None and (item.external_id or "").strip():
-            acc = (
-                db.query(ChannelAccount)
-                .filter(
-                    ChannelAccount.org_id == install.org_id,
-                    ChannelAccount.channel == channel,
-                    ChannelAccount.external_id == item.external_id.strip(),
-                )
-                .first()
-            )
+        if acc is None:
+            acc = _adopt_account(db, install, channel, item)
         if acc is None:
             acc = ChannelAccount(
                 id=item.account_id,
@@ -229,11 +261,13 @@ def sync_accounts(
                 pairing_state=(item.pairing_state or "connected")[:40],
                 hosting="edge",
                 install_id=install.install_id,
+                edge_client_id=item.account_id,
             )
             db.add(acc)
         else:
             acc.hosting = "edge"
             acc.install_id = install.install_id
+            acc.edge_client_id = item.account_id
             if item.status:
                 acc.status = item.status[:40]
             if item.pairing_state:
@@ -318,10 +352,27 @@ def sync_messages(
     for item in body.items[:EDGE_MAX_ITEMS]:
         acc = db.get(ChannelAccount, item.account_id)
         if acc is None or acc.org_id != install.org_id:
+            # Not a hosted id: a migrated line is known to its own machine by a different uuid than
+            # the row its history lives under. accounts/sync records that pairing, so honour it
+            # here instead of turning away every message the customer's laptop collected.
+            acc = (
+                db.query(ChannelAccount)
+                .filter(
+                    ChannelAccount.org_id == install.org_id,
+                    ChannelAccount.install_id == install.install_id,
+                    ChannelAccount.edge_client_id == item.account_id,
+                )
+                .first()
+            )
+        if acc is None:
             results.append(
                 {"client_msg_id": item.client_msg_id, "ok": False, "error": "account_unknown"}
             )
             continue
+        # From here on the payload speaks for itself: leads, links and messages all take their
+        # account from item.account_id, so the machine's uuid has to become the hosted row's id or
+        # the ingest writes an id this database has no account for.
+        item.account_id = acc.id
         _scrub_edge_media(item, keep_audio=keep_audio)
         if history:
             item.suppress_auto_reply = True
@@ -442,10 +493,12 @@ def claim_edge_jobs(
         job.claimed_by_session_id = install.id
         job.updated_at = now
         db.add(job)
+        # Speak the machine's own id back to it — edge_sync looks the account up in its local
+        # database, and for a migrated line that id is not the one this server rows on.
         out.append(
             {
                 "id": job.id,
-                "account_id": job.account_id,
+                "account_id": ((getattr(acc, "edge_client_id", "") or "") if acc else "") or job.account_id,
                 "channel": channel,
                 "lead_id": job.lead_id,
                 "target_name": job.target_name,

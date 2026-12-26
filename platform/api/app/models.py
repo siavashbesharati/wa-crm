@@ -418,6 +418,9 @@ class ChannelAccount(Base):
     hosting: Mapped[str] = mapped_column(String(12), default="server")
     # Which desktop install owns an edge line, so its jobs never go to another machine.
     install_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    # The same line's id inside that machine's own database. A migrated number keeps this row —
+    # its leads, messages and jobs point at it — while the laptop goes on using its local uuid.
+    edge_client_id: Mapped[str] = mapped_column(String(36), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")

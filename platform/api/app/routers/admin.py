@@ -2418,6 +2418,10 @@ def admin_set_account_hosting(
     # the panel would show a code that belongs to a session this server no longer holds.
     acc.qr_payload = ""
     acc.install_id = ""
+    # Only when the line comes back here: an edge re-wipe leaves the mapping alone, because that
+    # laptop is still pairing and pushing messages under it.
+    if want == "server":
+        acc.edge_client_id = ""
     acc.status = "offline"
     # Not qr_pending, even for a move to edge: the QR is drawn on the laptop's own panel now, and a
     # hosted row claiming to wait for a scan would wait for one this server can never serve. The
