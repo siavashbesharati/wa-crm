@@ -594,6 +594,40 @@ class MessageIngestIn(BaseModel):
     media_type: str = ""
     media_url: str = ""
     suppress_auto_reply: bool = False
+    # Edge installs replay rows they stored earlier. Without these the server stamps them
+    # with sync time and cannot tell a resend from a new message.
+    occurred_at: datetime | None = None
+    client_msg_id: str = ""
+
+
+class EdgeInstallRegisterIn(BaseModel):
+    install_id: str = Field(default="", max_length=64)
+    hostname: str = Field(default="", max_length=120)
+    app_version: str = Field(default="", max_length=40)
+
+
+class EdgeAccountSyncIn(BaseModel):
+    account_id: str = Field(min_length=1, max_length=36)
+    channel: str = Field(min_length=1, max_length=20)
+    external_id: str = Field(default="", max_length=120)
+    label: str = Field(default="", max_length=120)
+    wa_jid: str = Field(default="", max_length=120)
+    status: str = Field(default="", max_length=40)
+    pairing_state: str = Field(default="", max_length=40)
+
+
+class EdgeSyncIn(BaseModel):
+    client_batch_id: str = Field(min_length=1, max_length=64)
+    # history = backfill, never answers; live = a message that just arrived.
+    mode: str = "live"
+    items: list[MessageIngestIn] = Field(default_factory=list, max_length=200)
+
+
+class EdgeHeartbeatIn(BaseModel):
+    services: dict[str, str] = Field(default_factory=dict)
+    backlog: int = 0
+    app_version: str = Field(default="", max_length=40)
+    last_error: str = Field(default="", max_length=300)
 
 
 class MessageOut(BaseModel):

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.deps import AuthContext, get_auth
 from app.models import (
@@ -51,6 +52,11 @@ _UUID_RE = re.compile(
 # send plain text and would silently drop the attachment.
 _OUTBOUND_MEDIA_TYPES = {"image", "video", "audio", "document", "sticker"}
 _MEDIA_URL_MAX_CHARS = 30_000_000  # ~22 MB binary as base64 data URL
+
+# Edge replays: anything older than this is history, and a live message older than this
+# no longer deserves an answer.
+EDGE_HISTORY_MAX_AGE_SEC = 1_577_664_000  # five years
+EDGE_LIVE_MAX_AGE_SEC = 900
 
 
 def _sanitize_media_outbound(acc: ChannelAccount, body: SendMessageIn) -> tuple[str, str, str]:
@@ -580,6 +586,15 @@ def process_message_ingest(
     lead = _upsert_lead_from_ingest(db, org_id, body, acc)
     ext_msg_id = (body.external_message_id or body.wa_message_id or "").strip()
     body_text = (body.body or "").strip()
+    client_msg_id = (getattr(body, "client_msg_id", "") or "").strip()[:64]
+    acc_hosting = (getattr(acc, "hosting", "server") or "server").strip().lower()
+    occurred_at = getattr(body, "occurred_at", None)
+    if occurred_at is not None and occurred_at.tzinfo is not None:
+        occurred_at = occurred_at.astimezone(timezone.utc).replace(tzinfo=None)
+    if occurred_at is not None:
+        drift = (datetime.utcnow() - occurred_at).total_seconds()
+        if drift < -3600 or drift > EDGE_HISTORY_MAX_AGE_SEC:
+            occurred_at = None
 
     # Baileys protocol envelopes (revoke / edit) mutate an existing row instead
     # of creating one — handle before echo / dedup logic.
@@ -649,6 +664,14 @@ def process_message_ingest(
     suppress_auto_reply = (
         body.direction == "inbound" and body.suppress_auto_reply
     )
+    # A laptop that slept overnight must not buy a night full of answers when it wakes up.
+    if acc_hosting == "edge" and occurred_at is not None and body.direction == "inbound":
+        age = (datetime.utcnow() - occurred_at).total_seconds()
+        if age > EDGE_LIVE_MAX_AGE_SEC:
+            suppress_auto_reply = True
+            # The dispatcher reads the flag off the body, not off this local.
+            body.suppress_auto_reply = True
+            trace_event(trace_id, "edge_stale_replay", age_sec=int(age))
     bot_cmd = (
         parse_bot_command(body_text)
         if body.direction == "inbound"
@@ -657,6 +680,19 @@ def process_message_ingest(
         and not suppress_auto_reply
         else None
     )
+
+    # An edge install retries a batch until we confirm it, so a repeat is dropped outright.
+    # The wa_message_id dedup further down deliberately re-runs handlers, which is exactly
+    # what a resend must not do — it would answer the customer twice.
+    if client_msg_id:
+        seen = (
+            db.query(Message)
+            .filter(Message.org_id == org_id, Message.client_msg_id == client_msg_id)
+            .first()
+        )
+        if seen:
+            trace_event(trace_id, "ingest_deduped_client", message_id=seen.id)
+            return _to_ingest_out(seen, trace_id=trace_id, bot_paused=lead.bot_paused)
 
     # Never treat stop/start/handoff as echo of our outbound — resume must always apply.
     if body.direction == "inbound" and body_text and not bot_cmd:
@@ -725,8 +761,16 @@ def process_message_ingest(
         # An outbound that reaches here was never queued by Bidar — the connector
         # reflected it off the linked device (typing on the phone, or another app).
         source=(
-            Message.SOURCE_PHONE if body.direction == "outbound" else Message.SOURCE_CHANNEL
+            Message.SOURCE_EDGE
+            if acc_hosting == "edge"
+            else (
+                Message.SOURCE_PHONE
+                if body.direction == "outbound"
+                else Message.SOURCE_CHANNEL
+            )
         ),
+        client_msg_id=client_msg_id,
+        created_at=occurred_at or datetime.utcnow(),
     )
     db.add(msg)
 
@@ -1528,6 +1572,10 @@ def _maybe_auto_reply(
 ) -> dict | None:
     """Run sync auto-reply for inbound text; returns status dict or None if not applicable."""
     if direction != "inbound" or not body_text or body_text == "(sync)":
+        return None
+    if get_settings().is_desktop:
+        # In the desktop edition the hosted server owns the reply. Answering here as well
+        # would hand the customer two answers for one message.
         return None
     bot_cmd = parse_bot_command(body_text)
     if bot_cmd:

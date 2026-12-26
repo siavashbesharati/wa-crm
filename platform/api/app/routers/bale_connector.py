@@ -57,6 +57,7 @@ def list_sessions(
         .filter(
             ChannelAccount.channel == ChannelType.bale,
             ChannelAccount.connector_type == "bale_api",
+            ChannelAccount.hosting != "edge",
         )
         .order_by(ChannelAccount.created_at.asc())
         .all()
@@ -268,6 +269,9 @@ def claim_jobs(
 ):
     acc = _bale_account(db, account_id)
     device_id = f"bale-{account_id}"
+    if (getattr(acc, "hosting", "server") or "server").strip().lower() == "edge":
+        # The customer's own laptop connector answers for this account.
+        return {"jobs": []}
 
     stale_cutoff = datetime.utcnow() - timedelta(minutes=5)
     stale = (

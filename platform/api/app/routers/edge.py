@@ -1,0 +1,378 @@
+"""Edge installs: channel connectors that run on the customer's own machine.
+
+The desktop edition pairs its own WhatsApp/Bale/Divar sessions and keeps its own database.
+All we receive is what its connectors captured, so the hosted AI can answer and the operator
+can still read the thread. Hosted-only, and every route below needs a per-install token.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import get_db
+from app.deps import SuperAuthContext, get_super_auth
+from app.models import ChannelAccount, ChannelType, EdgeInstall, EdgeSyncBatch
+from app.routers.router import get_router_auth
+from app.schemas import (
+    EdgeAccountSyncIn,
+    EdgeHeartbeatIn,
+    EdgeInstallRegisterIn,
+    EdgeSyncIn,
+    MessageIngestIn,
+)
+
+router = APIRouter(prefix="/edge", tags=["edge"])
+
+# Only we hold the speech-to-text key, so voice has to travel; other attachments stay put.
+EDGE_AUDIO_MAX_CHARS = 12_000_000  # ~8.5 MB of ogg, matching stt.decode_audio's own cap
+EDGE_DROP_MEDIA = {"image", "video", "document", "sticker"}
+EDGE_MAX_ITEMS = 200
+EDGE_MAX_INSTALLS = 5
+EDGE_ONLINE_SEC = 90
+
+_CONNECTOR_BY_CHANNEL = {
+    ChannelType.whatsapp: "baileys",
+    ChannelType.divar: "divar_api",
+    ChannelType.bale: "bale_api",
+}
+
+
+def _hosted_only() -> None:
+    if get_settings().is_desktop:
+        raise HTTPException(status_code=404, detail="در دسترس نیست")
+
+
+def _hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def require_install(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> EdgeInstall:
+    _hosted_only()
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="توکن نصب لازم است")
+    raw = authorization.split(" ", 1)[1].strip()
+    if len(raw) < 16:
+        raise HTTPException(status_code=401, detail="توکن نامعتبر است")
+    row = (
+        db.query(EdgeInstall)
+        .filter(
+            EdgeInstall.token_hash == _hash_token(raw),
+            EdgeInstall.status == "active",
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=401, detail="این نصب مجاز نیست")
+    row.last_seen_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    return row
+
+
+@router.post("/install/register")
+def register_install(
+    body: EdgeInstallRegisterIn,
+    token=Depends(get_router_auth),
+    db: Session = Depends(get_db),
+):
+    """Issue the sync token for a desktop install, authenticated by its OTP router session.
+
+    Re-registering the same install id rotates the token, so a reinstall does not need a
+    new row — and revoking the row in /super is enough to cut the machine off.
+    """
+    _hosted_only()
+    from app.services import entitlements
+
+    _reason, licence = entitlements.reason_for(db, getattr(token, "phone", "") or "")
+    if licence is None:
+        raise HTTPException(status_code=403, detail="لایسنسی برای این شماره پیدا نشد")
+    org_id = str(licence.org_id or "")
+    if not org_id:
+        raise HTTPException(
+            status_code=409, detail="لایسنس هنوز به یک کسب‌وکار وصل نشده است"
+        )
+    install_id = (body.install_id or "").strip()[:64]
+    if not install_id:
+        raise HTTPException(status_code=400, detail="شناسه نصب خالی است")
+
+    live = (
+        db.query(EdgeInstall)
+        .filter(EdgeInstall.org_id == org_id, EdgeInstall.status == "active")
+        .count()
+    )
+    row = (
+        db.query(EdgeInstall)
+        .filter(EdgeInstall.org_id == org_id, EdgeInstall.install_id == install_id)
+        .first()
+    )
+    if row is None and live >= EDGE_MAX_INSTALLS:
+        raise HTTPException(status_code=409, detail="تعداد نصب‌های فعال این کسب‌وکار پر است")
+
+    raw = "edge_" + secrets.token_urlsafe(32)
+    if row is None:
+        row = EdgeInstall(
+            org_id=org_id,
+            phone=licence.phone or "",
+            install_id=install_id,
+            token_hash=_hash_token(raw),
+            status="active",
+        )
+    else:
+        row.token_hash = _hash_token(raw)
+        row.status = "active"
+    row.hostname = (body.hostname or "")[:120]
+    row.app_version = (body.app_version or "")[:40]
+    row.last_seen_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {
+        "token": raw,
+        "org_id": org_id,
+        "install_id": row.install_id,
+        "server_time": datetime.utcnow().isoformat(),
+    }
+
+
+@router.post("/accounts/sync")
+def sync_accounts(
+    items: list[EdgeAccountSyncIn],
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """Register the channels this machine owns so its messages have somewhere to land.
+
+    The hosted row keeps the laptop's own account id on purpose: matching ids mean every
+    later payload speaks one language, and a uuid clash is caught by the org check below.
+    """
+    _hosted_only()
+    out = []
+    for item in items[:20]:
+        try:
+            channel = ChannelType((item.channel or "").strip().lower())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"کانال ناشناخته: {item.channel}"
+            ) from exc
+        acc = db.get(ChannelAccount, item.account_id)
+        if acc is not None and acc.org_id != install.org_id:
+            raise HTTPException(
+                status_code=409, detail="این شناسه اکانت برای کسب‌وکار دیگری ثبت شده است"
+            )
+        if acc is None and (item.external_id or "").strip():
+            acc = (
+                db.query(ChannelAccount)
+                .filter(
+                    ChannelAccount.org_id == install.org_id,
+                    ChannelAccount.channel == channel,
+                    ChannelAccount.external_id == item.external_id.strip(),
+                )
+                .first()
+            )
+        if acc is None:
+            acc = ChannelAccount(
+                id=item.account_id,
+                org_id=install.org_id,
+                channel=channel,
+                label=(item.label or "")[:120],
+                external_id=(item.external_id or "")[:120],
+                wa_jid=(item.wa_jid or "")[:120],
+                status=(item.status or "connected")[:40],
+                connector_type=_CONNECTOR_BY_CHANNEL[channel],
+                pairing_state=(item.pairing_state or "connected")[:40],
+                hosting="edge",
+            )
+            db.add(acc)
+        else:
+            acc.hosting = "edge"
+            if item.status:
+                acc.status = item.status[:40]
+            if item.pairing_state:
+                acc.pairing_state = item.pairing_state[:40]
+            if item.wa_jid:
+                acc.wa_jid = item.wa_jid[:120]
+            if item.external_id and not acc.external_id:
+                acc.external_id = item.external_id[:120]
+        db.flush()
+        out.append(
+            {
+                "client_account_id": item.account_id,
+                "account_id": acc.id,
+                "channel": str(getattr(acc.channel, "value", acc.channel)),
+                "hosting": acc.hosting,
+            }
+        )
+    db.commit()
+    return {"accounts": out}
+
+
+def _scrub_edge_media(item: MessageIngestIn) -> None:
+    """Keep the bytes the server actually needs, drop the ones the laptop should archive."""
+    kind = (item.media_type or "").strip().lower()
+    url = (item.media_url or "").strip()
+    if not url:
+        return
+    if kind == "audio":
+        if len(url) > EDGE_AUDIO_MAX_CHARS:
+            item.media_url = ""
+        return
+    if kind in EDGE_DROP_MEDIA and url.startswith("data:"):
+        item.media_url = ""
+
+
+@router.post("/sync")
+def sync_messages(
+    body: EdgeSyncIn,
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """Mirror messages the laptop captured, through the very same ingest the connectors use.
+
+    That reuse is the point: lead upsert, bot commands, traces and the auto-reply queue then
+    behave exactly as they do for a server-held session.
+    """
+    _hosted_only()
+    from app.routers.messages import process_message_ingest
+
+    batch = (
+        db.query(EdgeSyncBatch)
+        .filter(
+            EdgeSyncBatch.org_id == install.org_id,
+            EdgeSyncBatch.client_batch_id == body.client_batch_id,
+        )
+        .first()
+    )
+    if batch is not None:
+        stored = json.loads(batch.result_json or "{}")
+        return {"deduped": True, "batch": body.client_batch_id, **stored}
+
+    history = (body.mode or "live").strip().lower() == "history"
+    results = []
+    for item in body.items[:EDGE_MAX_ITEMS]:
+        acc = db.get(ChannelAccount, item.account_id)
+        if acc is None or acc.org_id != install.org_id:
+            results.append(
+                {"client_msg_id": item.client_msg_id, "ok": False, "error": "account_unknown"}
+            )
+            continue
+        _scrub_edge_media(item)
+        if history:
+            item.suppress_auto_reply = True
+        if not item.client_msg_id:
+            item.client_msg_id = (item.wa_message_id or item.external_message_id or "")[:64]
+        try:
+            saved = process_message_ingest(
+                db=db,
+                org_id=install.org_id,
+                body=item,
+                acc=acc,
+                background_tasks=None,
+            )
+            results.append(
+                {
+                    "client_msg_id": item.client_msg_id,
+                    "ok": True,
+                    "id": saved.id,
+                    "source": saved.source,
+                }
+            )
+        except HTTPException as exc:
+            results.append(
+                {"client_msg_id": item.client_msg_id, "ok": False, "error": str(exc.detail)[:200]}
+            )
+
+    db.add(
+        EdgeSyncBatch(
+            org_id=install.org_id,
+            install_id=install.id,
+            client_batch_id=body.client_batch_id[:64],
+            items=len(results),
+            result_json=json.dumps({"results": results}, ensure_ascii=False)[:200_000],
+        )
+    )
+    install.backlog = max(0, int(install.backlog or 0) - len(results))
+    db.commit()
+    return {"deduped": False, "batch": body.client_batch_id, "results": results}
+
+
+@router.post("/heartbeat")
+def heartbeat(
+    body: EdgeHeartbeatIn,
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """What the desktop supervisor is running right now, and how behind its outbox is."""
+    _hosted_only()
+    install.services_json = json.dumps(body.services or {}, ensure_ascii=False)[:2000]
+    install.backlog = max(0, int(body.backlog or 0))
+    if body.app_version:
+        install.app_version = body.app_version[:40]
+    install.last_error = (body.last_error or "")[:300]
+    db.add(install)
+    db.commit()
+    return {"ok": True, "server_time": datetime.utcnow().isoformat()}
+
+
+@router.get("/installs")
+def list_installs(
+    _: SuperAuthContext = Depends(get_super_auth),
+    db: Session = Depends(get_db),
+):
+    """Operator view: which customer machines sync to us and whether they are alive."""
+    _hosted_only()
+    cutoff = datetime.utcnow() - timedelta(seconds=EDGE_ONLINE_SEC)
+    rows = (
+        db.query(EdgeInstall)
+        .order_by(EdgeInstall.last_seen_at.desc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "org_id": r.org_id,
+            "phone": r.phone,
+            "install_id": r.install_id,
+            "hostname": r.hostname,
+            "app_version": r.app_version,
+            "status": r.status,
+            "online": bool(r.last_seen_at and r.last_seen_at >= cutoff),
+            "services": json.loads(r.services_json or "{}"),
+            "backlog": int(r.backlog or 0),
+            "last_error": r.last_error,
+            "last_seen_at": r.last_seen_at.isoformat() if r.last_seen_at else "",
+        }
+        for r in rows
+    ]
+
+
+class EdgeRevokeIn(BaseModel):
+    install_id: str = Field(min_length=1, max_length=36)
+
+
+@router.post("/installs/revoke")
+def revoke_install(
+    body: EdgeRevokeIn,
+    _: SuperAuthContext = Depends(get_super_auth),
+    db: Session = Depends(get_db),
+):
+    """Cut a machine off; it keeps running for its own customers, it just stops syncing."""
+    _hosted_only()
+    row = db.get(EdgeInstall, body.install_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="نصب یافت نشد")
+    row.status = "revoked"
+    db.add(row)
+    db.commit()
+    return {"ok": True, "status": row.status}

@@ -29,6 +29,7 @@ from app.routers import (
     channels,
     dashboard,
     desktop,
+    edge,
     divar_connector,
     divar_pair,
     leads,
@@ -183,6 +184,7 @@ ROUTERS = [
     sprints.router,
     dashboard.router,
     desktop.router,
+    edge.router,
     payments.router,
     trial.router,
     support.router,
@@ -529,6 +531,10 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("ALTER TABLE channel_accounts ADD COLUMN wa_jid VARCHAR(120) DEFAULT ''"))
             if "qr_payload" not in cols:
                 conn.execute(text("ALTER TABLE channel_accounts ADD COLUMN qr_payload TEXT DEFAULT ''"))
+            if "hosting" not in cols:
+                conn.execute(
+                    text("ALTER TABLE channel_accounts ADD COLUMN hosting VARCHAR(12) DEFAULT 'server'")
+                )
     if "outbound_jobs" in tables:
         cols = {c["name"] for c in insp.get_columns("outbound_jobs")}
         if "target_jid" not in cols:
@@ -552,6 +558,16 @@ def _ensure_db_columns() -> None:
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_messages_source ON messages (source)"))
             if "transcription" not in cols:
                 conn.execute(text("ALTER TABLE messages ADD COLUMN transcription TEXT DEFAULT ''"))
+            if "client_msg_id" not in cols:
+                conn.execute(text("ALTER TABLE messages ADD COLUMN client_msg_id VARCHAR(64) DEFAULT ''"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_messages_client_msg_id ON messages (client_msg_id)"))
+            # Partial so that the empty string never collides on existing rows.
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_message_org_client "
+                    "ON messages (org_id, client_msg_id) WHERE client_msg_id <> ''"
+                )
+            )
     if "support_messages" in tables:
         cols = {c["name"] for c in insp.get_columns("support_messages")}
         with engine.begin() as conn:

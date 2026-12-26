@@ -414,6 +414,8 @@ class ChannelAccount(Base):
     qr_payload: Mapped[str] = mapped_column(Text, default="")
     # Last connector-reported pairing refusal (e.g. "rate_limited")
     pair_error: Mapped[str] = mapped_column(String(120), default="")
+    # server = our connector holds the channel session; edge = the customer's machine does.
+    hosting: Mapped[str] = mapped_column(String(12), default="server")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")
@@ -568,6 +570,8 @@ class Message(Base):
     SOURCE_APP = "app"
     SOURCE_PHONE = "phone"
     SOURCE_CHANNEL = "channel"
+    # Mirrored up from a connector that runs on the customer's own machine.
+    SOURCE_EDGE = "edge"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
@@ -587,7 +591,51 @@ class Message(Base):
     # pending | sent | delivered | read | played (WhatsApp ack ladder)
     delivery_status: Mapped[str] = mapped_column(String(20), default="")
     source: Mapped[str] = mapped_column(String(20), default="", index=True)
+    # Set by edge installs so a retried push cannot store (and answer) the same message twice.
+    client_msg_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class EdgeInstall(Base):
+    """A customer machine whose channel connectors run locally and sync up to us.
+
+    The token is shown once at registration and stored hashed. Revoking the row cuts the
+    install off from us, while the laptop carries on answering its own customers locally.
+    """
+
+    __tablename__ = "edge_installs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    phone: Mapped[str] = mapped_column(String(32), default="", index=True)
+    install_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # active | rotated | revoked
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    hostname: Mapped[str] = mapped_column(String(120), default="")
+    app_version: Mapped[str] = mapped_column(String(40), default="")
+    # {api, worker, wa, bale, divar} -> online|degraded, straight from the desktop supervisor
+    services_json: Mapped[str] = mapped_column(Text, default="")
+    backlog: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class EdgeSyncBatch(Base):
+    """Whole-batch idempotency: a laptop that retries a push must not cause a second reply."""
+
+    __tablename__ = "edge_sync_batches"
+    __table_args__ = (UniqueConstraint("org_id", "client_batch_id", name="uq_edge_batch"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    install_id: Mapped[str] = mapped_column(String(36), index=True)
+    client_batch_id: Mapped[str] = mapped_column(String(64))
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    result_json: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class SttEvent(Base):
