@@ -215,16 +215,25 @@ the periodic poller should stay on the chat endpoints and never on the submit en
 * The upload URL is not a constant; each form field carries it, so read it from the response rather than
   hardcoding it — even though today it resolves to `/v8/upload/post/live-post-image` for every draft.
 * The client rewrites it to `<api base> + pathname`, so uploads stay on `api.divar.ir`.
-* Image: `POST` the raw file, multipart, `withToken: true, withCredentials: true`, timeout from the
-  `IMAGE_UPLOAD_API_TIMEOUT` config. Video: `PUT`, with `max_size_bytes`, `min_length_seconds`,
-  `max_length_seconds` and a `thumbnail_base_url`.
-* The response carries `{token, preview_url}` — **the form field value is a list of image tokens**
-  (`Images` is `repeated_string`), which is what the submit body references.
+* Image: `POST` the **raw file bytes as the entire request body** with `content-type: image/jpeg` —
+  there is no multipart envelope and no field name. `withToken: true` in the bundle means "add
+  `Authorization: Bearer <access>`, `front-token` and `x-api-version` to the headers". Video: declared
+  as `PUT` to `/v1/upload-video/`, with `max_size_bytes`, `min_length_seconds`, `max_length_seconds`
+  and a `thumbnail_base_url`.
+* **Verified 2026-12-28**: one 900×900 jpeg to `/v8/upload/post/live-post-image` → `201` with
+  `{path, photo_url, thumbnail_url}`. The field value is **`path`** (`/neda/live-post-image/<uuid>`),
+  not `photo_url`; `Images` is `repeated_string`, so the body sends
+  `{"repeated_string": {"value": ["<path>", …]}}`. `photo_url` is only for showing the operator which
+  photo uploaded.
 * Client-side guards seen as localization keys: `maxImageUpload`, `filesDidNotUpload`,
   `MAX_UPLOAD_LIMIT_REACHED`, plus `usePhotosStorage` (already-uploaded images are reused by token).
 
-Not yet exercised: no file has been uploaded by our probes, so the multipart field name and the exact
-response shape of one upload are unconfirmed.
+`send_file_meta_data: true` is declared on the field but the successful upload sent no metadata part,
+so ignore it until a rejection says otherwise. The value envelope oneof keys come from the bundle and
+were confirmed against the live form: `{"str": {"value": …}}`, `{"repeated_string": {"value": […]}}`,
+`{"integer": {"value": n}}`, plus `boolean`, `number_range`, `geo_distance`, `repeated_float`. A key
+named `string` is accepted by the server and silently ignored — the field just stays empty, which is
+the most expensive typo available here.
 
 ## 5. Our own listings (needed to answer "which ad is this chat about?")
 
@@ -326,21 +335,20 @@ behind a human click in the panel.
 
 ## 10. What is known and what is still open
 
-Known and verified: page 1 of the wizard and its three fields, the upload URL, the `carry` /
-`carry_signature` state contract, the draft allocation behaviour, the ad lists, `manage_token`, the
-management screen, the category tree.
+Known and verified: page 1 of the wizard and its three fields, the upload call and its response,
+the `carry` / `carry_signature` state contract, **the verb that advances a page**, step 2 and its whole
+field schema (§13), the draft allocation behaviour, the ad lists, `manage_token`, the management screen,
+the category tree.
 
 Open, in the order it blocks us:
 
-1. **Steps 2 and 3.** They only appear after `reload`/`submit` carries real values — an `Images` token
-   list, a `Title`, a `Description`. So seeing the category attributes, price and location fields needs
-   one photo upload (§11) plus a reload with a plausible title. Field schemas arrive from the server, so
-   there is nothing to design around, only to read.
-2. **The publish call itself.** The final shape is in the chunk (`skip_review` suggests a review step can
-   be skipped); untested. This is the one call that makes an ad live and can spend wallet money.
-3. The exact multipart field name and response body of one image upload.
-4. Whether پله rows appear on a *live* ad's management screen (the demo ad is expired, so none showed).
-5. `list-v2`, `async-reload-*`, `field-search`, the `/v8/pelle/` family: declared only.
+1. **Step 3, the review screen.** Reaching it means satisfying every step-2 validator — a category,
+   a location point and city, the required attributes and a price — on a real draft. Nothing about it is
+   guessed yet, and it is where the captcha and the price/quota answer are expected to appear.
+2. **The publish call itself.** The same endpoint with the final page index, per the bundle; untested.
+   This is the one call that makes an ad live and can spend wallet money.
+3. Whether پله rows appear on a *live* ad's management screen (the demo ad is expired, so none showed).
+4. `list-v2`, `async-reload-*`, `field-search`, the `/v8/pelle/` family: declared only.
 
 ## 11. Calls made, and the one decision left
 
@@ -359,15 +367,23 @@ GET   /v8/post-management/page/<manage_token>                                   
 POST  /v8/premium-user/web/v2/submit-post-page         {}                        → 200
 POST  /v8/submit-v2/simple-submit                      first-page body (×5)      → 200  page 1
 POST  /v8/submit-v2/reload-simple-submit               carry + title (×1)        → 200  page 1
+POST  /v8/upload/post/live-post-image                  1 jpeg, raw body          → 201  (approved write)
+POST  /v8/submit-v2/simple-submit                      page:1 + page-0 carry     → 200  page 2
 POST  /v8/authenticate/session/refresh                 token rotation, persisted → 200
 ```
+
+`reload-simple-submit` turned out to be **page-bound**: sending it `page: 2` answers
+`400 INVALID_FORM — invalid carry: invalid carry page`. Advancing is another `simple-submit` carrying
+the previous page's `carry` + `carry_signature` with all values so far in both `data.data` and
+`default_values.data`, plus `changed_fields` and the next `page`. Two writes were approved and made: one
+photo upload, one page advance. Nothing was published.
 
 Every `simple-submit` and `get-drafts-page` call allocated a **live draft** on the demo account — about
 ten of them now. They hold no content (empty title, no images) and do not appear in the drafts list UI,
 but if they should be cleared the call is `POST /v8/submit-v2/delete-draft`, which is a write.
 
-Not called, each needing a specific decision rather than a default: one image upload, the step 2/3
-reloads with real values, the final publish, `delete-draft`, anything under `/v8/pelle/` that buys or
+Not called, each needing a specific decision rather than a default: the step 3 reload with real
+values, the final publish, `delete-draft`, anything under `/v8/pelle/` that buys or
 bids, `auto-promotion/register*`, `/v8/protected-payment/create*|ship*|dispute*|cancel*`,
 `DELETE /v8/ongoingposts/*`, `POST /v8/post-management/delete`.
 
@@ -393,3 +409,56 @@ only on an explicit click, with the price/quota answer from Divar shown verbatim
   the upload URL; steps 2–3 fall out of one upload plus one reload with real values. Design the connector
   around `carry`/`carry_signature` as an opaque session token it must round-trip, and never assume a
   `get-*-page` call is side-effect free (§3c).
+
+## 13. Step 2, captured live: «دسته و ویژگی‌ها»
+
+Reached with one approved photo upload and one page advance (§11), on the personal identity of the demo
+account. Response: `200`, 177,697 bytes, `page: 2`, `STEP_INDICATOR_ROW` = «صفحهٔ ۲ از ۳: دسته و
+ویژگی‌ها». Page metadata: `submit_button {type: SPLIT_BUTTON_BAR, label: "بعدی"}`,
+`reload_policy {debounce_ms: 500, slow_after_ms: 1000}`, `loading_screen.title` = «در حال بررسی
+اطلاعات», `action_log.enabled: true`.
+
+In the order the server sent them:
+
+| widget | field key | envelope | contract |
+|---|---|---|---|
+| `I_SELECT_CATEGORY_V2_ROW` | `Category` | `{"str": {"value": "furniture"}}` | required, min 1, `inequality` vs `root` («لطفاً دسته را دقیق‌تر مشخص کنید») |
+| `I_HIDDEN_ROW` | `Category_DefaultsOwner` | `{"str": {"value": "furniture"}}` | no validators; echo back the same slug — it is what pins the attribute set to the category |
+| `I_SELECT_MAP_LOCATION_V2` | *five keys, see below* | | `Location_Point` and `Location_CityId` are required |
+| `I_VIDEO_ROW` | `Videos` | `{"repeated_string": {"value": […]}}` | `max_length: 1`, `upload_url: /v1/upload-video/` |
+| `I_SINGLE_SELECT_ROW` ×6 | category attributes | `{"str": {"value": "<slug>"}}` | each `contain` + `min_length 1` + `max_length 256` |
+| `I_CHECKBOX_ROW` | `has_guarantee` | `{"boolean": {"value": true}}` | optional |
+| `I_NUMBER_FIELD_ROW` | `price` | `{"integer": {"value": 15000000}}` | `int64_validators.required` — the only hard-required attribute |
+| `I_CHECKBOX_ROW` ×2 | `is_not_negotiable`, `exchange` | `{"boolean": …}` | optional |
+| `SCREEN_ROW` «سایر ویژگی‌ها و امکانات» | | | collapses the rest |
+| `I_SINGLE_SELECT_ROW` | `condition_for_used_furniture` | `{"str": …}` | `contain` allows `""` and has no `min_length` → optional |
+| `I_TEXT_FIELD_ROW` ×2 | `wood_metal_color`, `upholstery_color` | `{"str": …}` | ≤256, optional |
+
+Location is one widget over five independent fields: `Location_ApproximatePoint` (`point`), `Location_Point`
+(`point`, **required**), `Location_CityId` (`integer`, **required**, «پس از ثبت، شهر آگهی قابل ویرایش
+نیست»), `Location_NeighborhoodId` (`integer`), `Location_Street` (`str`). `map_config` points at
+`map.divar.ir/back/style/...-neshan.json`, i.e. Neshan tiles; `bottom_sheet_config` carries the
+exact/approximate toggle and a warning that editing the place after publish can make the ad uneditable
+because the tariff changes.
+
+For `Category = furniture` the six attribute fields and their exact allowed values were:
+
+* `merchandise_type` (نوع کالا): `sofa`, `coffee-table`, `traditional-beds`, `relax-swings`, `sofa-accessories`
+* `furniture_sofa_type` (نوع مبل): `راحتی`, `کلاسیک و استیل`, `سایر`
+* `body_type` (جنس بدنه): `چوب`, `استیل`, `ام‌دی‌اف`, `فلز`, `سایر`
+* `cover_material` (جنس روکش): `fabric`, `leather`, `other`
+* `seat_count` (تعداد نشیمن): `1-seat` … `12-seats`
+* `status` (وضعیت): `new`, `like-new`, `used`, `repair-needed`
+
+Three things this settles for the implementation:
+
+1. **The category arrives with its own tree.** `categories.data.children[]` is a nested
+   `{data: {value, display, icon}, children: […]}` from `root` down, and `inner_page.suggested_categories`
+   holds the recommended leaves. The panel does not need `/v8/postlist/w/categories` to build the picker.
+2. **Attribute keys are per-category and only appear in that step's response.** `Category` is sent with
+   `reload: true, reload_type: RELOAD_TYPE_BLOCKING`, so changing it re-renders step 2 with a different
+   attribute list. `posting.py` must therefore render whatever it is told and never hardcode furniture
+   slugs; the Persian-labelled selects also prove the value is not always an latin slug
+   (`کاملا_سالم`, `کلاسیک و استیل` are the literal values, and `display` ≠ `value` for `seat_count`).
+3. **Every validator arrives with its own Persian error string**, so the panel can validate locally with
+   Divar's wording and still let Divar have the last word.
