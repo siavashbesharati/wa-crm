@@ -322,12 +322,19 @@ class Page:
     def inputs(self) -> list[Field]:
         return [f for f in self.fields if f.key or f.subfields]
 
-    def required_keys(self) -> list[str]:
+    def required_keys(self, optional: set[str] | None = None) -> list[str]:
+        """Keys the page asks for, minus the ones this ad's location cannot answer.
+
+        `optional` exists because a required flag is not the same statement as a required value: the map
+        widget marks Location_NeighborhoodId required for every city, and a city with no districts has
+        none to send. The submit is what decides, and it does not ask.
+        """
+        skip = optional or set()
         out: list[str] = []
         for f in self.inputs:
             if f.subfields:
-                out += [sf.key for sf in f.subfields if sf.required]
-            elif f.required:
+                out += [sf.key for sf in f.subfields if sf.required and sf.key not in skip]
+            elif f.required and f.key not in skip:
                 out.append(f.key)
         return out
 
@@ -340,9 +347,9 @@ class Page:
                     out.append(f"{sub.key} ({sub.ftype or sub.wtype})")
         return out
 
-    def validate(self, values: dict[str, Any]) -> list[str]:
+    def validate(self, values: dict[str, Any], optional: set[str] | None = None) -> list[str]:
         problems: list[str] = []
-        for k in self.required_keys():
+        for k in self.required_keys(optional):
             if k in values:
                 continue  # present-but-empty is check()'s job, so the message is not said twice
             f = self.field(k)
@@ -480,6 +487,29 @@ class DivarPostClient(DivarChatClient):
                 "x-standard-divar-error": "true",
             }
         )
+
+    # -- reads the wizard will not make for us --------------------------------
+
+    def city_districts(self, city_id: int) -> list[dict[str, Any]]:
+        """Districts of a city: free read, cached, and never a draft.
+
+        Small cities answer `{"districts": []}` - بانه among them - and for those the map is carried by
+        Location_Point alone. Callers use an empty list to drop Location_NeighborhoodId from the required
+        set instead of failing the ad on a value that does not exist.
+        """
+        if not city_id:
+            return []
+        cache = getattr(self, "_districts", None)
+        if cache is None:
+            cache = self._districts = {}
+        if city_id not in cache:
+            try:
+                r = self._request("GET", f"{API}/v8/places/cities/{city_id}/districts", timeout=45)
+                cache[city_id] = list((r.json() or {}).get("districts") or []) if r.status_code < 400 else []
+            except Exception as exc:  # noqa: BLE001
+                log.warning("districts of city %s: %s", city_id, exc)
+                cache[city_id] = []
+        return cache[city_id]
 
     # -- pages ---------------------------------------------------------------
 

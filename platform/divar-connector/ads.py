@@ -162,15 +162,26 @@ def prepare(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
     photos = _upload_photos(client, job.get("photos"))
     if photos:
         values["Images"] = [p["path"] for p in photos]
+    optional: set[str] = set()
+    city = int(job.get("city_id") or 0)
+    if city and not client.city_districts(city):
+        optional.add("Location_NeighborhoodId")
     steps = 0
+    reshaped: set[int] = set()
     while not page.is_last and steps < MAX_STEPS:
         steps += 1
-        missing = [k for k in page.required_keys() if _empty(values.get(k))]
+        if values.get("Category") and page.field("Category") is not None and page.number not in reshaped:
+            # A category adds its own fields to a RE-render of the page and to no other answer. Skipping
+            # this step is how a services ad dies on «(تخصص‌ها) حداقل یک مورد باید انتخاب شود»: the submit
+            # validates a field the wizard has not shown yet.
+            reshaped.add(page.number)
+            page = client.reload(page, values)
+        missing = [k for k in page.required_keys(optional) if _empty(values.get(k))]
         if missing:
             names = ", ".join(_label(page, k) for k in missing)
             _fail(job, handle, f"برای ادامه لازم است: {names}", code="missing_values")
             return
-        problems = page.validate(values)
+        problems = page.validate(values, optional)
         if problems:
             _fail(job, handle, " | ".join(problems[:4]), code="invalid_values")
             return
@@ -179,7 +190,7 @@ def prepare(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
         _fail(job, handle, f"صفحه‌ها تمام نشدند (پس از {steps} مرحله)", code="walk_incomplete")
         return
     amount, note = page.tariff()
-    blockers = page.error_rows(values) + page.validate(values)
+    blockers = page.error_rows(values) + page.validate(values, optional)
     log.info("ad %s: rendered page %s «%s», tariff %s", job.get("id"), page.number,
              page.step_label[:40], amount)
     api.complete_ad(str(job["id"]), account_id=handle.account_id, status="awaiting_confirm",
