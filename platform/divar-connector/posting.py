@@ -1,0 +1,483 @@
+"""Divar submit protocol — turning panel content into an ad, page by page.
+
+Every shape here was read out of a live response on 2026-12-28 (see divarref/DIVAR_POST_API.md §3, §4,
+§13). Nothing is hand-written from assumption: a page's fields, their validators and their option values
+all come from the server, so this module reads them and builds the envelope each field asks for.
+
+Two boundaries are deliberate, not unfinished work:
+
+* **This does not publish.** The verb that makes an ad live has never been observed, and it can spend
+  wallet money and put a real ad on the market. `advance()` walks the wizard and stops.
+* **No call here is read-only.** On Divar a page render allocates or mutates a draft server-side, which
+  is why the periodic poller stays on the chat endpoints and none of this belongs in `main.py`'s loop.
+  Everything below runs from an explicit operator action.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from chat_client import API, DivarChatClient
+
+log = logging.getLogger("divar-connector.post")
+
+SUBMIT = f"{API}/v8/submit-v2"
+# The submit engine is version-gated by this header; the chat endpoints do not send it. Divar is
+# already showing this account a «نیازمند به‌روزرسانی» banner, so treat the constant as perishable.
+API_VERSION = "8129"
+PERSONAL: dict[str, Any] = {"business_type": "PERSONAL"}
+
+
+class SubmitError(RuntimeError):
+    """Divar refused the page. `message` is Divar's own text whenever it sent one."""
+
+    def __init__(self, message: str, *, code: str = "", status: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+class UnsupportedValue(Exception):
+    """A field type whose payload shape we have not seen from Divar yet.
+
+    Inventing one is the worst option: an unknown oneof key is accepted and silently dropped, so the
+    field stays empty and the wizard refuses to advance with a message about a different field.
+    """
+
+    def __init__(self, key: str, ftype: str) -> None:
+        super().__init__(f"{key}: no observed payload shape for field type '{ftype}'")
+        self.key = key
+        self.ftype = ftype
+
+
+def _str(v: Any) -> dict[str, Any]:
+    return {"str": {"value": "" if v is None else str(v)}}
+
+
+def _repeated_string(v: Any) -> dict[str, Any]:
+    items = v if isinstance(v, (list, tuple)) else [v]
+    return {"repeated_string": {"value": [str(x) for x in items if x not in (None, "")]}}
+
+
+def _integer(v: Any) -> dict[str, Any]:
+    return {"integer": {"value": int(v)}}
+
+
+def _boolean(v: Any) -> dict[str, Any]:
+    return {"boolean": {"value": bool(v)}}
+
+
+# Keyed by the `field.type` the server puts on each input.
+BUILDERS = {
+    "str": _str,
+    "repeated_string": _repeated_string,
+    "integer": _integer,
+    "boolean": _boolean,
+}
+
+
+class Field:
+    """One input on the current page, as the server described it."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.raw = data
+        f = data.get("field") or data.get("string_field") or {}
+        self.key = str(f.get("key") or "")
+        self.ftype = str(f.get("type") or "")
+        self.wtype = str(data.get("widget_type") or "")
+        self.title = str(data.get("title") or "")
+        self.default = (f.get("default") if isinstance(f.get("default"), str) else None) or ""
+        self.validators = f.get("validators") if isinstance(f.get("validators"), dict) else {}
+        self.options = [
+            {"value": str(o.get("value", "")), "display": str(o.get("display", ""))}
+            for o in (data.get("options") or [])
+            if isinstance(o, dict)
+        ]
+        self.upload_url = str(data.get("upload_url") or "")
+        # I_SELECT_CATEGORY_V2_ROW ships its whole tree inline, so the panel needs no extra call.
+        self.tree = data.get("categories") if isinstance(data.get("categories"), dict) else None
+        self.required = self._read_required()
+        self.min_length = self._read_min_length()
+        self.max_length = self._read_max_length()
+        self.allowed: list[str] | None = self._read_allowed()
+        # I_SELECT_MAP_LOCATION_V2 has no field of its own: it is five independent keys, each
+        # wrapped in its own {field: …} object.
+        self.subfields = [
+            Field({**data[key], "widget_type": self.wtype})
+            for key in (
+                "approximate_location_field_data",
+                "exact_location_field_data",
+                "city_field_data",
+                "neighbourhood_field_data",
+                "street_field_data",
+            )
+            if isinstance(data.get(key), dict)
+        ]
+        if self.subfields:
+            self.required = any(sf.required for sf in self.subfields)
+
+    def _each_validator(self):
+        for group in self.validators.values():
+            for rule in group if isinstance(group, list) else []:
+                if isinstance(rule, dict):
+                    yield rule
+
+    def _rule(self, kind: str) -> dict[str, Any]:
+        for rule in self._each_validator():
+            if kind in rule and isinstance(rule.get(kind), dict):
+                return rule[kind]
+        return {}
+
+    def message(self, kind: str) -> str:
+        """Divar's own error string for a rule, so our prompts are worded exactly like theirs."""
+        return str(((self._rule(kind) or {}).get("err") or {}).get("message") or "")
+
+    def _read_required(self) -> bool:
+        if not self.validators:
+            return False
+        for rule in self._each_validator():
+            if "required" in rule:
+                return True
+            # Any min_length — on a string or on an item count — means the field cannot be left empty.
+            ml = rule.get("min_length")
+            if isinstance(ml, dict) and _as_int(ml.get("min")) >= 1:
+                return True
+        return False
+
+    def _read_min_length(self) -> int:
+        return _as_int(self._rule("min_length").get("min"))
+
+    def _read_max_length(self) -> int:
+        return _as_int(self._rule("max_length").get("max"))
+
+    def _read_allowed(self) -> list[str] | None:
+        contain = self._rule("contain")
+        if isinstance(contain.get("values"), list):
+            return [str(v) for v in contain["values"]]
+        return None
+
+    def category_paths(self) -> list[tuple[str, str]]:
+        """Leaf slugs with their Persian breadcrumb, from the tree this page shipped inline."""
+        out: list[tuple[str, str]] = []
+
+        def walk(node: dict[str, Any], trail: list[str]) -> None:
+            d = node.get("data") or {}
+            value, display = str(d.get("value") or ""), str(d.get("display") or "")
+            here = trail + [display] if display else trail
+            kids = [c for c in (node.get("children") or []) if isinstance(c, dict)]
+            if value and not kids:
+                out.append((value, " › ".join(here)))
+            for kid in kids:
+                walk(kid, here)
+
+        if isinstance(self.tree, dict):
+            walk(self.tree, [])
+        return out
+
+    def build(self, value: Any) -> dict[str, Any]:
+        builder = BUILDERS.get(self.ftype)
+        if builder is None:
+            raise UnsupportedValue(self.key or self.wtype, self.ftype)
+        return builder(value)
+
+    def check(self, value: Any) -> list[str]:
+        """Local answer to Divar's own validators, in Divar's own wording where it gave us one."""
+        label = self.title or self.key
+        problems: list[str] = []
+        if value is None or value == "" or value == []:
+            if self.required:
+                problems.append(self.message("required") or self.message("min_length") or f"«{label}» الزامی است")
+            return problems
+        if self.ftype == "repeated_string":
+            items = value if isinstance(value, (list, tuple)) else [value]
+            if self.max_length and len(items) > self.max_length:
+                problems.append(self.message("max_length") or f"«{label}» حداکثر {self.max_length} مورد")
+        if self.ftype == "str":
+            text = str(value)
+            if self.min_length and len(text) < self.min_length:
+                problems.append(self.message("min_length") or f"«{label}» حداقل {self.min_length} حرف")
+            if self.max_length and len(text) > self.max_length:
+                problems.append(self.message("max_length") or f"«{label}» حداکثر {self.max_length} حرف")
+        if self.allowed is not None:
+            wanted = value if isinstance(value, (list, tuple)) else [value]
+            for w in wanted:
+                if str(w) not in self.allowed:
+                    problems.append(
+                        self.message("contain")
+                        or f"«{label}» لطفا مقدار معتبر وارد کنید — مجاز: {', '.join(self.allowed)}"
+                    )
+        return problems
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<Field {self.key or self.wtype} type={self.ftype or '-'} required={self.required}>"
+
+
+def _as_int(raw: Any) -> int:
+    try:
+        return int(str(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
+class Page:
+    """A rendered wizard step: the fields it asked for and the state token for the next one."""
+
+    def __init__(self, body: dict[str, Any]) -> None:
+        self.raw = body
+        page = body.get("page") or {}
+        self.raw_page = page
+        self.number = int(page.get("page") or 0)
+        self.title = str(page.get("title") or "")
+        self.carry = str(page.get("carry") or "")
+        self.carry_signature = str(page.get("carry_signature") or "")
+        self.fields: list[Field] = []
+        self.step_label = ""
+        button = page.get("submit_button")
+        self.submit_label = str(button.get("label") or "") if isinstance(button, dict) else ""
+        for node in _widgets(page):
+            wt = str(node.get("widget_type") or "")
+            data = node.get("data") if isinstance(node.get("data"), dict) else {}
+            if wt == "STEP_INDICATOR_ROW":
+                self.step_label = str(data.get("text") or "")
+            if wt == "I_SELECT_MAP_LOCATION_V2":
+                self.fields.append(Field({**data, "widget_type": wt}))
+            elif isinstance(data.get("field"), dict) or isinstance(data.get("string_field"), dict):
+                self.fields.append(Field({**data, "widget_type": wt}))
+
+    @property
+    def total_steps(self) -> int:
+        # The step indicator is Persian text («صفحهٔ ۲ از ۳: …»), so read it rather than assume a number.
+        digits = str(self.step_label).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
+        found = re.search(r"(\d+)\s*(?:از|of)\s*(\d+)", digits)
+        return int(found.group(2)) if found else 0
+
+    def field(self, key: str) -> Field | None:
+        for f in self.fields:
+            if f.key == key:
+                return f
+            for sf in f.subfields:
+                if sf.key == key:
+                    return sf
+        return None
+
+    @property
+    def inputs(self) -> list[Field]:
+        return [f for f in self.fields if f.key or f.subfields]
+
+    def required_keys(self) -> list[str]:
+        out: list[str] = []
+        for f in self.inputs:
+            if f.subfields:
+                out += [sf.key for sf in f.subfields if sf.required]
+            elif f.required:
+                out.append(f.key)
+        return out
+
+    def blockers(self) -> list[str]:
+        """Required fields we still cannot express, so the operator sees it before a call fails."""
+        out: list[str] = []
+        for f in self.inputs:
+            for sub in (f.subfields or [f]):
+                if sub.required and sub.ftype not in BUILDERS:
+                    out.append(f"{sub.key} ({sub.ftype or sub.wtype})")
+        return out
+
+    def validate(self, values: dict[str, Any]) -> list[str]:
+        problems: list[str] = []
+        for k in self.required_keys():
+            if k in values:
+                continue  # present-but-empty is check()'s job, so the message is not said twice
+            f = self.field(k)
+            problems.append((f.message("required") if f else "") or f"«{f.title or k if f else k}» الزامی است")
+        for k, v in values.items():
+            f = self.field(k)
+            if f is not None:
+                problems += f.check(v)
+        return problems
+
+    def build(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Panel values → the envelope shape Divar expects, skipping keys this page does not have."""
+        out: dict[str, Any] = {}
+        for key, value in values.items():
+            if value is None:
+                continue
+            f = self.field(key)
+            if f is None:
+                log.debug("ignoring %s: not a field on page %s", key, self.number)
+                continue
+            out[key] = f.build(value)
+        return out
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<Page {self.number} of {self.total_steps} «{self.step_label}» fields={len(self.inputs)}>"
+
+
+def _widgets(node: Any, out: list | None = None) -> list[dict[str, Any]]:
+    out = [] if out is None else out
+    if isinstance(node, dict):
+        if node.get("widget_type"):
+            out.append(node)
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                _widgets(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _widgets(v, out)
+    return out
+
+
+class DivarPostClient(DivarChatClient):
+    """Chat's session, cookies and token refresh, pointed at the submit engine instead.
+
+    Sharing the session is the point: one cookie jar, so a rotation from a submit call is picked up by
+    the poller and `persist_cookies()` writes back what this client last saw.
+    """
+
+    def __init__(self, blob: dict[str, Any]) -> None:
+        super().__init__(blob)
+        self.session.headers.update(
+            {
+                "accept": "application/json",
+                "content-type": "application/json",
+                "referer": "https://divar.ir/new",
+                "x-api-version": API_VERSION,
+                "x-standard-divar-error": "true",
+            }
+        )
+
+    # -- pages ---------------------------------------------------------------
+
+    def open(self, *, business: dict[str, Any] | None = None) -> Page:
+        """Render step 1. Allocates a draft server-side; there is no side-effect-free entry."""
+        return self._page(
+            f"{SUBMIT}/simple-submit",
+            {
+                "default_values": {"data": {}},
+                "changed_fields": [],
+                "page": 0,
+                "business_data": business or PERSONAL,
+                "skip_review": False,
+            },
+        )
+
+    def reload(self, page: Page, values: dict[str, Any], *, business: dict[str, Any] | None = None) -> Page:
+        """Re-render the same page with new values — what the browser fires as the operator types.
+
+        Page-bound: sending the next page index here is answered with
+        `400 INVALID_FORM «invalid carry: invalid carry page»`.
+        """
+        built = page.build(values)
+        return self._page(
+            f"{SUBMIT}/reload-simple-submit",
+            {
+                "carry": page.carry,
+                "carry_signature": page.carry_signature,
+                "data": {"data": built},
+                "changed_fields": list(built),
+                "business_data": business or PERSONAL,
+                "page": page.number,
+            },
+        )
+
+    def advance(self, page: Page, values: dict[str, Any], *, business: dict[str, Any] | None = None) -> Page:
+        """Next step. This is the only call that moves the wizard forward.
+
+        Evidence for the shape (2026-12-28): the current page's `carry` + `carry_signature` plus all
+        values so far in BOTH `data.data` and `default_values.data`, `changed_fields` naming them, and
+        `page` = the page being submitted. Answer was 200 / 177,697 B / `page: 2`.
+        """
+        built = page.build(values)
+        return self._page(
+            f"{SUBMIT}/simple-submit",
+            {
+                "carry": page.carry,
+                "carry_signature": page.carry_signature,
+                "data": {"data": built},
+                "default_values": {"data": built},
+                "changed_fields": list(built),
+                "business_data": business or PERSONAL,
+                "page": page.number,
+                "skip_review": False,
+            },
+        )
+
+    # -- media ---------------------------------------------------------------
+
+    def upload_image(self, raw: bytes, url: str = "", mime: str = "image/jpeg") -> str:
+        """One photo. Returns the `path` token — not `photo_url` — which is what `Images` stores.
+
+        Body is the raw file bytes, no multipart envelope. The URL comes from the page's own
+        `I_PHOTO_ROW.data.upload_url` when given, because that is what the server is currently using.
+        """
+        target = url or f"{API}/v8/upload/post/live-post-image"
+        access = self.session.cookies.get("sAccessToken") or ""
+        r = self.session.post(
+            target,
+            data=raw,
+            headers={
+                "content-type": mime,
+                "authorization": f"Bearer {access}",
+                "front-token": self.session.cookies.get("sFrontToken") or "",
+                "x-api-version": API_VERSION,
+            },
+            timeout=90,
+        )
+        if r.status_code >= 400:
+            try:
+                bad = r.json()
+            except ValueError:
+                bad = {}
+            raise SubmitError(
+                _error_text(bad) or (r.text or "")[:300] or f"upload failed ({r.status_code})",
+                code=_error_code(bad),
+                status=r.status_code,
+            )
+        path = str((r.json() or {}).get("path") or "")
+        if not path:
+            raise SubmitError("upload answered without a path token", status=r.status_code)
+        return path
+
+    def _page(self, url: str, body: dict[str, Any]) -> Page:
+        r = self._request("POST", url, json=body)
+        try:
+            data = r.json()
+        except ValueError:
+            raise SubmitError(f"non-JSON answer ({r.status_code})", status=r.status_code) from None
+        if r.status_code >= 400:
+            raise SubmitError(
+                _error_text(data) or (r.text or "")[:300] or f"submit failed ({r.status_code})",
+                code=_error_code(data),
+                status=r.status_code,
+            )
+        page = Page(data or {})
+        if not page.carry:
+            raise SubmitError("page arrived without a carry — the wizard will not advance", status=r.status_code)
+        return page
+
+
+def _error_text(data: Any) -> str:
+    """Divar's own words for a rejected submit: {"error": {"type", "message": {"title"}}}."""
+    if not isinstance(data, dict):
+        return str(data or "")[:300]
+    err = data.get("error")
+    if isinstance(err, dict):
+        msg = err.get("message")
+        if isinstance(msg, dict):
+            return str(msg.get("title") or "")[:300]
+        if isinstance(msg, str):
+            return msg[:300]
+        return str(err.get("type") or "")[:300]
+    page = data.get("page")
+    if isinstance(page, dict) and page.get("title"):
+        return str(page["title"])[:300]
+    return ""
+
+
+def _error_code(source: Any) -> str:
+    if isinstance(source, dict):
+        err = source.get("error")
+        if isinstance(err, dict):
+            return str(err.get("error_code") or err.get("type") or "")
+    return ""
