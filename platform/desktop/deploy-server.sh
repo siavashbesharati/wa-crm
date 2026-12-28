@@ -25,6 +25,29 @@ fi
 # `COPY --chown=app:app`, because node:20-bookworm-slim has no `app` user.)
 docker compose build api
 docker compose build web
+# Same one-service-per-invocation rule for the connectors: `up -d` alone would recreate them from
+# whatever image is already on the box, so a connector change would look deployed while the old
+# code kept running. Unchanged sources are a cached no-op.
+docker compose build wa-connector
+docker compose build divar-connector
+docker compose build bale-connector
 # The worker runs `python -m app.workers.runner` from the api image, so api code changes
 # only take effect there once it is recreated too.
-docker compose up -d --no-deps api web worker
+# All app services, not just api/web/worker: the three connectors ship in this repo too, and
+# leaving them out means their containers keep running old code until somebody runs a manual
+# `up -d` — which is also the only thing that changes a container id and therefore needs the
+# WhatsApp egress re-pin below.
+docker compose up -d --no-deps api web worker wa-connector divar-connector bale-connector
+# db/redis carry the same logging cap as the app services; naming them here applies it without
+# an extra restart, because compose leaves a container alone when nothing about it changed.
+docker compose up -d --no-deps db redis
+
+# The WhatsApp connector's VPN egress is pinned to its container id and bridge address: one nft
+# source-mark rule plus six WhatsApp host entries injected into that container's hosts file. A
+# recreate invalidates both, and until wa-exit-sync.timer fires again (up to five minutes) the
+# socket dies with "Opening handshake has timed out" while every generic egress probe still passes.
+if [ -f /etc/systemd/system/wa-exit-sync.service ]; then
+    systemctl start wa-exit-sync.service \
+        && printf 'wa egress re-pinned\n' \
+        || printf 'WARN wa egress re-pin failed — run: systemctl start wa-exit-sync\n' >&2
+fi

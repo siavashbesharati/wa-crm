@@ -34,6 +34,12 @@ x-app-env: &app_env
   # Flip to true only after every live phone has been issued a licence key.
   LICENCE_ENFORCED: ${LICENCE_ENFORCED:-false}
 
+x-logging: &default_logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
 
   db:
@@ -53,6 +59,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging:
+      <<: *default_logging
 
   redis:
     image: redis:7-alpine
@@ -66,6 +74,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging:
+      <<: *default_logging
 
   api:
     build:
@@ -94,6 +104,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
+    logging:
+      <<: *default_logging
+
   worker:
     build:
       context: ./platform/api
@@ -113,6 +126,9 @@ services:
     command: ["python", "-m", "app.workers.runner"]
     healthcheck:
       disable: true
+
+    logging:
+      <<: *default_logging
 
   wa-connector:
     build:
@@ -136,6 +152,9 @@ services:
     expose:
       - "8090"
 
+    logging:
+      <<: *default_logging
+
   divar-connector:
     build:
       context: ./platform/divar-connector
@@ -154,6 +173,9 @@ services:
     expose:
       - "8091"
 
+    logging:
+      <<: *default_logging
+
   bale-connector:
     build:
       context: ./platform/bale-connector
@@ -171,6 +193,9 @@ services:
       - api_secrets:/api/.local:ro
     expose:
       - "8092"
+
+    logging:
+      <<: *default_logging
 
   web:
     build:
@@ -191,6 +216,9 @@ services:
       - api
     ports:
       - "127.0.0.1:3000:3000"
+
+    logging:
+      <<: *default_logging
 
 volumes:
   pgdata:
