@@ -179,7 +179,7 @@ def prepare(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
         _fail(job, handle, f"صفحه‌ها تمام نشدند (پس از {steps} مرحله)", code="walk_incomplete")
         return
     amount, note = page.tariff()
-    blockers = page.error_rows() + page.validate(values)
+    blockers = page.error_rows(values) + page.validate(values)
     log.info("ad %s: rendered page %s «%s», tariff %s", job.get("id"), page.number,
              page.step_label[:40], amount)
     api.complete_ad(str(job["id"]), account_id=handle.account_id, status="awaiting_confirm",

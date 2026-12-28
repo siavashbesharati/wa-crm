@@ -578,6 +578,29 @@ instead (`ERROR_ROW`, the `STATEFUL_ROW` tariff, the management screen's «من�
 connector will **not** implement this socket; `DIVAR` posting needs no WebSocket at all. If a future
 submit does get a captcha, the `validation_body` frame is where to look for it.
 
+### The last page complains about fields only the last page has
+
+Advancing into page 3 renders the contact section **empty**, because `build()` on page 2 keeps only page 2
+keys — `Contact_CallEnabled`, `Contact_ChatEnabled`, `Contact_CallMethod`, `Contact_ProtectedPayment_Enabled`
+and `Location_OtherPlacesIds` exist on page 3 alone. So every fresh review carries
+
+```
+{"widget_type": "ERROR_ROW", "data": {"text": "حداقل یک روش تماس را انتخاب کنید."},
+ "visibility_condition": [{"field_key": "Contact_CallEnabled", ...}, {"field_key": "Contact_ChatEnabled", ...}],
+ "uid": "contact___SectionErrorRow"}
+```
+
+That row is not a rejected submission; it is a *conditional widget*. `visibility_condition` lists the field
+keys it is shown for, and the expected value is written as `{"equality": {}}` — an absent value in a
+protobuf message is the type default, i.e. **false**. Turn both flags on in the payload and the row is
+gone: the complaint describes the untouched page, and the only call that can apply it is the submit itself.
+
+`Page.error_rows(values)` therefore drops a row when the payload contradicts **every** one of its
+conditions (all, not any — under an OR the row would still show). An unreadable condition shape, a row with
+no conditions, or a payload that sets only one of the two flags keeps the row. Reporting the contact
+warning anyway would teach an operator to ignore warnings.
+
+
 ## 15. The implementation (bidar side), and where the edges are
 
 Three files carry it.

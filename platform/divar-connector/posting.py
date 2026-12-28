@@ -385,14 +385,24 @@ class Page:
             total += _money(value)
         return total, " · ".join(notes)[:300]
 
-    def error_rows(self) -> list[str]:
-        """Complaints the page renders by itself, in Divar's wording («حداقل یک روش تماس را…»)."""
+    def error_rows(self, values: dict[str, Any] | None = None) -> list[str]:
+        """Complaints the page renders by itself, in Divar's wording («حداقل یک روش تماس را…»).
+
+        With the payload passed in, a row whose own `visibility_condition` is contradicted by that payload
+        is dropped: those rows describe the page as Divar first drew it, and the fields they watch live on
+        this page, so the advance that produced it could not possibly have filled them.
+        """
         out: list[str] = []
         for node in _widgets(self.raw_page):
-            if node.get("widget_type") == "ERROR_ROW":
-                text = str((node.get("data") or {}).get("text") or "").strip()
-                if text and text not in out:
-                    out.append(text)
+            if node.get("widget_type") != "ERROR_ROW":
+                continue
+            data = node.get("data") or {}
+            text = str(data.get("text") or "").strip()
+            if not text or text in out:
+                continue
+            if values is not None and _row_resolved(node, values):
+                continue
+            out.append(text)
         return out
 
     @property
@@ -417,6 +427,40 @@ def _widgets(node: Any, out: list | None = None) -> list[dict[str, Any]]:
             _widgets(v, out)
     return out
 
+
+
+def _cond_holds(cond: dict[str, Any], values: dict[str, Any]) -> bool | None:
+    """Does this visibility condition still match once `values` is submitted? None = shape we do not read.
+
+    Divar writes the expected boolean as `{"equality": {}}` when it wants false — an absent value in a
+    protobuf message is the type default, not missing data.
+    """
+    key = str(cond.get("field_key") or "")
+    if not key:
+        return None
+    inner = cond.get("conditions") or {}
+    validators = ((inner.get("bool_conditions") or {}).get("validators") or {}).get("bool_validators") or []
+    wanted: list[bool] = []
+    for rule in validators:
+        equality = rule.get("equality")
+        if not isinstance(equality, dict):
+            return None
+        wanted.append(bool(equality.get("value", False)))
+    if not wanted:
+        return None
+    got = bool(values.get(key))
+    return any(got == want for want in wanted)
+
+
+def _row_resolved(node: dict[str, Any], values: dict[str, Any]) -> bool:
+    """True only when the payload contradicts every condition the row is shown for."""
+    conds = node.get("visibility_condition") or []
+    if not isinstance(conds, list) or not conds:
+        return False
+    verdicts = [_cond_holds(c, values) if isinstance(c, dict) else None for c in conds]
+    if any(v is None for v in verdicts):
+        return False
+    return not any(verdicts)
 
 class DivarPostClient(DivarChatClient):
     """Chat's session, cookies and token refresh, pointed at the submit engine instead.
