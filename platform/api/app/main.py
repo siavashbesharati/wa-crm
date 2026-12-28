@@ -571,6 +571,29 @@ def _ensure_db_columns() -> None:
                 conn.execute(
                     text(f"ALTER TABLE channel_accounts ADD COLUMN {ine}wallet_checked_at {stamp_type}")
                 )
+            if "persona_id" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE channel_accounts ADD COLUMN {ine}persona_id VARCHAR(36) DEFAULT ''")
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_channel_accounts_persona_id "
+                        "ON channel_accounts (persona_id)"
+                    )
+                )
+    if "knowledge_docs" in tables:
+        cols = {c["name"] for c in insp.get_columns("knowledge_docs")}
+        with engine.begin() as conn:
+            if "persona_id" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE knowledge_docs ADD COLUMN {ine}persona_id VARCHAR(36) DEFAULT ''")
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_knowledge_docs_persona_id "
+                        "ON knowledge_docs (persona_id)"
+                    )
+                )
     if "divar_ads" in tables:
         cols = {c["name"] for c in insp.get_columns("divar_ads")}
         with engine.begin() as conn:

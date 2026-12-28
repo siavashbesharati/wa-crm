@@ -425,6 +425,8 @@ class ChannelAccount(Base):
     # when it was read. None/0 must not be conflated: an empty wallet and a failed read are different news.
     wallet_toman: Mapped[int] = mapped_column(BigInteger, default=0)
     wallet_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Which sub-business voice answers on this line. '' = the organization's own voice.
+    persona_id: Mapped[str] = mapped_column(String(36), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")
@@ -854,6 +856,8 @@ class KnowledgeDoc(Base):
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     title: Mapped[str] = mapped_column(String(200), default="")
     source: Mapped[str] = mapped_column(String(200), default="upload")
+    # '' = shared with every number of the organization; an id = only that persona may quote it.
+    persona_id: Mapped[str] = mapped_column(String(36), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -962,6 +966,23 @@ class AiPolicy(Base):
     llm_settings: Mapped[dict] = mapped_column(JSON, default=dict)
     auto_apply_stage: Mapped[bool] = mapped_column(Boolean, default=False)
     pause_bot_on_escalate: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AiPersona(Base):
+    """A sub-business voice. ai_policies stays org-unique and keeps every autonomy gate.
+
+    This table carries only what differs between two numbers of the same organization: the
+    instructions it answers with, and — through knowledge_docs.persona_id — which pages it may quote.
+    """
+
+    __tablename__ = "ai_personas"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    # Empty = inherit the organization's role text, and scope the knowledge only.
+    agent_role: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class AiUsageEvent(Base):

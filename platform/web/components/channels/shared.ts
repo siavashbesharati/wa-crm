@@ -8,6 +8,7 @@ export type ChannelAccount = {
   connector_type?: string;
   pairing_state?: string;
   wa_jid?: string;
+  persona_id?: string;
 };
 
 const PAIRING_STATE_FA: Record<string, string> = {

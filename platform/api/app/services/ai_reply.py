@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.models import (
+    AiPersona,
     AiPolicy,
     KnowledgeChunk,
     Lead,
@@ -24,6 +25,7 @@ from app.services import gemini, llm_trace, openai_compat
 from app.services.channel_labels import format_channel_awareness_for_prompt
 from app.services.jalali import day_label, now_label, to_tehran
 from app.services.lead_notes import render_directive_block
+from app.services.persona import resolve_persona
 
 AI_DEFAULTS_KEY = "ai_defaults"
 # Recent turns included in LLM context (inbound + outbound)
@@ -420,12 +422,33 @@ def generate_llm_text(
 
 
 def retrieve_knowledge(
-    db: Session, org_id: str, query: str, k: int = 4
+    db: Session, org_id: str, query: str, k: int = 4, *, persona_id: str | None = None
 ) -> list[tuple[KnowledgeChunk, float]]:
-    """Top-k knowledge chunks for RAG. See app.services.kb_retrieval for the ranking."""
+    """Top-k knowledge chunks for RAG. See app.services.kb_retrieval for the ranking.
+
+    persona_id scopes the corpus: None = the whole organization (behaviour before personas existed),
+    "" = a number with no persona, so the shared pages only, and an id = that persona's pages plus
+    the shared ones. The filter belongs here and not inside kb_retrieval because pinecone, pgvector
+    and the python scan rank differently and the one thing all three hand back is a chunk doc_id.
+    """
+    from app.models import KnowledgeDoc
     from app.services.kb_retrieval import retrieve
 
-    return retrieve(db, org_id, query, k=k)
+    if persona_id is None:
+        return retrieve(db, org_id, query, k=k)
+
+    hits = retrieve(db, org_id, query, k=k * 6)
+    doc_ids = {chunk.doc_id for chunk, _ in hits}
+    if not doc_ids:
+        return []
+    owners = {
+        row[0]: (row[1] or "")
+        for row in db.query(KnowledgeDoc.id, KnowledgeDoc.persona_id)
+        .filter(KnowledgeDoc.id.in_(doc_ids))
+        .all()
+    }
+    keep = [h for h in hits if owners.get(h[0].doc_id, "") in ("", persona_id)]
+    return keep[:k]
 
 
 def _platform_system_prompt(platform: dict) -> str:
@@ -433,8 +456,17 @@ def _platform_system_prompt(platform: dict) -> str:
     return (platform.get("system_prompt") or "").strip() or DEFAULT_PLATFORM_SYSTEM
 
 
-def _business_role_text(policy: AiPolicy | None) -> str:
-    """Business role prompt (agent_role). Legacy org system_prompt is merged for backward compat."""
+def _business_role_text(policy: AiPolicy | None, persona: AiPersona | None = None) -> str:
+    """Business role prompt (agent_role). Legacy org system_prompt is merged for backward compat.
+
+    A persona with instructions of its own replaces the organization text instead of stacking on it:
+    a sub-business answer that also carries the mother company's role answers for the wrong business.
+    """
+    own = ((getattr(persona, "agent_role", "") or "") if persona else "").strip()
+    if own:
+        if len(own) > 1200:
+            return own[:1200] + "…"
+        return own
     if not policy:
         return ""
     role = (getattr(policy, "agent_role", None) or "").strip()
@@ -504,6 +536,7 @@ def _compose_llm_prompts(
     *,
     platform: dict,
     policy: AiPolicy | None,
+    persona: AiPersona | None = None,
     lead: Lead | None,
     message: str,
     hits: list[tuple[KnowledgeChunk, float]],
@@ -533,7 +566,7 @@ def _compose_llm_prompts(
     )
 
     business_sections: list[str] = []
-    role = _business_role_text(policy)
+    role = _business_role_text(policy, persona)
     if role:
         business_sections.append(f"## نقش این کسب‌وکار\n{role}")
 
@@ -710,18 +743,26 @@ def generate_reply(
     org_id: str,
     lead: Lead | None,
     message: str,
+    account_id: str = "",
     history_limit: int = CHAT_HISTORY_LIMIT,
     phone: str | None = None,
     skip_quota: bool = False,
     quota_exempt: bool = False,
 ) -> dict:
-    """Return {reply, confidence, sources, provider, model}. Fallback only when AI provider fails."""
+    """Return {reply, confidence, sources, provider, model}. Fallback only when AI provider fails.
+
+    account_id is the line that received the message; without it the persona is read from the newest
+    message of the lead, so a caller that only knows the conversation still gets the right voice.
+    """
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
     platform = get_org_ai_settings(db, org_id, policy=policy)
     fallback_text = resolve_fallback_message(
         db, org_id=org_id, policy=policy, platform=platform
     )
-    hits = retrieve_knowledge(db, org_id, message, k=4)
+    persona = resolve_persona(db, org_id=org_id, account_id=account_id, lead=lead)
+    hits = retrieve_knowledge(
+        db, org_id, message, k=4, persona_id=persona.id if persona else ""
+    )
     top_score = float(hits[0][1]) if hits else 0.0
     sources = _knowledge_sources(hits)
 
@@ -741,6 +782,7 @@ def generate_reply(
     system_prompt, user_prompt = _compose_llm_prompts(
         platform=platform,
         policy=policy,
+        persona=persona,
         lead=lead,
         message=message,
         hits=hits,

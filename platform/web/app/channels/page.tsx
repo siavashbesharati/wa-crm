@@ -79,6 +79,8 @@ function ChannelsPageInner() {
   const [removeTarget, setRemoveTarget] = useState<ChannelAccount | null>(null);
   const [renameTarget, setRenameTarget] = useState<ChannelAccount | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [renamePersona, setRenamePersona] = useState("");
+  const [personas, setPersonas] = useState<{ id: string; name: string }[]>([]);
   const [bizProfileTarget, setBizProfileTarget] = useState<ChannelAccount | null>(null);
   const [demoNotice, setDemoNotice] = useState(false);
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => new Set());
@@ -115,10 +117,21 @@ function ChannelsPageInner() {
     [accounts]
   );
 
+  const personaNames = useMemo(
+    () => Object.fromEntries(personas.map((p) => [p.id, p.name])),
+    [personas]
+  );
+
   async function load(opts?: { quiet?: boolean }) {
     if (!opts?.quiet) setLoading(true);
     try {
-      setAccounts(await api<ChannelAccount[]>("/channels/accounts"));
+      const [rows, people] = await Promise.all([
+        api<ChannelAccount[]>("/channels/accounts"),
+        // The dialog works without them: a failed read must not hide the channels.
+        api<{ id: string; name: string }[]>("/ai/personas").catch(() => [])
+      ]);
+      setAccounts(rows);
+      setPersonas(people || []);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -246,7 +259,7 @@ function ChannelsPageInner() {
     try {
       await api(`/channels/accounts/${renameTarget.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ label: next })
+        body: JSON.stringify({ label: next, persona_id: renamePersona })
       });
       setRenameTarget(null);
       toast.push("نام کانال ذخیره شد", "ok");
@@ -531,7 +544,9 @@ function ChannelsPageInner() {
               onRename={(a) => {
                 setRenameTarget(a);
                 setRenameValue(a.label || "");
+                setRenamePersona(a.persona_id || "");
               }}
+              personaNames={personaNames}
               onRemove={setRemoveTarget}
               onBusinessProfile={setBizProfileTarget}
               mutedIds={mutedIds}
@@ -550,7 +565,9 @@ function ChannelsPageInner() {
               onRename={(a) => {
                 setRenameTarget(a);
                 setRenameValue(a.label || "");
+                setRenamePersona(a.persona_id || "");
               }}
+              personaNames={personaNames}
               onRemove={setRemoveTarget}
               mutedIds={mutedIds}
               onToggleToast={toggleToastAlert}
@@ -568,7 +585,9 @@ function ChannelsPageInner() {
               onRename={(a) => {
                 setRenameTarget(a);
                 setRenameValue(a.label || "");
+                setRenamePersona(a.persona_id || "");
               }}
+              personaNames={personaNames}
               onRemove={setRemoveTarget}
               mutedIds={mutedIds}
               onToggleToast={toggleToastAlert}
@@ -881,7 +900,7 @@ function ChannelsPageInner() {
       </Modal>
       <Modal
         open={!!renameTarget}
-        title="نام کانال"
+        title="نام و شخصیت این شماره"
         onClose={() => setRenameTarget(null)}
         presentation="sheet"
         panelClassName="pair-modal"
@@ -898,7 +917,7 @@ function ChannelsPageInner() {
       >
         <div className="pair-form">
           <p className="pair-lead">
-            فقط برچسب است: اتصال، نشست ورود و کیف‌پول دست نمی‌خورند. همین نام در صفحۀ دیوار و در
+            فقط برچسب و شخصیت است: اتصال، نشست ورود و کیف‌پول دست نمی‌خورند. همین نام در صفحۀ دیوار و در
             گفت‌وگوهای هوش مصنوعی هم نمایش داده می‌شود.
           </p>
           <label>
@@ -913,6 +932,22 @@ function ChannelsPageInner() {
                 if (e.key === "Enter") void renameAccount();
               }}
             />
+          </label>
+          <label>
+            شخصیت پاسخ‌گویی
+            <select value={renamePersona} onChange={(e) => setRenamePersona(e.target.value)} dir="auto">
+              <option value="">خودِ کسب‌وکار (پیش‌فرض)</option>
+              {personas.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              {personas.length === 0
+                ? "برای داشتن شخصیت جدا، اول در «تنظیمات هوش مصنوعی» یکی بسازید."
+                : "این شماره با دستور و دانش آن شخصیت پاسخ می‌دهد؛ پاسخ خودکار همچنان در سطح سازمان کنترل می‌شود."}
+            </span>
           </label>
         </div>
       </Modal>
@@ -999,6 +1034,7 @@ function ChannelCard({
   onDisconnect,
   onRemove,
   onRename,
+  personaNames = {},
   onBusinessProfile,
   mutedIds,
   onToggleToast
@@ -1015,6 +1051,7 @@ function ChannelCard({
   onDisconnect: (a: ChannelAccount) => void;
   onRemove: (a: ChannelAccount) => void;
   onRename?: (a: ChannelAccount) => void;
+  personaNames?: Record<string, string>;
   onBusinessProfile?: (a: ChannelAccount) => void;
   mutedIds: Set<string>;
   onToggleToast: (a: ChannelAccount) => void;
@@ -1078,7 +1115,14 @@ function ChannelCard({
                         {statusEmoji(a)}
                       </span>
                     </td>
-                    <td className="channel-session-name">{a.label || title}</td>
+                    <td className="channel-session-name">
+                      {a.label || title}
+                      {a.persona_id && personaNames[a.persona_id] ? (
+                        <span className="channel-persona-chip" title="شخصیت پاسخ‌گویی این شماره">
+                          {personaNames[a.persona_id]}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="channel-session-num" dir="ltr">
                       {accountIdentity(a)}
                     </td>

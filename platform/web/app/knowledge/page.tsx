@@ -16,6 +16,7 @@ type Doc = {
   source: string;
   created_at: string;
   chunk_count?: number;
+  persona_id?: string;
 };
 
 type DocDetail = {
@@ -25,7 +26,10 @@ type DocDetail = {
   created_at: string;
   content: string;
   chunk_count: number;
+  persona_id?: string;
 };
+
+type Persona = { id: string; name: string };
 
 type WebJob = {
   id: string;
@@ -103,6 +107,8 @@ export default function WikiPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [personaPick, setPersonaPick] = useState("");
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -141,6 +147,18 @@ export default function WikiPage() {
       if (seq === requestSeq.current) setDetailLoading(false);
     }
   }
+
+  const personaNames = useMemo(
+    () => Object.fromEntries(personas.map((p) => [p.id, p.name])),
+    [personas]
+  );
+
+  useEffect(() => {
+    // Reading the wiki must not depend on the persona list loading.
+    void api<Persona[]>("/ai/personas")
+      .then((rows) => setPersonas(rows || []))
+      .catch(() => setPersonas([]));
+  }, []);
 
   async function refreshDocs() {
     try {
@@ -271,6 +289,7 @@ export default function WikiPage() {
   function startCreate() {
     setEditingId(null);
     setDraft("");
+    setPersonaPick("");
     setTab("write");
     setEditorOpen(true);
   }
@@ -279,6 +298,7 @@ export default function WikiPage() {
     if (!detail) return;
     setEditingId(detail.id);
     setDraft(detail.content || "");
+    setPersonaPick(detail.persona_id || "");
     setTab("write");
     setEditorOpen(true);
   }
@@ -289,7 +309,7 @@ export default function WikiPage() {
       toast.push("متن صفحه باید حداقل ۱۰ کاراکتر باشد", "err");
       return;
     }
-    const payload = { title: deriveTitle(content), content };
+    const payload = { title: deriveTitle(content), content, persona_id: personaPick };
     setSaving(true);
     try {
       if (editingId) {
@@ -396,6 +416,9 @@ export default function WikiPage() {
                     <span className="wiki-index-title">
                       <IconWiki size={12} />
                       <span>{d.title || "بدون عنوان"}</span>
+                      {d.persona_id && personaNames[d.persona_id] ? (
+                        <span className="wiki-persona-badge">{personaNames[d.persona_id]}</span>
+                      ) : null}
                     </span>
                     <span className="wiki-index-date">{formatDate(d.created_at)}</span>
                   </button>
@@ -424,6 +447,17 @@ export default function WikiPage() {
                         ·
                       </span>
                       <span>Markdown</span>
+                      {detail.persona_id && personaNames[detail.persona_id] ? (
+                        <>
+                          <span className="wiki-meta-dot" aria-hidden>
+                            ·
+                          </span>
+                          <span>
+                            فقط برای «{personaNames[detail.persona_id]}» — شماره‌های دیگر این صفحه را
+                            نمی‌خوانند
+                          </span>
+                        </>
+                      ) : null}
                     </p>
                   </div>
                   <div className="wiki-article-actions">
@@ -671,6 +705,23 @@ export default function WikiPage() {
               )}
             </div>
           )}
+
+          <label className="wiki-editor-persona">
+            این صفحه را چه شماره‌هایی بخوانند؟
+            <select
+              value={personaPick}
+              onChange={(e) => setPersonaPick(e.target.value)}
+              dir="auto"
+              disabled={saving}
+            >
+              <option value="">همه (مشترک)</option>
+              {personas.map((p) => (
+                <option key={p.id} value={p.id}>
+                  فقط «{p.name}»
+                </option>
+              ))}
+            </select>
+          </label>
 
           <div className="wiki-editor-foot">
             <span className="wiki-editor-title-hint">

@@ -122,6 +122,13 @@ class ChannelAccountIn(BaseModel):
 class ChannelLabelIn(BaseModel):
     # Sessions, ads and the edge lanes address an account by id or external_id, never by this string.
     label: str
+    # None = leave the attachment alone, "" = the organization's own voice, an id = attach that persona.
+    persona_id: str | None = None
+
+
+class PersonaIn(BaseModel):
+    name: str = ""
+    agent_role: str | None = None
 
 
 class ChannelAccountOut(BaseModel):
@@ -137,6 +144,7 @@ class ChannelAccountOut(BaseModel):
     # Divar only: the connector's last wallet read, so the panel can show a balance per number
     wallet_toman: int = 0
     wallet_checked_at: datetime | None = None
+    persona_id: str = ""
     hosting: str = "server"
 
 
@@ -734,6 +742,8 @@ class OutboundJobOut(BaseModel):
 class KnowledgeIn(BaseModel):
     title: str
     content: str
+    # None on an update = keep the page's current owner; "" = shared with every number.
+    persona_id: str | None = None
 
 
 class KnowledgeWebIn(BaseModel):

@@ -414,7 +414,9 @@ def handle_auto_reply(payload: dict) -> dict:
             return _auto_reply_result("skipped", "already_queued", job_id=already.id)
 
         trace_event(trace_id, "ai_generate_start", lead_id=lead.id)
-        result = generate_reply(db, org_id=org.id, lead=lead, message=said)
+        result = generate_reply(
+            db, org_id=org.id, lead=lead, message=said, account_id=msg.account_id or ""
+        )
         reply_preview = str(result.get("reply") or "")[:120]
         trace_event(
             trace_id,

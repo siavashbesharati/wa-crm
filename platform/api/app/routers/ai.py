@@ -5,7 +5,17 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import AuthContext, get_auth, require_roles
-from app.models import AiPolicy, KnowledgeDoc, KnowledgeWebJob, Lead, MemberRole, Message, OrgCoachProfile, CoachMessage
+from app.models import (
+    AiPersona,
+    AiPolicy,
+    CoachMessage,
+    KnowledgeDoc,
+    KnowledgeWebJob,
+    Lead,
+    MemberRole,
+    Message,
+    OrgCoachProfile,
+)
 from app.schemas import (
     AiModelsIn,
     AiPolicyIn,
@@ -15,6 +25,7 @@ from app.schemas import (
     KnowledgeWebIn,
     KnowledgeSyncIn,
     OrgAiCredentialIn,
+    PersonaIn,
     SuggestIn,
     SuggestOut,
     PirProfileIn,
@@ -33,6 +44,7 @@ from app.services.ai_reply import (
     playground_reply,
     retrieve_knowledge,
 )
+from app.services.persona import persona_id_for_org
 from app.services.wa_crypto import decrypt_text, encrypt_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
@@ -569,6 +581,136 @@ def put_policy(
     }
 
 
+@router.get("/personas")
+def list_personas(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    """Every persona of this organization, with what hangs off it: numbers and knowledge pages."""
+    from sqlalchemy import func
+
+    from app.models import ChannelAccount
+
+    rows = (
+        db.query(AiPersona)
+        .filter(AiPersona.org_id == auth.org.id)
+        .order_by(AiPersona.created_at.asc())
+        .all()
+    )
+    accounts = dict(
+        db.query(ChannelAccount.persona_id, func.count(ChannelAccount.id))
+        .filter(
+            ChannelAccount.org_id == auth.org.id,
+            ChannelAccount.persona_id.isnot(None),
+            ChannelAccount.persona_id != "",
+        )
+        .group_by(ChannelAccount.persona_id)
+        .all()
+    )
+    docs = dict(
+        db.query(KnowledgeDoc.persona_id, func.count(KnowledgeDoc.id))
+        .filter(
+            KnowledgeDoc.org_id == auth.org.id,
+            KnowledgeDoc.persona_id.isnot(None),
+            KnowledgeDoc.persona_id != "",
+        )
+        .group_by(KnowledgeDoc.persona_id)
+        .all()
+    )
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "agent_role": p.agent_role or "",
+            "account_count": int(accounts.get(p.id) or 0),
+            "doc_count": int(docs.get(p.id) or 0),
+        }
+        for p in rows
+    ]
+
+
+@router.post("/personas")
+def create_persona(
+    body: PersonaIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Creating one is free and attaches nothing: numbers are pointed at it afterwards."""
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="نام شخصیت لازم است")
+    if len(name) > 120:
+        raise HTTPException(status_code=400, detail="نام کوتاه‌تر باشد (حداکثر ۱۲۰ نویسه)")
+    persona = AiPersona(
+        org_id=auth.org.id, name=name[:120], agent_role=(body.agent_role or "").strip()
+    )
+    db.add(persona)
+    db.commit()
+    db.refresh(persona)
+    return {
+        "id": persona.id,
+        "name": persona.name,
+        "agent_role": persona.agent_role or "",
+        "account_count": 0,
+        "doc_count": 0,
+    }
+
+
+@router.patch("/personas/{persona_id}")
+def update_persona(
+    persona_id: str,
+    body: PersonaIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Renaming is harmless; editing the instructions changes how every attached number answers."""
+    persona = (
+        db.query(AiPersona)
+        .filter(AiPersona.id == persona_id, AiPersona.org_id == auth.org.id)
+        .first()
+    )
+    if not persona:
+        raise HTTPException(status_code=404, detail="شخصیت یافت نشد")
+    name = (body.name or "").strip()
+    if name:
+        if len(name) > 120:
+            raise HTTPException(status_code=400, detail="نام کوتاه‌تر باشد (حداکثر ۱۲۰ نویسه)")
+        persona.name = name[:120]
+    if body.agent_role is not None:
+        persona.agent_role = (body.agent_role or "").strip()
+    db.add(persona)
+    db.commit()
+    return {"ok": True, "id": persona.id, "name": persona.name}
+
+
+@router.delete("/personas/{persona_id}")
+def delete_persona(
+    persona_id: str,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Detach and forget. Private pages become shared again instead of being deleted with the persona."""
+    from app.models import ChannelAccount
+
+    persona = (
+        db.query(AiPersona)
+        .filter(AiPersona.id == persona_id, AiPersona.org_id == auth.org.id)
+        .first()
+    )
+    if not persona:
+        raise HTTPException(status_code=404, detail="شخصیت یافت نشد")
+    detached = (
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.persona_id == persona.id)
+        .update({"persona_id": ""}, synchronize_session=False)
+    )
+    shared = (
+        db.query(KnowledgeDoc)
+        .filter(KnowledgeDoc.org_id == auth.org.id, KnowledgeDoc.persona_id == persona.id)
+        .update({"persona_id": ""}, synchronize_session=False)
+    )
+    db.delete(persona)
+    db.commit()
+    return {"ok": True, "accounts_detached": int(detached), "docs_shared": int(shared)}
+
+
 @router.get("/knowledge")
 def list_docs(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     from app.models import KnowledgeChunk
@@ -592,6 +734,7 @@ def list_docs(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_d
             "title": d.title,
             "source": d.source,
             "created_at": d.created_at.isoformat(),
+            "persona_id": d.persona_id or "",
             "chunk_count": int(counts.get(d.id) or 0),
         }
         for d in docs
@@ -641,6 +784,7 @@ def _knowledge_detail(db: Session, *, org_id: str, doc: KnowledgeDoc) -> dict:
         "title": doc.title,
         "source": doc.source,
         "created_at": doc.created_at.isoformat() if doc.created_at else "",
+        "persona_id": doc.persona_id or "",
         "content": content,
         "chunk_count": len(chunk_out),
         "pinecone_configured": pinecone_on,
@@ -818,7 +962,12 @@ def upload_knowledge(
 
     from app.services.kb_retrieval import index_doc
 
-    doc = KnowledgeDoc(org_id=auth.org.id, title=body.title, source="upload")
+    doc = KnowledgeDoc(
+        org_id=auth.org.id,
+        title=body.title,
+        source="upload",
+        persona_id=persona_id_for_org(db, auth.org.id, body.persona_id) or "",
+    )
     db.add(doc)
     db.flush()
     index_doc(db, org_id=auth.org.id, doc_id=doc.id, content=body.content, commit=False)
@@ -879,6 +1028,10 @@ def update_knowledge(
     from app.services.kb_retrieval import index_doc
 
     doc.title = title
+    # A client that sends no persona_id leaves the page with whoever owns it now.
+    wanted = persona_id_for_org(db, auth.org.id, body.persona_id)
+    if wanted is not None:
+        doc.persona_id = wanted
     db.add(doc)
     index_doc(db, org_id=auth.org.id, doc_id=doc.id, content=content, commit=False, reason="edit")
     db.commit()
@@ -1006,7 +1159,13 @@ def run_auto_reply_for_lead(
         if not allow_group:
             return {"sent": False, "reason": group_reason}
 
-    result = generate_reply(db, org_id=auth.org.id, lead=lead, message=message)
+    result = generate_reply(
+        db,
+        org_id=auth.org.id,
+        lead=lead,
+        message=message,
+        account_id=(account_id or "").strip(),
+    )
 
     from app.services.policy_gates import meets_min_confidence, within_business_hours
 

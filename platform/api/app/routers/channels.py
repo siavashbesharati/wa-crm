@@ -30,6 +30,7 @@ from app.schemas import (
     ChannelLabelIn,
     HeartbeatIn,
 )
+from app.services.persona import persona_id_for_org
 from app.services.phone import normalize_phone_for_storage
 from app.services.reply_trace import job_trace_id, trace_event
 from app.services.sse_hub import format_sse, sse_hub
@@ -63,6 +64,7 @@ def _account_out(
         wa_jid=getattr(r, "wa_jid", None) or "",
         wallet_toman=int(getattr(r, "wallet_toman", 0) or 0),
         wallet_checked_at=getattr(r, "wallet_checked_at", None),
+        persona_id=getattr(r, "persona_id", None) or "",
         hosting=getattr(r, "hosting", None) or "server",
     )
 
@@ -228,6 +230,11 @@ def rename_account(
     if len(label) > 120:
         raise HTTPException(status_code=400, detail="نام کوتاه‌تر باشد (حداکثر ۱۲۰ نویسه)")
     acc.label = label
+    # Attaching a persona is the one reply-affecting thing this route does, and even that only
+    # changes future answers: no session, no hosting, no history.
+    wanted = persona_id_for_org(db, auth.org.id, body.persona_id)
+    if wanted is not None:
+        acc.persona_id = wanted
     db.add(acc)
     db.commit()
     db.refresh(acc)
