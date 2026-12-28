@@ -649,3 +649,65 @@ Deliberate limits of v1:
 Still open before this is a product: the form itself (the desktop panel is the only place it can live,
 since clients never use the web app), a city/district picker over the two free `/v8/places` reads, and a
 `manage_token` fetch after publish so the row links to its own management screen.
+
+## 16. Payment: how a pending ad is actually paid for
+
+Traced live on 2026-12-28 from the demo account, read-only (nothing was charged).
+
+The entry point is not a page we have to guess — **`my-posts/w/list` hands it out**. That call answers
+`{page, tab_bar}`, and inside the page:
+
+| widget | what it is |
+|---|---|
+| `POST_ROW` | one ad: `title`, and `action {MANAGE_POST, payload.manage_token}` |
+| `TAG_LIST_ROW` | the cities the ad runs in (`تهران`, `کرج`) — read the tariff off this, it is the same list step 3 priced |
+| `SELECTOR_ROW` | the **`پرداخت`** button, for an ad sitting in `منتظر پرداخت` |
+
+That button is a `MAKE_NETWORK_CALL` with `needs_auth: true` and
+
+```json
+{"request_data": {
+  "@type": "type.googleapis.com/payment.GetPromotionPageActionRequest.RequestData",
+  "manage_token": "<14 chars from POST_ROW>",
+  "post_token": "<8 chars>",
+  "trigger_type": "PROMOTION_PAGE_TRIGGER_TYPE_POST_MANAGEMENT"}}
+→ POST /v8/promotion/get-promotion-page-action        (gRPC /promotion.PromotionService/GetPromotionPageAction)
+```
+
+The envelope must be wrapped in `request_data`: sent bare, the API answers
+`400 {"message":{"message":"request_data is required"},"error_code":"004000"}`. On success the answer is not
+a page at all — 521 bytes, one key:
+
+```json
+{"next_action": {"type": "START_PAYMENT", "payload": {
+    "rest_request_path": "/v8/promotion/post/<post_token>/start",
+    "grpc_request_path": "/promotion.PromotionService/StartPostPromotion",
+    "request_data": {"request_data": {"post_token": "<…>", "cost_ids": [115725]}}}}}
+```
+
+`cost_ids` is the price Divar already decided; the id came from the same form that step 3 priced. So
+**`POST /v8/promotion/post/<post_token>/start` is the verb that takes money and makes the ad live.** That is
+why this note was written before it was ever called: everything upstream in §13–§14 is draft-scoped and
+recoverable, this one is neither. The panel should treat it as its own confirmed action (echo `cost_ids`
+back the way `publish_ad` echoes `tariff_amount`), not as a side effect of publish.
+
+Wallet, from the same pass: `POST /v8/wallet/wallet-and-payments` (free, no auth) renders the payment
+methods — `کیف پول` → «آسان پرداخت», marked `کیف‌پول پیش‌فرض من`, plus `پرداخت اعتباری` → «دیجی‌پی», and
+`افزایش موجودی` which is an **`OPEN_WEB_PAGE`** action. A connector can therefore *spend* from the wallet but
+cannot *fill* it: topping up means a bank gateway in a browser. `POST /v8/wallet/my-wallet` returns a
+~98-byte empty page — the number is not there, so balance cannot be checked with that call.
+
+### Two places the free reads run out
+
+1. **Small cities have no districts.** `GET /v8/places/cities/662/districts` (بانه, slug `baneh`) answers
+   `{"districts": []}` in 21 bytes, while Tehran (id 1) gives 453. So for those cities there is no
+   `Location_NeighborhoodId` to send and the map has to be satisfied by `Location_Point` alone. Whether the
+   form accepts that is a per-category question and can only be answered by advancing a real draft.
+2. **A category's attribute set is only known inside the wizard.** The tree is free and complete —
+   `GET /v8/postlist/w/categories` → `{category: …}`, one root «همهٔ آگهی‌ها» over ten top-level slugs
+   (`real-estate, vehicles, electronic-devices, home-kitchen, services, personal, leisure-hobbies, community,
+   tools-materials-equipment, jobs`), and `services` has ten children including
+   `رایانه‌ای و موبایل [computer-and-mobile]` — but the fields a category then asks for on step 2
+   (`computer-and-mobile` has never been walked) arrive only with the render, and every render allocates a
+   draft. There is no read-only way to build the form; the panel form is category-agnostic for that reason
+   (§15).
