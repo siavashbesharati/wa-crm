@@ -23,6 +23,7 @@ import VersionFooter from "@/components/ui/VersionFooter";
 import EntitlementBanner from "@/components/ui/EntitlementBanner";
 import LaptopOfflineBanner from "@/components/ui/LaptopOfflineBanner";
 import {
+  IconAd,
   IconBilling,
   IconCampaigns,
   IconChannels,
@@ -46,6 +47,7 @@ const DEMO_BANNER_KEY = "demo_banner_dismissed";
 const CENTERED_CONTENT_PATHS = new Set([
   "/sprints",
   "/campaigns",
+  "/divar",
   "/groups",
   "/leads",
   "/ai-settings",
@@ -66,7 +68,8 @@ const NAV_GROUPS: {
       { href: "/leads", label: "مخاطبین", Icon: IconPeople },
       { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
       { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
-      { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns }
+      { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
+      { href: "/divar", label: "دیوار", Icon: IconAd }
     ]
   },
   {

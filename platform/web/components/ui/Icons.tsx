@@ -74,6 +74,10 @@ export function IconSearch(p: IconProps) {
   return <FaIcon icon="magnifying-glass" {...p} />;
 }
 
+export function IconAd(p: IconProps) {
+  return <FaIcon icon="bullhorn" {...p} />;
+}
+
 export function IconCampaigns(p: IconProps) {
   return <FaIcon icon="bullhorn" {...p} />;
 }

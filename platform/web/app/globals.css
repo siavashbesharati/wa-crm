@@ -13993,3 +13993,579 @@ a.chat-widget-btn {
 .biz-hour-times input { width: auto; padding: 4px 6px; }
 .biz-hour-closed { font-size: 12px; color: var(--text-tertiary, #8a93a3); }
 .biz-about-count { font-weight: 400; font-size: 11px; color: var(--text-tertiary, #8a93a3); }
+
+/* ── دیوار ────────────────────────────────────────────────────────────────
+   Only tokens, so dark mode comes free; the Divar red is a brand ink for the
+   brand mark and the money states, never the accent of the app itself. */
+
+.divar-page {
+  display: grid;
+  gap: 14px;
+}
+
+.divar-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  width: fit-content;
+}
+.divar-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.divar-tab:hover { color: var(--text); }
+.divar-tab.active {
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.divar-tab .count {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.divar-tab.active .count {
+  background: color-mix(in srgb, var(--divar-brand-ink) 14%, transparent);
+  color: var(--divar-brand-ink);
+}
+
+.divar-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px;
+}
+.divar-kpi {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow);
+}
+.divar-kpi span {
+  font-size: 11.5px;
+  color: var(--label-tertiary);
+  font-weight: 600;
+}
+.divar-kpi strong {
+  font-size: 20px;
+  font-weight: 750;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.divar-kpi.accent strong { color: var(--accent); }
+.divar-kpi.success strong { color: var(--success); }
+.divar-kpi.danger { border-color: color-mix(in srgb, var(--divar-brand-ink) 30%, var(--border)); }
+.divar-kpi.danger strong { color: var(--divar-brand-ink); }
+
+.divar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.divar-filter {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+.divar-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 11px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.divar-filter-chip:hover { color: var(--text); }
+.divar-filter-chip.active {
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.divar-filter-chip .count {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.divar-filter-chip.active .count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.divar-toolbar-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.divar-toolbar-trail select,
+.divar-toolbar-trail [role="combobox"] {
+  min-width: 168px;
+}
+.divar-result-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.divar-list {
+  display: grid;
+  gap: 12px;
+}
+.divar-ad-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow);
+}
+/* The two states that cost attention get a rail; everything else stays quiet. */
+.divar-ad-card.is-awaiting_payment,
+.divar-ad-card.is-needs_input {
+  border-color: color-mix(in srgb, var(--divar-brand-ink) 34%, var(--border));
+}
+.divar-ad-card.is-published {
+  border-color: color-mix(in srgb, var(--success) 26%, var(--border));
+}
+.divar-ad-card.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+}
+
+.divar-ad-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.divar-ad-head-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.divar-ad-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.divar-ad-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--label-tertiary);
+  font-weight: 600;
+}
+.divar-ad-account i { color: var(--divar-brand-ink); font-size: 11px; }
+.divar-ad-state {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.divar-ad-head-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.divar-more-btn { padding: 6px 10px !important; }
+
+.divar-ad-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12.5px;
+  color: var(--label-secondary);
+}
+.divar-ad-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.divar-ad-meta i { font-size: 11px; color: var(--label-tertiary); }
+.divar-ad-step {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  width: fit-content;
+}
+
+.divar-ad-needs {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--divar-brand-ink) 7%, var(--surface-2));
+  border: 1px dashed color-mix(in srgb, var(--divar-brand-ink) 34%, var(--border));
+}
+.divar-ad-needs > span { font-size: 12.5px; font-weight: 650; color: var(--divar-brand-ink); }
+.divar-ad-needs ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; }
+.divar-ad-needs li { font-size: 12.5px; color: var(--label-secondary); }
+.divar-ad-needs button { justify-self: start; }
+
+.divar-ad-blockers {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--warning-text);
+}
+
+.divar-ad-money {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.divar-money-chip {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.divar-money-chip span { font-size: 11px; color: var(--label-tertiary); font-weight: 600; }
+.divar-money-chip strong { font-size: 14px; color: var(--text); font-variant-numeric: tabular-nums; }
+.divar-money-chip em { font-size: 10.5px; color: var(--label-tertiary); font-style: normal; }
+.divar-money-chip.ok {
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 26%, var(--border));
+}
+.divar-money-chip.ok strong { color: var(--success-text); }
+
+.divar-ad-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.divar-ad-link a {
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  direction: ltr;
+}
+.divar-ad-link a:hover { text-decoration: underline; }
+.divar-ad-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.divar-ad-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.divar-ad-hint { font-size: 12px; color: var(--label-tertiary); }
+
+/* ---- فرم ثبت / پاسخ ---- */
+.divar-form-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.divar-form-head h3 { margin: 0 0 4px; font-size: 16px; }
+.divar-form-head p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.campaign-form-section.is-needs {
+  border-color: color-mix(in srgb, var(--divar-brand-ink) 30%, var(--border));
+  background: color-mix(in srgb, var(--divar-brand-ink) 4%, transparent);
+}
+.divar-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--label-tertiary);
+}
+.divar-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.divar-photos { display: grid; gap: 8px; }
+.divar-photos-label { font-size: 12.5px; font-weight: 650; color: var(--label-secondary); }
+.divar-photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.divar-photo {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+}
+.divar-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.divar-photo-token {
+  display: grid;
+  place-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  color: var(--label-tertiary);
+}
+.divar-photo-token i { font-size: 16px; color: var(--divar-brand-ink); }
+.divar-photo button {
+  position: absolute;
+  top: 2px;
+  inset-inline-start: 2px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(23, 19, 38, 0.66);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.divar-photo-add {
+  width: 84px;
+  height: 84px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.divar-photo-add input { display: none; }
+.divar-photo-add i { font-size: 15px; color: var(--divar-brand-ink); }
+
+.divar-point {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--label-tertiary);
+}
+.divar-point strong { color: var(--label-secondary); font-variant-numeric: tabular-nums; direction: ltr; justify-self: start; }
+.divar-switches { display: grid; gap: 10px; align-content: start; }
+
+.divar-need-unsupported input { opacity: 0.72; }
+.divar-need-unsupported span { color: var(--warning-text); }
+.divar-need-bool { display: grid; align-content: start; }
+.divar-need-point { display: grid; gap: 6px; }
+.divar-need-point > span { font-size: 12.5px; font-weight: 650; color: var(--label-secondary); }
+.divar-need-point-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.divar-need-point-row input { flex: 1; min-width: 130px; direction: ltr; }
+.divar-need-list { display: grid; gap: 6px; }
+.divar-need-list > span { font-size: 12.5px; font-weight: 650; color: var(--label-secondary); }
+.divar-need-list-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.divar-need-list-row input { flex: 1; min-width: 160px; }
+.divar-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.divar-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--label-secondary);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.divar-chip:hover {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  color: var(--danger);
+}
+
+/* ---- کیف‌پول ---- */
+.divar-wallet { display: grid; gap: 12px; }
+.divar-wallet-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+.divar-wallet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.divar-wallet-head h3 { margin: 0; font-size: 15px; }
+.divar-wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.divar-wallet-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow);
+}
+.divar-wallet-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.divar-wallet-card-head strong { font-size: 14.5px; }
+.divar-wallet-phone {
+  font-size: 13px;
+  color: var(--label-secondary);
+  direction: ltr;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.divar-wallet-balance {
+  display: grid;
+  gap: 2px;
+  font-size: 19px;
+  font-weight: 750;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.divar-wallet-balance em { font-size: 11px; font-style: normal; color: var(--label-tertiary); font-weight: 600; }
+.divar-wallet-balance .is-unknown { font-size: 13px; font-weight: 600; color: var(--label-tertiary); }
+.divar-wallet-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.divar-wallet-facts strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.divar-wallet-facts .is-owed { color: var(--divar-brand-ink); font-weight: 650; }
+.divar-wallet-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.divar-wallet-pairing { font-size: 11.5px; color: var(--label-tertiary); }
+
+/* ---- دو مودال تأیید ---- */
+.divar-confirm { display: grid; gap: 12px; }
+.divar-confirm h4 { margin: 0; font-size: 15.5px; }
+.divar-confirm-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.divar-confirm-facts li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.divar-confirm-facts span { color: var(--label-tertiary); }
+.divar-confirm-facts strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.divar-confirm-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+.divar-confirm-free {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  background: var(--success-soft);
+  color: var(--success-text);
+  border: 1px solid color-mix(in srgb, var(--success) 24%, var(--border));
+}
+.divar-confirm-warn {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--divar-brand-ink) 8%, transparent);
+  color: var(--divar-brand-ink);
+  border: 1px solid color-mix(in srgb, var(--divar-brand-ink) 30%, var(--border));
+}
+.divar-pay-amount {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.divar-pay-amount span { font-size: 11.5px; color: var(--label-tertiary); font-weight: 600; }
+.divar-pay-amount strong { font-size: 22px; color: var(--divar-brand-ink); font-variant-numeric: tabular-nums; }
+.divar-pay-amount em { font-size: 11px; font-style: normal; color: var(--label-tertiary); direction: ltr; text-align: start; }
+.divar-pay-wallet {
+  display: grid;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--label-tertiary);
+}
+.divar-pay-wallet strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.divar-pay-wallet strong.is-bad { color: var(--danger); }
+.divar-pay-wallet em { font-style: normal; color: var(--danger); font-size: 12px; }
+.divar-pay-echo { display: grid; gap: 4px; font-size: 12.5px; color: var(--label-secondary); }
+.divar-pay-echo input { direction: ltr; text-align: start; font-variant-numeric: tabular-nums; }
+.divar-pay-echo em { font-style: normal; font-size: 11.5px; color: var(--danger); }
+
+@media (max-width: 620px) {
+  .divar-ad-head { flex-direction: column; align-items: stretch; }
+  .divar-ad-head-trail { justify-content: space-between; }
+  .divar-toolbar-trail { width: 100%; justify-content: space-between; }
+}

@@ -7,6 +7,7 @@ import { resolveApiBaseUrl } from "@/lib/api";
 import { IS_DESKTOP } from "@/lib/build-target";
 import { versionLabel } from "@/lib/version";
 import {
+  IconAd,
   IconChannels,
   IconCampaigns,
   IconBilling,
@@ -42,6 +43,7 @@ export const PRIMARY_TABS = [
 const BASE_MORE_LINKS = [
   { href: "/leads", label: "مخاطبین", Icon: IconPeople },
   { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
+  { href: "/divar", label: "دیوار", Icon: IconAd },
   { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },

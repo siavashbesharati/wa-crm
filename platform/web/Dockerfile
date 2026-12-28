@@ -2,8 +2,12 @@
 # ---- deps: full install (incl. dev deps) for the build ----
 FROM node:20-bookworm-slim AS deps
 WORKDIR /app
+# The host that builds this image cannot always reach registry.npmjs.org mid-download; passing a mirror
+# keeps a deploy from dying in the deps layer. The default is npm's own registry, so nothing changes
+# anywhere else.
+ARG NPM_REGISTRY=https://registry.npmjs.org
 COPY package.json package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+RUN if [ -f package-lock.json ]; then npm ci --registry=${NPM_REGISTRY}; else npm install --registry=${NPM_REGISTRY}; fi
 
 
 # ---- builder: produce the standalone .next output ----
