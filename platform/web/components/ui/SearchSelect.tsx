@@ -13,6 +13,7 @@ import {
   type ReactNode
 } from "react";
 import { createPortal } from "react-dom";
+import { squash } from "@/lib/persian";
 
 export type SelectOptionMeta = {
   /** Resolved image URL for a user/contact avatar. */
@@ -127,13 +128,13 @@ export function SearchSelect({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = squash(query);
     if (!needle || remote) return options;
     return options.filter((option) => {
       const meta = optionMeta?.(option.value);
       return (
-        option.label.toLowerCase().includes(needle) ||
-        (meta?.hint || "").toLowerCase().includes(needle)
+        squash(option.label).includes(needle) ||
+        squash(meta?.hint || "").includes(needle)
       );
     });
   }, [options, optionMeta, query, remote]);

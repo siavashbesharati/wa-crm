@@ -12,6 +12,7 @@ import { PageLoading } from "@/components/ui/Spinner";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { IconPlus } from "@/components/ui/Icons";
 import { asciiDigits, type ChannelAccount } from "@/components/channels/shared";
+import { squash, tokens } from "@/lib/persian";
 import { api } from "@/lib/api";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -221,6 +222,240 @@ function withSelected<T>(list: T[], isMine: (item: T) => boolean, limit: number)
   const head = list.slice(0, limit);
   const mine = list.find((item) => isMine(item) && !head.includes(item));
   return mine ? [mine, ...head] : head;
+}
+
+/**
+ * What operators type for each of Divar's 192 leaf categories.
+ *
+ * The catalog is complete and bookish: a laptop ad belongs to «رایانه همراه», a repair job to
+ * «رایانه‌ای و موبایل» — Divar has no «تعمیر لپ‌تاپ» category at all, and no endpoint searches the
+ * tree (`?q=` on it is ignored). So the gap is vocabulary, and it is closed here rather than by
+ * inventing categories the submit page would refuse.
+ */
+const CATEGORY_WORDS: Record<string, string> = {
+  "CCTV": "دوربین مداربسته دزدگیر",
+  "accessories": "لوازم جانبی حیوان",
+  "accounting-and-finance": "حسابداری مالیات اظهارنامه بیمه ثبت شرکت وکالت مشاوره حقوقی تنظیم قرارداد وام دادخواست چک",
+  "accounting-finance-legal": "استخدام حسابدار مالی حقوقی",
+  "administration-and-hr": "استخدام کارمند اداری منشی منابع انسانی",
+  "air-conditioning-fan-coil": "کولر گازی اسپلیت",
+  "apartment-rent": "رهن اجاره آپارتمان کرایه خانه مسکونی",
+  "apartment-sell": "فروش آپارتمان خرید خانه مسکونی",
+  "artificial-flower": "گل مصنوعی",
+  "ball-sports": "فوتبال والیبال بسکتبال",
+  "barbershop-and-beautysalon": "تجهیزات آرایشگاه صندلی مانیکور",
+  "batch": "عمده فروش عمده",
+  "bathroom-accessories": "لوازم حمام",
+  "beauty-and-haircare": "آرایشگاه آرایشگر مژه کاشت مو ناخن کاشت آرایش عروس مردانه ماساژ مراقبت پوست لیزر",
+  "bed-pillow-blanket": "پتو بالش رختخواب",
+  "bed-service": "تخت خواب سرویس خواب",
+  "bed-sheet": "روتختی تخت",
+  "bicycle": "دوچرخه اسکوتر اسکیت",
+  "birds": "مرغ طوطی کبوتر",
+  "boat": "قایق",
+  "bookcase-shelf": "کتابخانه شلف قفسه",
+  "buffet-showcases": "بوفه ویترین کنسول",
+  "building-equipment": "مصالح سیمان آجر گچ عایق کاشی",
+  "bus-metro-train": "بلیت قطار اتوبوس مترو",
+  "cafe-and-restaurant": "تجهیزات کافی شاپ ماشین قهوه یخ ساز",
+  "camera-camcoders": "دوربین عکاسی کانن نیکون دوربین فیلمبرداری",
+  "camping-outdoor": "چادر کوهنوردی کمپینگ",
+  "car-and-motor": "تعمیر خودرو تعمیرگاه تعویض روغن صافکاری نقاشی خودرو باتری خودرو تعمیر موتورسیکلت آپشن خودرو",
+  "care-health-beauty": "استخدام پرستار beautysalon درمانی",
+  "carpet": "فرش ماشینی دستباف",
+  "cat": "گربه حیوان خانگی",
+  "catering": "تالار عروسی تشریفاتی کترینگ مراسم تولد جشن مناسبت پذیرایی تالار اجاره",
+  "chair-bench": "صندلی نیمکت",
+  "chandeliers": "لوستر آویز",
+  "child-car-seat": "صندلی ماشین بچه تخت بچه",
+  "childrens-clothing-and-shoe": "لباس بچه کفش بچه",
+  "childrens-furniture": "اثاثیه بچه",
+  "classic": "ماشین کلاسیک قدیمی",
+  "cleaning": "نظافت نظافتچی کارگر نظافت منزل قالیشویی مبل شویی راه پله نظافت ساختمان",
+  "cleaning-supplies": "مواد شوینده دستمال کاغذی",
+  "clothes-rack": "بندرخت رخت آویز",
+  "clothing": "لباس مانتو شلوار لباس زنانه",
+  "coin-stamp": "سکه تمبر اسکناس کلکسیونی",
+  "computer-and-it": "استخدام برنامه نویس آیتی پشتیبانی شبکه",
+  "computer-and-mobile": "تعمیر لپ تاپ تعمیر موبایل تعمیر کامپیوتر نصب ویندوز نرم افزار سخت افزار سرویس گوشی تعمیر تبلت بازیابی اطلاعات",
+  "concert": "کنسرت بلیت",
+  "conference-meeting": "گردهمایی همایش نمایشگاه",
+  "construction-craft": "استخدام مهندس معماری عمران کارگر ساختمان",
+  "container-organizers": "آبچکان نظم دهنده",
+  "containers": "ظروف یکبار مصرف",
+  "cooking-utensils": "قابلمه تابه ظرف",
+  "crafts": "صنایع دستی سفال",
+  "craftsmen": "تعمیرات تعمیرگاه برقکار برق کشی لوله کش نقاشی کاشی کابینت مبلمان تعمیر یخچال تعمیر پکیج تعمیر کولر اسباب کشی نصاب نصب آنتن",
+  "curtains-table-cover": "پرده",
+  "desk": "میز تحریر میز کامپیوتر",
+  "desktops": "کامپیوتر کیس سیستم دسکتاپ mac mini",
+  "detergent-tissue": "شوینده",
+  "dining-table": "میز ناهارخوری میز غذاخوری",
+  "dishwasher": "ظرفشویی ماشین ظرفشویی",
+  "diving-watersports": "غواصی شنا",
+  "dog": "سگ حیوان خانگی",
+  "drink-maker": "قهوه ساز چای ساز سماور کتری برقی",
+  "drums-percussion": "درام پرکاشن تنبک",
+  "education": "استخدام معلم مدرسه",
+  "educational": "کتاب آموزشی کمک درسی",
+  "events-sports": "رویداد ورزشی",
+  "fan-ventilator-humidifier": "پنکه",
+  "farm-animals": "طوطی مرغ بوقلمون دام",
+  "figurines": "مجسمه",
+  "fish": "آکواریوم ماهی",
+  "fishing": "ماهیگیری",
+  "food-and-drink": "خوراکی",
+  "food-mill": "عصردانه غذاساز خردکن آسیاب",
+  "for-sale": "حراج رایگان اهدا",
+  "furniture": "مبل مبلمان مبل تک نفره مبل استیل راحتی کاناپه",
+  "game-consoles-and-video-games": "پلی استیشن ps5 ps4 ایکس باکس نینتندو بازی کنسول",
+  "garden-and-landscaping": "باغبانی هرس درخت فضای سبز محوطه سازی نهال",
+  "gift-certificate": "کارت هدیه",
+  "guitar-bass-amplifier": "گیتار بیس آمپلی فایر",
+  "health-beauty": "عطر ادکلن آرایشی بهداشتی لوازم آرایش",
+  "heavy": "کامیون نیسان کشنده باری سنگین",
+  "historical": "کتاب تاریخی",
+  "historical-objects": "عتیقه کلکسی",
+  "home-catering": "ظروف پذیرایی",
+  "horses-equestrian": "اسب سواری",
+  "house-villa-rent": "اجاره خانه ویلا حیاط",
+  "house-villa-sell": "فروش خانه ویلا حیاط",
+  "industrial-machinery": "دستگاه صنعتی تراش cnc پرس",
+  "industrial-technology": "استخدام تکنسین فنی صنعتی",
+  "industry-agriculture-business-rent": "اجاره سوله کارخانه زمین کشاورزی انبار",
+  "industry-agriculture-business-sell": "فروش سوله کارخانه زمین کشاورزی انبار",
+  "janitorial-cleaning": "استخدام نظافتچی نیروی خدماتی سرایدار",
+  "jewelry": "طلا جواهر",
+  "juicers": "آبمیوه گیری مرکبات گیر",
+  "lamps": "لامپ",
+  "lampshade": "آباژور چراغ خواب",
+  "laptops": "لپ تاپ لب تاب لپ تاپ نوتبوک مک بوک کامپیوتر همراه",
+  "leisure-hobbies-toys": "اسباب بازی",
+  "light": "ماشین خودرو سواری پژو پراید دنا سمند تیبا وانت",
+  "literary": "کتاب رمان",
+  "lost-animals": "حیوان گمشده پیدا شده",
+  "lost-things": "اشیاء گمشده پیدا شده مدارک",
+  "lumbar-pillow": "پشتی",
+  "magazines": "مجله نشریه",
+  "mat": "پادری",
+  "mattress": "تشک",
+  "media-advertising": "استخدام گرافیست رسانه تیزر",
+  "medical-equipment": "تجهیزات پزشکی ویلچر",
+  "mirror": "آینه قدی",
+  "mobile-phones": "گوشی موبایل آیفون سامسونگ شیائومی تلفن همراه",
+  "mobile-tablet-accessories": "قاب شارژر هندزفری هدفون لوازم جانبی گوشی",
+  "modem-and-network-equipment": "مودم روتر تقویت اینترنت",
+  "moquette": "موکت",
+  "motorcycles": "موتور موتورسیکلت اسکوتر برقی",
+  "movies-and-music": "فیلم موسیقی cd",
+  "mp3-player": "هدفون مپ پخش آهنگ",
+  "natural-plants": "گل گیاه آپارتمانی",
+  "office-decoration": "میز اداری صندلی اداری مبلمان اداری",
+  "office-rent": "اجاره دفتر اتاق اداری مطب",
+  "office-sell": "فروش دفتر اتاق اداری مطب",
+  "offices": "تجهیزات اداری",
+  "other-appliances": "لوازم برقی",
+  "oven-baking-appliances": "اجاق گاز فر توستر اجاق برقی",
+  "paintings-picture": "تابلو نقاشی",
+  "partnership": "مشارکت در ساخت",
+  "parts-accessories": "لوازم یدکی قطعات خودرو",
+  "parts-and-accessories": "رم هارد ssd پردازنده مادربرد کارت گرافیک قطعات کامپیوتر",
+  "personal-toys": "اسباب بازی بچه",
+  "phone": "تلفن رومیزی بی سیم",
+  "phone-desk": "میز تلفن",
+  "piano-keyboard": "پیانو کیبورد ارگ",
+  "pictorial-carpet": "تابلو فرش",
+  "plot-old": "زمین کلنگی",
+  "pot-kettle": "قوری کتری",
+  "presell": "پیش فروش",
+  "printer-scaner-copier": "پرینتر چاپگر اسکنر دستگاه کپی فکس",
+  "range-hood": "هود",
+  "refrigerator-freezer": "یخچال فریزر ساید بای ساید",
+  "religious": "کتاب مذهبی قرآن",
+  "rental": "اجاره خودرو رنتال",
+  "reptile": "خزنده مارمار",
+  "research": "پرسشنامه تحقیق",
+  "rhinestones": "بدلیجات نقره",
+  "ride-sharing": "هم مسیر سواری اشتراکی",
+  "rodents-rabbits": "همستر خرگوش",
+  "rubber-carpet": "روفرشی",
+  "rugs-woolen-cloth": "گلیم جاجیم گبه",
+  "sales-marketing": "استخدام فروشنده بازاریاب",
+  "sewing-accessories": "خیه بافتنی",
+  "sewing-machine": "چرخ خیاطی",
+  "shoe-rack-drawer": "کمد دراور جاکفشی کمد لباس",
+  "shoes-belt-bag": "کیف کفش کفش مردانه کیف دوشی کمربند",
+  "shop-and-cash": "تجهیزات مغازه صندوق",
+  "shop-rent": "اجاره مغازه حجره غرفه پاساژ",
+  "shop-restaurant": "استخدام گارسون آشپز کافه رستوران",
+  "shop-sell": "فروش مغازه حجره غرفه",
+  "sim-card": "سیم کارت کد یکبار مصرف",
+  "sport": " لوازم ورزشی",
+  "stationery": "لوازم التحریر",
+  "steam-iron": "اتو بخار",
+  "stereo-surround": "بانک صوتی اسپیکر باند",
+  "stoves-heaters-fireplaces": "بخاری هیتر شومینه",
+  "strollers-and-accessories": "کالسکه",
+  "suite-apartment": "سوئیت",
+  "tablecloths": "سفره حوله",
+  "tablet": "تبلت آیپد",
+  "teaching": "تدریس خصوصی زبان کنکور ریاضی فیزیک آموزش موسیقی کلاس معلم تدریس آنلاین",
+  "theatre-and-cinema": "تئاتر سینما بلیت",
+  "toolbox": "ابزار دریل جوش ابزار برقی",
+  "traditional": "تار سه تار کمانچه ساز سنتی",
+  "training": "هالتر دمبل بدنسازی",
+  "transport": "باربری اسباب کشی پیک موتور پیک وانت بار خاور سرویس مسافر جابه جایی",
+  "transportation": "استخدام راننده",
+  "travel-packages": "تور مسافرت پرواز چارتر هتل اقامتگاه بوم گردی",
+  "tv-projector": "تلویزیون ال ای دی اسکرین پروژکتور ویدئو پروژکتور",
+  "tv-stand": "میز تلویزیون",
+  "vacuums-cleaner": "جاروبرقی جارو شارژی بخارشو",
+  "villa": "ویلا باغ استخر شمال شمال روستایی",
+  "violins": "ویولن",
+  "wall-clock": "ساعت دیواری",
+  "washing-machines": "لباسشویی ماشین لباسشویی خشک کن",
+  "watches": "ساعت مچی",
+  "water-cooler": "کولر آبی",
+  "water-cooler-refinery": "آبسردکن تصفیه آب",
+  "water-heater-package-radiator": "آبگرمکن پکیج شوفاژ",
+  "wc-accessories": "سرویس بهداشتی",
+  "wind": "کلارینت فلوت نی ساز بادی",
+  "winter-sports": "اسکی برف",
+  "workspace": "دفتر کار فضای آموزشی",
+};
+
+/** Ranked, not merely filtered: «تعمیر لپ» must put رایانه‌ای و موبایل above رایانه همراه. */
+function wordScore(word: string, list: string[]): number {
+  let best = 0;
+  for (const token of list) {
+    if (token === word) return 4;
+    if (token.startsWith(word) && best < 3) best = 3;
+  }
+  return best;
+}
+
+function rankLeaves(query: string, leaves: Leaf[], limit = 60): Leaf[] {
+  const words = tokens(query).filter((w) => w.length > 1);
+  if (!words.length) return leaves.slice(0, limit);
+  const phrase = squash(query);
+  const hits = leaves
+    .map((l) => {
+      const path = tokens(`${l.path || ""} ${l.name}`);
+      const alias = tokens(CATEGORY_WORDS[l.slug] || "");
+      let score = 0;
+      for (const w of words) {
+        const inPath = wordScore(w, path);
+        score += inPath ? inPath * 3 : wordScore(w, alias) * 2;
+      }
+      if (phrase.length > 2 && (squash(l.path).includes(phrase) || squash(CATEGORY_WORDS[l.slug] || "").includes(phrase))) {
+        score += 5;
+      }
+      return { l, score };
+    })
+    .filter((h) => h.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+  return hits.map((h) => h.l);
 }
 
 export default function DivarPage() {
@@ -927,12 +1162,30 @@ function AdForm({
   const [saving, setSaving] = useState(false);
   const [cityHits, setCityHits] = useState<City[] | null>(null);
   const [citySearching, setCitySearching] = useState(false);
+  const [catQuery, setCatQuery] = useState("");
   const cityTimer = useRef(0);
+  const answersFor = useRef(initial?.category || "");
 
   const city = cities.find((c) => String(c.id) === cityId) || null;
   const cityChoices = cityHits?.length
     ? cityHits
     : withSelected(cities, (c) => String(c.id) === cityId, 60);
+  const catChoices = catQuery.trim()
+    ? rankLeaves(catQuery, leaves)
+    : withSelected(leaves, (l) => l.slug === category, 60);
+
+  /** Attributes are a category's schema, known only from that category's step-2 render. Carrying
+   *  «متراژ» into a services ad is how the same walk gets rejected twice, so the answers go with it. */
+  function pickCategory(next: string) {
+    setCategory(next);
+    if (next === answersFor.current) return;
+    answersFor.current = next;
+    setAnswers((cur) => {
+      if (!Object.keys(cur).length) return cur;
+      toast.push("ویژگی‌های دستهٔ قبل پاک شد — دیوار ویژگی‌های این دسته را می‌پرسد", "info");
+      return {};
+    });
+  }
 
   function searchCities(q: string) {
     const needle = q.trim();
@@ -1150,8 +1403,9 @@ function AdForm({
                 <div className="campaign-form-head-copy">
                   <h4>دسته و شهر</h4>
                   <p>
-                    دسته‌ها از خود دیوار می‌آیند؛ هر دسته فیلدهای اجباری خودش را دارد و اگر چیزی لازم باشد، کانکتور
-                    همان را به‌صورت سؤال برمی‌گرداند.
+                    دسته‌ها از خود دیوار می‌آیند (۱۹۲ دسته، کامل). هر دسته فیلدهای اجباری خودش را دارد؛ اگر چیزی
+                    لازم باشد کانکتور همان را به‌صورت سؤال برمی‌گرداند. دسته را که عوض کنی، ویژگی‌های دستهٔ قبل پاک
+                    می‌شود. دسته‌ای که در این فهرست نیست در دیوار هم وجود ندارد.
                   </p>
                 </div>
               </div>
@@ -1160,13 +1414,15 @@ function AdForm({
                   <span>دسته</span>
                   <SearchSelect
                     value={category}
-                    onChange={setCategory}
+                    onChange={pickCategory}
                     ariaLabel="دسته آگهی"
                     placeholder={catalogLoading ? "در حال بارگذاری…" : "انتخاب دسته"}
-                    searchPlaceholder="جستجوی دسته"
-                    emptyText="دسته‌ای پیدا نشد"
+                    searchPlaceholder="مثلاً تعمیر لپ‌تاپ، مبل، یخچال"
+                    emptyText="دیوار چنین دسته‌ای ندارد؛ همان کلمه را در عنوان آگهی بنویسید"
+                    remote
+                    onSearch={setCatQuery}
                   >
-                    {leaves.map((l) => (
+                    {catChoices.map((l) => (
                       <option key={l.slug} value={l.slug}>
                         {l.path || l.name}
                       </option>

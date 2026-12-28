@@ -192,11 +192,15 @@ def update_ad(
     db: Session = Depends(get_db),
 ):
     """Edit an intent. Changing anything on a rendered row sends it back to the connector, because the
-    carry it holds describes the values Divar was shown."""
+    carry it holds describes the values Divar was shown.
+
+    A new category also voids the attributes unless the caller sends a set with it: the keys come from the
+    old category's step-2 render, and replaying «متراژ» onto a services ad is a guaranteed rejection."""
     row = _get(db, auth, ad_id)
     if row.status not in _EDITABLE:
         raise HTTPException(status_code=409, detail="این آگهی در حال پردازش است")
     data = body.model_dump(exclude_unset=True)
+    was_category = row.category
     for field in ("title", "description", "category", "price", "city_id", "district_id",
                   "latitude", "longitude"):
         if field in data and data[field] is not None:
@@ -205,6 +209,8 @@ def update_ad(
                         ("other_places", "other_places_json")):
         if field in data and data[field] is not None:
             setattr(row, attr, _dump(data[field]))
+    if was_category and row.category != was_category and "attributes" not in data:
+        row.attributes_json = "{}"
     if data.get("contact") is not None:
         row.contact_json = _dump(data["contact"])
     if row.status != DivarAdStatus.queued:
