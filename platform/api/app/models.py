@@ -1182,3 +1182,64 @@ class AffiliatePayout(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     paid_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
+class DivarAdStatus(str, enum.Enum):
+    queued = "queued"                  # the panel wrote it, no connector has touched it
+    preparing = "preparing"            # a connector is rendering the wizard pages
+    awaiting_confirm = "awaiting_confirm"  # last page rendered, tariff read, nothing published
+    publishing = "publishing"          # the final submit is on its way
+    published = "published"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class DivarAd(Base):
+    """An ad the panel asked to place on Divar, and everything the connector learned on the way.
+
+    Values the panel owns live in their own columns; anything Divar handed back (page numbers, carries,
+    tokens, tariff) goes in JSON/text so a schema change on Divar's side cannot break our writes.
+    `tokens_json` holds session-scoped state and must never be served to a browser.
+    """
+
+    __tablename__ = "divar_ads"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("channel_accounts.id"), index=True)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # -- what the operator typed --
+    title: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(80), default="")       # leaf slug, e.g. furniture
+    price: Mapped[int] = mapped_column(BigInteger, default=0)           # in toman, 0 = «توافقی»
+    city_id: Mapped[int] = mapped_column(Integer, default=0)
+    district_id: Mapped[int] = mapped_column(Integer, default=0)        # Divar needs it with the point
+    latitude: Mapped[float] = mapped_column(Float, default=0.0)
+    longitude: Mapped[float] = mapped_column(Float, default=0.0)
+    # {attribute_key: value} for the category's own selects; the keys differ per category, which is
+    # why the panel renders them from the page it fetched rather than from a list we keep here.
+    attributes_json: Mapped[str] = mapped_column(Text, default="")
+    # [{path, photo_url}] — `path` is Divar's upload token, photo_url is only for previewing
+    photos_json: Mapped[str] = mapped_column(Text, default="")
+    # extra cities to publish in (step 3); each one costs money and voids the free quota
+    other_places_json: Mapped[str] = mapped_column(Text, default="")
+    # {call_enabled, chat_enabled, call_method, protected_payment}
+    contact_json: Mapped[str] = mapped_column(Text, default="")
+    # -- what Divar said --
+    page: Mapped[int] = mapped_column(Integer, default=0)
+    step_label: Mapped[str] = mapped_column(String(120), default="")   # «صفحهٔ ۳ از ۳: اطلاعات تماس»
+    blockers_json: Mapped[str] = mapped_column(Text, default="")       # our local validator verdict
+    tariff_amount: Mapped[int] = mapped_column(BigInteger, default=0)  # toman shown on the last page
+    tariff_note: Mapped[str] = mapped_column(String(300), default="")
+    # {form_id, draft_id, carry, carry_signature, field_errors:{…}} — never expose outside the connector
+    tokens_json: Mapped[str] = mapped_column(Text, default="")
+    post_token: Mapped[str] = mapped_column(String(40), default="")
+    manage_token: Mapped[str] = mapped_column(String(40), default="")
+    # -- queue mechanics, same shape as OutboundJob so the connector reuses its claim loop --
+    status: Mapped[DivarAdStatus] = mapped_column(Enum(DivarAdStatus), default=DivarAdStatus.queued)
+    claimed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)

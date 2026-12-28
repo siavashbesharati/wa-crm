@@ -249,6 +249,20 @@ class Field:
         return f"<Field {self.key or self.wtype} type={self.ftype or '-'} required={self.required}>"
 
 
+_FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٬", "0123456789,")
+
+
+def _money(text: Any) -> int:
+    """Divar writes prices with Persian digits and thousands separators; free is the word «رایگان»."""
+    t = str(text or "").translate(_FA_DIGITS).replace(",", "")
+    if "رایگان" in t or "free" in t.lower():
+        return 0
+    if "تومان" not in t and "ریال" not in t:
+        return 0
+    found = re.search(r"\d+", t)
+    return int(found.group()) if found else 0
+
+
 def _as_float(raw: Any) -> float | None:
     try:
         return float(raw)
@@ -350,6 +364,35 @@ class Page:
                 log.debug("ignoring %s: not a field on page %s", key, self.number)
                 continue
             out[key] = f.build(value)
+        return out
+
+    def tariff(self) -> tuple[int, str]:
+        """What this page says publishing costs, in toman, plus the line that explains it.
+
+        The last page prices the ad as one `STATEFUL_ROW` per city («انتشار در شهر تهران — رایگان»), and
+        the number is a total, not a delta: adding a second city voids the free quota entirely.
+        """
+        total = 0
+        notes: list[str] = []
+        for node in _widgets(self.raw_page):
+            if node.get("widget_type") != "STATEFUL_ROW":
+                continue
+            data = node.get("data") or {}
+            value = str(data.get("value") or "")
+            title = str(data.get("title") or "")
+            if title or value:
+                notes.append(f"{title} {value}".strip())
+            total += _money(value)
+        return total, " · ".join(notes)[:300]
+
+    def error_rows(self) -> list[str]:
+        """Complaints the page renders by itself, in Divar's wording («حداقل یک روش تماس را…»)."""
+        out: list[str] = []
+        for node in _widgets(self.raw_page):
+            if node.get("widget_type") == "ERROR_ROW":
+                text = str((node.get("data") or {}).get("text") or "").strip()
+                if text and text not in out:
+                    out.append(text)
         return out
 
     @property
@@ -466,6 +509,37 @@ class DivarPostClient(DivarChatClient):
                 "skip_review": False,
             },
         )
+
+    def publish(self, page: Page, values: dict[str, Any], *, business: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Fire the last page. The only method here that makes an ad visible to anyone.
+
+        A completed wizard does not answer with a page: it answers with `{"action":
+        {MAKE_NETWORK_CALL → get-promotion-page-action}, "token": "…"}`, which is why `Submitted` is the
+        success path and a page in the answer is treated as a failure. The returned `post_token` is what
+        the ad is addressed by afterwards.
+        """
+        if not page.is_last:
+            raise SubmitError(
+                f"صفحهٔ {page.number} از {page.total_steps} آخرین مرحله نیست", code="not_final_page"
+            )
+        built = page.build(values)
+        try:
+            self._page(
+                f"{SUBMIT}/simple-submit",
+                {
+                    "carry": page.carry,
+                    "carry_signature": page.carry_signature,
+                    "data": {"data": built},
+                    "default_values": {"data": built},
+                    "changed_fields": list(built),
+                    "business_data": business or PERSONAL,
+                    "page": page.number,
+                    "skip_review": False,
+                },
+            )
+        except Submitted as done:
+            return {"post_token": done.post_token, "action": done.action}
+        raise SubmitError("پاسخ مرحلهٔ آخر دوباره صفحه بود، نه آگهی ثبت‌شده", code="unexpected_page")
 
     # -- media ---------------------------------------------------------------
 

@@ -99,4 +99,52 @@ class ApiClient:
         r.raise_for_status()
 
 
+    def claim_ads(self, account_id: str, limit: int = 1) -> list[dict[str, Any]]:
+        r = self._s.post(
+            self._url("/internal/divar/ad-jobs/claim"),
+            params={"account_id": account_id, "limit": limit},
+            timeout=30,
+        )
+        r.raise_for_status()
+        return list((r.json() or {}).get("jobs") or [])
+
+    def complete_ad(
+        self,
+        ad_id: str,
+        *,
+        account_id: str,
+        status: str,
+        page: int = 0,
+        step_label: str = "",
+        blockers: list[str] | None = None,
+        tariff_amount: int = 0,
+        tariff_note: str = "",
+        tokens: dict[str, Any] | None = None,
+        photos: list[Any] | None = None,
+        post_token: str = "",
+        error: str = "",
+    ) -> None:
+        body: dict[str, Any] = {
+            "status": status,
+            "page": page,
+            "step_label": step_label,
+            "blockers": blockers or [],
+            "tariff_amount": tariff_amount,
+            "tariff_note": tariff_note,
+            "post_token": post_token,
+            "error": error,
+        }
+        if tokens is not None:
+            body["tokens"] = tokens
+        if photos is not None:
+            body["photos"] = photos
+        r = self._s.post(
+            self._url(f"/internal/divar/ad-jobs/{ad_id}/complete"),
+            params={"account_id": account_id},
+            json=body,
+            timeout=30,
+        )
+        r.raise_for_status()
+
+
 api = ApiClient()

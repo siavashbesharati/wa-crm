@@ -16,10 +16,18 @@ from app.models import (
     ConnectorRole,
     ConnectorSession,
     DivarAuthState,
+    DivarAd,
+    DivarAdStatus,
     OutboundJob,
     OutboundStatus,
 )
-from app.schemas import DivarAuthStateIn, DivarAuthStateOut, MessageIngestIn
+from app.schemas import (
+    DivarAdClaimOut,
+    DivarAdResultIn,
+    DivarAuthStateIn,
+    DivarAuthStateOut,
+    MessageIngestIn,
+)
 from app.services.reply_trace import job_trace_id, trace_event
 from app.services.wa_crypto import decrypt_text, encrypt_text
 
@@ -368,3 +376,143 @@ def complete_job(
         connector="divar_api",
     )
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------- ads
+
+def _ad_payload(row: DivarAd, action: str) -> DivarAdClaimOut:
+    """What the connector needs to either walk the wizard or finish it."""
+
+    def load(raw, fallback):
+        try:
+            got = json.loads(raw or "")
+        except ValueError:
+            return fallback
+        return fallback if got in ("", None) else got
+
+    return DivarAdClaimOut(
+        id=row.id,
+        account_id=row.account_id,
+        action=action,
+        title=row.title or "",
+        description=row.description or "",
+        category=row.category or "",
+        price=int(row.price or 0),
+        city_id=int(row.city_id or 0),
+        district_id=int(row.district_id or 0),
+        latitude=float(row.latitude or 0),
+        longitude=float(row.longitude or 0),
+        attributes=load(row.attributes_json, {}),
+        photos=load(row.photos_json, []),
+        other_places=load(row.other_places_json, []),
+        contact=load(row.contact_json, {}),
+        tokens=load(row.tokens_json, {}),
+        page=int(row.page or 0),
+        tariff_amount=int(row.tariff_amount or 0),
+    )
+
+
+@router.post("/ad-jobs/claim", response_model=dict)
+def claim_ad_jobs(
+    account_id: str = Query(...),
+    device_id: str = Query(default=""),
+    limit: int = Query(default=1, ge=1, le=5),
+    _: None = Depends(require_divar_connector_key),
+    db: Session = Depends(get_db),
+):
+    """One ad at a time, by default: a wizard walk is several calls and Divar rate-limits submits."""
+    acc = _divar_account(db, account_id)
+    now = datetime.utcnow()
+    stale = (
+        db.query(DivarAd)
+        .filter(
+            DivarAd.account_id == acc.id,
+            DivarAd.status.in_([DivarAdStatus.preparing, DivarAdStatus.publishing]),
+            DivarAd.claimed_at.isnot(None),
+            DivarAd.claimed_at < now - timedelta(minutes=15),
+        )
+        .all()
+    )
+    for row in stale:
+        # A connector that died mid-wizard leaves a carry behind; the next claim re-renders from page 0.
+        row.status = DivarAdStatus.queued
+        row.claimed_by = None
+        row.claimed_at = None
+        row.tokens_json = ""
+        row.page = 0
+        db.add(row)
+
+    rows = (
+        db.query(DivarAd)
+        .filter(
+            DivarAd.org_id == acc.org_id,
+            DivarAd.account_id == acc.id,
+            DivarAd.status.in_([DivarAdStatus.queued, DivarAdStatus.publishing]),
+        )
+        .order_by(DivarAd.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    out = []
+    for row in rows:
+        action = "publish" if row.status == DivarAdStatus.publishing else "prepare"
+        row.status = DivarAdStatus.publishing if action == "publish" else DivarAdStatus.preparing
+        row.claimed_by = device_id or f"divar-{acc.id}"
+        row.claimed_at = now
+        row.updated_at = now
+        db.add(row)
+        out.append(_ad_payload(row, action))
+    db.commit()
+    return {"jobs": out}
+
+
+@router.post("/ad-jobs/{ad_id}/complete", response_model=dict)
+def complete_ad_job(
+    ad_id: str,
+    body: DivarAdResultIn,
+    account_id: str = Query(...),
+    _: None = Depends(require_divar_connector_key),
+    db: Session = Depends(get_db),
+):
+    """Report a wizard step, a blocker, or the final answer.
+
+    The connector decides the status because it is the only side that has seen Divar's reply; this
+    endpoint only refuses to move a row that was never claimed for this account.
+    """
+
+    row = db.get(DivarAd, ad_id)
+    if not row or row.account_id != account_id:
+        raise HTTPException(status_code=404, detail="ad job not found")
+    allowed = {
+        "preparing": DivarAdStatus.preparing,
+        "awaiting_confirm": DivarAdStatus.awaiting_confirm,
+        "published": DivarAdStatus.published,
+        "failed": DivarAdStatus.failed,
+        "cancelled": DivarAdStatus.cancelled,
+    }
+    wanted = (body.status or "").strip().lower()
+    if wanted not in allowed:
+        raise HTTPException(status_code=400, detail=f"unknown status '{wanted}'")
+    if row.status in (DivarAdStatus.published, DivarAdStatus.cancelled) and wanted != "published":
+        raise HTTPException(status_code=409, detail="this ad is already settled")
+
+    row.status = allowed[wanted]
+    row.page = int(body.page or row.page or 0)
+    row.step_label = (body.step_label or "")[:120]
+    row.blockers_json = json.dumps(body.blockers or [], ensure_ascii=False)
+    row.tariff_amount = max(0, int(body.tariff_amount or 0))
+    row.tariff_note = (body.tariff_note or "")[:300]
+    if body.tokens is not None:
+        row.tokens_json = json.dumps(body.tokens, ensure_ascii=False)
+    if body.photos is not None:
+        row.photos_json = json.dumps(body.photos, ensure_ascii=False)
+    row.post_token = (body.post_token or row.post_token or "")[:40]
+    row.manage_token = (body.manage_token or row.manage_token or "")[:40]
+    row.error = (body.error or "")[:1000]
+    if wanted in ("published", "failed"):
+        row.claimed_by = None
+        row.claimed_at = None
+    row.updated_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    return {"ok": True, "status": row.status.value}

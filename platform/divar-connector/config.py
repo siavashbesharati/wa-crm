@@ -25,6 +25,7 @@ HEALTH_PORT = int(os.environ.get("DIVAR_CONNECTOR_PORT") or "8091")
 POLL_SESSIONS_SEC = float(os.environ.get("DIVAR_POLL_SESSIONS") or "8")
 POLL_INBOUND_SEC = float(os.environ.get("DIVAR_POLL_INBOUND") or "6")
 POLL_OUTBOUND_SEC = float(os.environ.get("DIVAR_POLL_OUTBOUND") or "3")
+POLL_ADS_SEC = float(os.environ.get("DIVAR_POLL_ADS") or "20")
 FORCE_ACCOUNT_ID = (os.environ.get("DIVAR_FORCE_ACCOUNT_ID") or "").strip()
 # On first sync of a conversation, only ingest messages newer than this (seconds).
 # Avoids flooding CRM with full history.

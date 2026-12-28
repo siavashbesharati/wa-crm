@@ -7,10 +7,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import ads
 from api_client import api
 from config import (
     FORCE_ACCOUNT_ID,
     HEALTH_PORT,
+    POLL_ADS_SEC,
     POLL_INBOUND_SEC,
     POLL_OUTBOUND_SEC,
     POLL_SESSIONS_SEC,
@@ -130,11 +132,23 @@ def start_health() -> None:
     log.info("health on http://127.0.0.1:%s/health", HEALTH_PORT)
 
 
+def tick_ads() -> None:
+    """One queued ad per account per tick: the walk is several round trips and Divar rate-limits submits
+    to roughly one per minute, so a batch here would only fail."""
+    for h in list(sessions.values()):
+        if h.connected:
+            try:
+                ads.tick(h)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("ads %s: %s", h.account_id, exc)
+
+
 def main() -> None:
     start_health()
     last_sess = 0.0
     last_in = 0.0
     last_out = 0.0
+    last_ads = 0.0
     log.info("divar-connector started")
     while True:
         now = time.time()
@@ -147,6 +161,9 @@ def main() -> None:
         if now - last_out >= POLL_OUTBOUND_SEC:
             tick_outbound()
             last_out = now
+        if now - last_ads >= POLL_ADS_SEC:
+            tick_ads()
+            last_ads = now
         time.sleep(0.4)
 
 

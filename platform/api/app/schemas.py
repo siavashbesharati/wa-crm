@@ -907,3 +907,111 @@ class PirOnboardingWidgetIn(BaseModel):
     thread_id: str = ""
     action: str = Field(min_length=2, max_length=40)
     value: str = ""
+
+
+# ---- Divar ads (panel intent -> connector walk -> explicit publish) ----
+class DivarAdCreateIn(BaseModel):
+    account_id: str
+    title: str = Field(min_length=3, max_length=200)
+    description: str = ""
+    category: str = ""
+    price: int = 0
+    city_id: int = 0
+    district_id: int = 0
+    latitude: float = 0.0
+    longitude: float = 0.0
+    # category attributes are per-category and arrive from the page, so they stay an open map
+    attributes: dict = Field(default_factory=dict)
+    photos: list[str] = Field(default_factory=list)
+    other_places: list[str] = Field(default_factory=list)
+    call_enabled: bool = True
+    chat_enabled: bool = True
+    call_method: str = "DIRECT_CALL"
+    protected_payment: bool = False
+
+
+class DivarAdUpdateIn(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    category: str | None = None
+    price: int | None = None
+    city_id: int | None = None
+    district_id: int | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    attributes: dict | None = None
+    photos: list[str] | None = None
+    other_places: list[str] | None = None
+    contact: dict | None = None
+
+
+class DivarAdPublishIn(BaseModel):
+    # the number the operator was shown; a tariff that moved since the render fails instead of spending
+    tariff_amount: int = 0
+    confirm: bool = False
+
+
+class DivarAdOut(BaseModel):
+    id: str
+    account_id: str
+    status: str
+    title: str = ""
+    description: str = ""
+    category: str = ""
+    price: int = 0
+    city_id: int = 0
+    district_id: int = 0
+    latitude: float = 0.0
+    longitude: float = 0.0
+    attributes: dict = Field(default_factory=dict)
+    photos: list = Field(default_factory=list)
+    other_places: list = Field(default_factory=list)
+    contact: dict = Field(default_factory=dict)
+    page: int = 0
+    step_label: str = ""
+    blockers: list = Field(default_factory=list)
+    tariff_amount: int = 0
+    tariff_note: str = ""
+    post_token: str = ""
+    manage_token: str = ""
+    error: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class DivarAdClaimOut(BaseModel):
+    """One ad handed to a connector: the operator's values plus whatever Divar already said."""
+
+    id: str
+    account_id: str
+    action: str = "prepare"          # prepare = walk to the last page and stop, publish = fire it
+    title: str = ""
+    description: str = ""
+    category: str = ""
+    price: int = 0
+    city_id: int = 0
+    district_id: int = 0
+    latitude: float = 0.0
+    longitude: float = 0.0
+    attributes: dict = Field(default_factory=dict)
+    photos: list = Field(default_factory=list)
+    other_places: list = Field(default_factory=list)
+    contact: dict = Field(default_factory=dict)
+    tokens: dict = Field(default_factory=dict)
+    page: int = 0
+    # the number a human repeated back when confirming; publish re-checks it against the stored page
+    tariff_amount: int = 0
+
+
+class DivarAdResultIn(BaseModel):
+    status: str
+    page: int = 0
+    step_label: str = ""
+    blockers: list = Field(default_factory=list)
+    tariff_amount: int = 0
+    tariff_note: str = ""
+    tokens: dict | None = None
+    photos: list | None = None
+    post_token: str = ""
+    manage_token: str = ""
+    error: str = ""
