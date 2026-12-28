@@ -44,11 +44,19 @@ def _dump(value: object) -> str:
 
 
 def _load(raw: str, fallback):
+    """Read a JSON column as the shape its reader expects.
+
+    A row whose column holds the other JSON container (a list where the schema wants a map) used to raise
+    inside pydantic and take the whole ad list down with it — one poisoned row, blank panel. Degrading to the
+    fallback keeps the list open, which is the only place an operator can see what went wrong.
+    """
     try:
         got = json.loads(raw or "")
     except (TypeError, ValueError):
         return fallback
-    return fallback if got in ("", None) else got
+    if got in ("", None) or not isinstance(got, type(fallback)):
+        return fallback
+    return got
 
 
 def _out(row: DivarAd) -> DivarAdOut:

@@ -22,6 +22,7 @@ from app.deps import AuthContext, SuperAuthContext, get_auth, get_super_auth
 from app.models import (
     ChannelAccount,
     ChannelType,
+    DivarAd,
     EdgeInstall,
     EdgeSyncBatch,
     Message,
@@ -37,6 +38,7 @@ from app.routers.wa_connector import (
 )
 from app.services.reply_trace import job_trace_id, trace_event
 from app.schemas import (
+    DivarAdResultIn,
     EdgeAccountSyncIn,
     EdgeHeartbeatIn,
     EdgeInstallRegisterIn,
@@ -576,6 +578,51 @@ def complete_edge_job(
         delivery_status=marked["delivery_status"],
     )
     return {"ok": True}
+
+
+@router.post("/ad-jobs/claim", response_model=dict)
+def claim_edge_ad_jobs(
+    limit: int = Query(default=3, ge=1, le=5),
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """The ad legs waiting on the Divar lines this machine owns.
+
+    Delegates to the connector\'s own claim so the reclaim rules (a 15-minute-old carry is re-queued, a dead
+    payment falls back to awaiting_payment rather than being retried) live in exactly one place. Only who may
+    ask, and which accounts are in play, changes: the install token decides both, so a laptop can never be
+    handed another tenant\'s ad — nor an ad for a line it does not hold the session for.
+    """
+    from app.routers.divar_connector import _claim_for_account
+
+    jobs: list[dict] = []
+    for acc in _install_accounts(db, install):
+        if acc.channel != ChannelType.divar or (acc.connector_type or "") != "divar_api":
+            continue
+        left = max(1, limit - len(jobs))
+        jobs.extend(_claim_for_account(db, acc, install.install_id, left))
+        if len(jobs) >= limit:
+            break
+    return {"jobs": jobs}
+
+
+@router.post("/ad-jobs/{ad_id}/complete", response_model=dict)
+def complete_edge_ad_job(
+    ad_id: str,
+    body: DivarAdResultIn,
+    install: EdgeInstall = Depends(require_install),
+    db: Session = Depends(get_db),
+):
+    """Report one step of a wizard walk that this machine carried out on Divar."""
+    from app.routers.divar_connector import complete_ad_job as _complete
+
+    row = db.get(DivarAd, ad_id)
+    if not row or row.org_id != install.org_id:
+        raise HTTPException(status_code=404, detail="آگهی پیدا نشد")
+    acc = db.get(ChannelAccount, row.account_id)
+    if acc is None or acc.hosting != "edge" or acc.install_id != install.install_id:
+        raise HTTPException(status_code=409, detail="این آگهی به این نصب سپرده نشده است")
+    return _complete(ad_id=ad_id, body=body, account_id=row.account_id, _=None, db=db)
 
 
 @router.post("/heartbeat")
