@@ -214,8 +214,8 @@ def bale_pair_code(
     acc.pairing_state = "connected"
     acc.status = "online"
     acc.external_id = session_blob["phone"] or acc.external_id
-    if display_name:
-        acc.label = display_name
+    if display_name and (acc.label or "").strip() in ("", "بله"):
+        acc.label = display_name[:120]
     db.add(acc)
     from app.services.setup_tasks import maybe_complete_setup_tasks_for_account
 

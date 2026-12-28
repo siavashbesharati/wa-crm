@@ -175,6 +175,10 @@ def divar_pair_code(
     acc.pairing_state = "connected"
     acc.status = "online"
     acc.external_id = cookies_blob["phone"] or acc.external_id
+    if acc.external_id and (acc.label or "").strip() in ("", "دیوار"):
+        # Several numbers of one business otherwise stack up as identical rows in every list,
+        # including the label the AI is told a reply came from. The number separates them.
+        acc.label = f"دیوار {acc.external_id}"[:120]
     db.add(acc)
     from app.services.setup_tasks import maybe_complete_setup_tasks_for_account
 

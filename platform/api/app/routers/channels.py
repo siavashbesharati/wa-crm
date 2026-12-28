@@ -24,7 +24,12 @@ from app.models import (
     WaAuthState,
 )
 from app.plans import plan_limits
-from app.schemas import ChannelAccountIn, ChannelAccountOut, HeartbeatIn
+from app.schemas import (
+    ChannelAccountIn,
+    ChannelAccountOut,
+    ChannelLabelIn,
+    HeartbeatIn,
+)
 from app.services.phone import normalize_phone_for_storage
 from app.services.reply_trace import job_trace_id, trace_event
 from app.services.sse_hub import format_sse, sse_hub
@@ -196,6 +201,33 @@ def create_account(
         pairing_state="disconnected",
         status="disconnected",
     )
+    db.add(acc)
+    db.commit()
+    db.refresh(acc)
+    return _account_out(acc)
+
+
+@router.patch("/accounts/{account_id}", response_model=ChannelAccountOut)
+def rename_account(
+    account_id: str,
+    body: ChannelLabelIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Rename a channel. A label is a caption for people: it touches no session, no hosting and no auth row."""
+    acc = (
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.id == account_id, ChannelAccount.org_id == auth.org.id)
+        .first()
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="اکانت کانال یافت نشد")
+    label = (body.label or "").strip()
+    if not label:
+        raise HTTPException(status_code=400, detail="نام نمی‌تواند خالی باشد")
+    if len(label) > 120:
+        raise HTTPException(status_code=400, detail="نام کوتاه‌تر باشد (حداکثر ۱۲۰ نویسه)")
+    acc.label = label
     db.add(acc)
     db.commit()
     db.refresh(acc)

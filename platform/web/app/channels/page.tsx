@@ -77,6 +77,8 @@ function ChannelsPageInner() {
   const [waPhone, setWaPhone] = useState("");
   const [pairWait, setPairWait] = useState(0);
   const [removeTarget, setRemoveTarget] = useState<ChannelAccount | null>(null);
+  const [renameTarget, setRenameTarget] = useState<ChannelAccount | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [bizProfileTarget, setBizProfileTarget] = useState<ChannelAccount | null>(null);
   const [demoNotice, setDemoNotice] = useState(false);
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => new Set());
@@ -230,6 +232,25 @@ function ChannelsPageInner() {
       }
       toast.push("اتصال قطع شد", "ok");
       await load();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "خطا", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renameAccount() {
+    const next = renameValue.trim();
+    if (!renameTarget || !next) return;
+    setBusy(true);
+    try {
+      await api(`/channels/accounts/${renameTarget.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label: next })
+      });
+      setRenameTarget(null);
+      toast.push("نام کانال ذخیره شد", "ok");
+      await load({ quiet: true });
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "خطا", "err");
     } finally {
@@ -507,6 +528,10 @@ function ChannelsPageInner() {
               }
               onConnect={(a) => void reconnectWhatsApp(a.id)}
               onDisconnect={(a) => void logoutPair(a.id)}
+              onRename={(a) => {
+                setRenameTarget(a);
+                setRenameValue(a.label || "");
+              }}
               onRemove={setRemoveTarget}
               onBusinessProfile={setBizProfileTarget}
               mutedIds={mutedIds}
@@ -522,6 +547,10 @@ function ChannelsPageInner() {
               onAdd={() => void addDivar()}
               onConnect={(a) => openDivarOtp(a)}
               onDisconnect={(a) => void logoutDivar(a.id)}
+              onRename={(a) => {
+                setRenameTarget(a);
+                setRenameValue(a.label || "");
+              }}
               onRemove={setRemoveTarget}
               mutedIds={mutedIds}
               onToggleToast={toggleToastAlert}
@@ -536,6 +565,10 @@ function ChannelsPageInner() {
               onAdd={() => void addBale()}
               onConnect={(a) => openBaleOtp(a)}
               onDisconnect={(a) => void logoutBale(a.id)}
+              onRename={(a) => {
+                setRenameTarget(a);
+                setRenameValue(a.label || "");
+              }}
               onRemove={setRemoveTarget}
               mutedIds={mutedIds}
               onToggleToast={toggleToastAlert}
@@ -846,6 +879,43 @@ function ChannelsPageInner() {
           </p>
         ) : null}
       </Modal>
+      <Modal
+        open={!!renameTarget}
+        title="نام کانال"
+        onClose={() => setRenameTarget(null)}
+        presentation="sheet"
+        panelClassName="pair-modal"
+        footer={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setRenameTarget(null)}>
+              انصراف
+            </Button>
+            <Button loading={busy} disabled={!renameValue.trim()} onClick={() => void renameAccount()}>
+              ذخیره نام
+            </Button>
+          </>
+        }
+      >
+        <div className="pair-form">
+          <p className="pair-lead">
+            فقط برچسب است: اتصال، نشست ورود و کیف‌پول دست نمی‌خورند. همین نام در صفحۀ دیوار و در
+            گفت‌وگوهای هوش مصنوعی هم نمایش داده می‌شود.
+          </p>
+          <label>
+            نام
+            <input
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              maxLength={120}
+              dir="auto"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void renameAccount();
+              }}
+            />
+          </label>
+        </div>
+      </Modal>
       <BusinessProfileModal
         open={!!bizProfileTarget}
         accountId={bizProfileTarget?.id || ""}
@@ -928,6 +998,7 @@ function ChannelCard({
   onConnect,
   onDisconnect,
   onRemove,
+  onRename,
   onBusinessProfile,
   mutedIds,
   onToggleToast
@@ -943,6 +1014,7 @@ function ChannelCard({
   onConnect: (a: ChannelAccount) => void;
   onDisconnect: (a: ChannelAccount) => void;
   onRemove: (a: ChannelAccount) => void;
+  onRename?: (a: ChannelAccount) => void;
   onBusinessProfile?: (a: ChannelAccount) => void;
   mutedIds: Set<string>;
   onToggleToast: (a: ChannelAccount) => void;
@@ -1011,6 +1083,18 @@ function ChannelCard({
                       {accountIdentity(a)}
                     </td>
                     <td className="channel-session-actions">
+                      {onRename ? (
+                        <button
+                          type="button"
+                          className="channel-icon-btn"
+                          disabled={busy}
+                          aria-label="تغییر نام"
+                          title="تغییر نام — فقط برچسب است، اتصال دست نمی‌خورد"
+                          onClick={() => onRename?.(a)}
+                        >
+                          <i className="fa-solid fa-pen" style={{ fontSize: 13 }} aria-hidden />
+                        </button>
+                      ) : null}
                       {on && channel === "whatsapp" && onBusinessProfile ? (
                         <button
                           type="button"

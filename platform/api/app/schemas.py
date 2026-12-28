@@ -119,6 +119,11 @@ class ChannelAccountIn(BaseModel):
     connector_type: str = "baileys"  # baileys | divar_api | bale_api
 
 
+class ChannelLabelIn(BaseModel):
+    # Sessions, ads and the edge lanes address an account by id or external_id, never by this string.
+    label: str
+
+
 class ChannelAccountOut(BaseModel):
     id: str
     channel: str
