@@ -577,3 +577,52 @@ the submit path depends on it, and everything a warning would have said arrived 
 instead (`ERROR_ROW`, the `STATEFUL_ROW` tariff, the management screen's «منتظر پرداخت»). So the
 connector will **not** implement this socket; `DIVAR` posting needs no WebSocket at all. If a future
 submit does get a captcha, the `validation_body` frame is where to look for it.
+
+## 15. The implementation (bidar side), and where the edges are
+
+Three files carry it.
+
+* `platform/api/app/models.py` → `DivarAd` (`divar_ads`): the operator's values in real columns
+  (`title, description, category, price, city_id, district_id, latitude, longitude`) and everything
+  Divar returned in JSON/text (`attributes_json, photos_json, other_places_json, contact_json,
+  tokens_json, blockers_json, page, step_label, tariff_amount, tariff_note, post_token,
+  manage_token`). JSON rather than columns because the field set is Divar's, changes per category, and
+  must not be able to break our writes. Statuses: `queued → preparing → awaiting_confirm → publishing →
+  published`, plus `failed` / `cancelled`.
+* `platform/api/app/routers/divar_ads.py` → the panel API (`/api/divar/ads`): create, list, read, patch,
+  cancel, publish. `DivarAdOut` has no `tokens_json` field at all, so a carry cannot leak through a
+  panel response by accident. `publish` requires `status == awaiting_confirm`, a stored carry,
+  `confirm: true` **and** the `tariff_amount` the render reported — the number the operator saw is the
+  number they agreed to, and if a tariff moved underneath them the call fails with 409 instead of
+  spending.
+* `platform/divar-connector/ads.py` → the worker. One claim per tick (`POLL_ADS_SEC`, default 20 s),
+  because a walk is several round trips and Divar allows roughly one submit per minute per account. It
+  builds the posting client from the live chat session's cookie blob and, in `finally`, writes whatever
+  the wizard rotated back into that jar before `persist_cookies()` — one login, one token rotation.
+
+The values sent to each page are one flat map (`_values`) and `Page.build()` keeps only the keys that
+page actually has, which is what keeps the code category-agnostic: `merchandise_type`, `seat_count` and
+friends are never named here, they arrive on the page. Before advancing, the worker asks the page what
+is missing and stops with `missing_values`/`invalid_values` using Divar's own Persian strings, so an
+operator sees «برای ادامه لازم است: نوع کالا, نوع مبل…» instead of a 400 from a remote service.
+
+Deliberate limits of v1:
+
+1. **The connector never publishes on its own.** `advance()` and `reload()` both refuse the last page,
+   and `publish()` refuses anything that is not the last page. Reaching the market takes a human call to
+   `/api/divar/ads/{id}/publish`.
+2. **Payment is out of scope.** A post that needs money ends as `منتظر پرداخت`; the promotion/payment
+   family (§6) is not wired, and the panel only shows the number. An unpaid post is not a live ad, so
+   `published` in our table means "Divar accepted it", and the ad list is the authority on whether it is
+   visible.
+3. **پله is read, not driven.** The management screen already exposes the ladder entry per ad; bidding
+   (`get-submit-page-v2`, `get-submit-bid-page`) is untouched.
+4. **No `submit-warning` client.** It was reproduced and is silent across real state changes (§14).
+5. The review page is stored as the raw rendered body inside `tokens_json.raw_page` so publishing reuses
+   the exact carry Divar handed out, instead of re-walking the wizard and getting a different draft (and
+   a different tariff) under the operator's feet. It is dropped once published. `raw_page` is ~26 KB and
+   is never served to a browser.
+
+Still open before this is a product: the form itself (the desktop panel is the only place it can live,
+since clients never use the web app), a city/district picker over the two free `/v8/places` reads, and a
+`manage_token` fetch after publish so the row links to its own management screen.
