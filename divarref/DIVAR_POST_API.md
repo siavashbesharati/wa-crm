@@ -116,29 +116,71 @@ Correction to an earlier read of this repo: the desktop site has no `/post` or `
 404), which is why the first pass concluded the web cannot create ads. The endpoints are real and answer
 — but the conclusion stands for a different reason.
 
-### 3b. The ad form is not on the web at all — it is behind "the wall"
+### 3b. CORRECTION: the web does post ads — the route is `/new`
 
-Three independent surfaces say the same thing, which is the most important result of this pass:
+An earlier version of this file concluded the form was app-only, reached through `OPEN_THE_WALL_PAGE`.
+**That was wrong, and the reason is worth recording**: I probed `/post`, `/submit`, `/submit-v2` and
+`/new-post` for a 404 and, on finding none, declared the surface missing — while the homepage's own
+`ثبت آگهی` anchor is `href="/new"`, which serves a dedicated **`submit-564.<hash>.desktop.js`** chunk that
+was not in the bundle list I had collected. Guessing route names instead of reading the links the site
+ships is how you get a confident, wrong answer.
 
-* Every submit entry (`/v8/premium-user/submit-post-page`, `/web/submit-post-page`,
-  `/web/v2/submit-post-page`, `/submit-middle-page`) — **verified, all 200** — returns exactly the same
-  two-row brand chooser. The v2 variant is byte-identical to v1. No category picker, no fields.
-* `get-submit-entry-route` never advances past that chooser, whatever body it is given.
-* On the per-ad management screen, the actions that change an ad are `OPEN_THE_WALL_PAGE`:
-  `ثبت دوبارهٔ آگهی` → `payload.manage_resubmit = {manage_token}`, `پیش‌نمایش` →
-  `payload.manage_preview_post = {manage_token}`. **"The wall" is Divar's native dynamic-page engine** —
-  a payload with no `rest_request_path` for an HTTP client to call. The web bundle has no renderer for it.
+What is actually there, verified against the live API on 2026-12-28:
 
-So the form is reachable only from the mobile app (or an internal wall HTTP gateway we have not found).
-A `posting.py` written today would have to reproduce the app's submit protocol, not the web's.
+```
+GET  https://divar.ir/new                      → 200, 197 KB, loads submit-564.9f0e6954.desktop.js
+POST /v8/submit-v2/simple-submit               → 200, 11590 B, page 1 of the wizard
+```
 
-Two things follow from that, and they are the cheap path forward:
+with the body the chunk builds (verbatim from `submit-564`):
 
-1. Capture the app's own traffic for one real ad (mitmproxy on a test phone, or an APK's request log). That
-   settles the request bodies, the upload URL and the publish call in one sitting, instead of us probing
-   write-named endpoints on a live account.
-2. Everything the panel needs *around* an ad — list, status, stats, management tokens, chat — is available
-   from the web surface we have already verified, so those do not depend on the app at all.
+```js
+// fetch (first page)
+{default_values:{data:{…}}, changed_fields:[…], page:0, business_data, skip_review:false}
+// reload (on typing / field change)
+{carry, carry_signature, data:{data:formValues}, changed_fields, business_data, page}
+// submit (final)
+{carry, carry_signature, data:{data, online_request_response_data}, default_values,
+ changed_fields, business_data, page, skip_review}
+```
+
+Sent as `{"default_values":{"data":{}}, "changed_fields":[], "page":0,
+"business_data":{"business_type":"PERSONAL"}, "skip_review":false}` it returns:
+
+```
+source        = "CLIENT_SIMPLE_SUBMIT"
+enable_socket = true
+page.page     = 1
+page.carry / page.carry_signature        ← opaque state, must be replayed
+page.action_log…info.draft_id            ← a draft is allocated by this call
+```
+
+`carry` is base64 of a protobuf; decoded it contains `Submit_AIExtractionState`, two draft ids and the
+feature flags the step is running under: `submit_title_from_subject_enabled`,
+`submit_live_title_category_enabled`, `live_title_existing_category`, `submit_description_page_enabled`,
+`submit_description_page_with_improvement_enabled`, `submit_similar_ads_canibalisation_experiment_enabled`.
+
+**The wizard is three steps and page 1 asks for almost nothing** (`STEP_INDICATOR_ROW`:
+`صفحهٔ ۱ از ۳: تصاویر و توضیحات`):
+
+| field | key | type | rules |
+|---|---|---|---|
+| photos | `Images` | `repeated_string` | 1–20 images, each ≥400×400 and ≤1500×1500 px, `ratio_width/height` 3:1 |
+| title | `Title` | `str` | 3–50 chars (`min_length`/`max_length` with Persian error strings) |
+| description | `Description` | `str`, `multiline` | 10–1000 chars |
+
+No category, no price, no city on page 1 — Divar's own AI proposes the category from the title,
+description and photos (that is what `Submit_AIExtractionState` and `submit_live_title_category_enabled`
+mean), and steps 2–3 collect the category attributes, price and location. The validator messages come
+from the server, so the panel can show them verbatim instead of writing its own.
+
+`enable_socket` pairs with `wss://submit-warning.divar.ir/ws-web` (found in `components-6792`), opened
+with `formId` + `source` — it streams warnings (e.g. similar-ad cannibalisation) while the user types.
+A connector can ignore the socket; the page calls still work.
+
+So the whole feature is reachable with cookies and JSON, from a laptop, no phone and no app. What the
+web does *not* cover is management actions that go through `OPEN_THE_WALL_PAGE` (`ثبت دوبارهٔ آگهی`,
+`پیش‌نمایش`) — those really do have no HTTP path in their payload, but they are not the posting flow.
 
 ### 3c. Disclosure: the drafts screen allocates a live draft
 
@@ -165,25 +207,24 @@ the periodic poller should stay on the chat endpoints and never on the submit en
 
 ## 4. Image and video upload
 
-Confirmed from `services-*.js` + `widget-base-*.js`, **inferred** until we make one form call:
+**verified endpoint**: `https://api.divar.ir/v8/upload/post/live-post-image` — handed to the client in
+`I_PHOTO_ROW.data.upload_url`, with `send_file_meta_data: true` and the field's own constraints
+(`max_items`, `min_width/max_width/min_height/max_height`, `ratio_width/ratio_height`). Confirmed from
+`services-*.js` + `widget-base-*.js`:
 
-* The upload URL is **not** a constant. The image field's DTO carries it:
-  `{upload_url, thumbnail_base_url, max_size_bytes, max_length_seconds, min_length_seconds}` and the
-  widget adds `maxItems`. Video is a separate widget (`I_VIDEO_ROW`).
-* The client rewrites it to `<api base> + pathname` — so uploads go to `api.divar.ir` on a path the
-  server chose, not to a fixed upload host. That is why no upload endpoint appears in the request map.
+* The upload URL is not a constant; each form field carries it, so read it from the response rather than
+  hardcoding it — even though today it resolves to `/v8/upload/post/live-post-image` for every draft.
+* The client rewrites it to `<api base> + pathname`, so uploads stay on `api.divar.ir`.
 * Image: `POST` the raw file, multipart, `withToken: true, withCredentials: true`, timeout from the
-  `IMAGE_UPLOAD_API_TIMEOUT` config. Video: `PUT`.
-* The response carries `{token, preview_url}` — **the form field value is a list of image tokens**, not
-  the binary. Those tokens are what the final submit body references.
-* Client-side guards seen as localization keys: `maxImageUpload` ("no more than {maxItems}"),
-  `filesDidNotUpload` (wrong format / too large), `MAX_UPLOAD_LIMIT_REACHED`, `IMAGE_UPLOAD_API_TIMEOUT`,
-  plus `uploadPlaceholderImageUrl`. `usePhotosStorage` suggests the browser reuses already-uploaded
-  images by token.
+  `IMAGE_UPLOAD_API_TIMEOUT` config. Video: `PUT`, with `max_size_bytes`, `min_length_seconds`,
+  `max_length_seconds` and a `thumbnail_base_url`.
+* The response carries `{token, preview_url}` — **the form field value is a list of image tokens**
+  (`Images` is `repeated_string`), which is what the submit body references.
+* Client-side guards seen as localization keys: `maxImageUpload`, `filesDidNotUpload`,
+  `MAX_UPLOAD_LIMIT_REACHED`, plus `usePhotosStorage` (already-uploaded images are reused by token).
 
-Practical read for us: a `posting.py` must (a) get the form, (b) read `upload_url`/`maxItems`/`max_size_bytes`
-from it, (c) upload each local photo, (d) put the returned tokens into the field, (e) submit. Skipping
-(a) is not an option — the URL is per-form and probably per-session.
+Not yet exercised: no file has been uploaded by our probes, so the multipart field name and the exact
+response shape of one upload are unconfirmed.
 
 ## 5. Our own listings (needed to answer "which ad is this chat about?")
 
@@ -283,51 +324,57 @@ behind a human click in the panel.
 * Quota: `/v1/pricing/post/publish-method` and the free-quota guide page imply per-category limits.
   Publishing without checking price/quota will fail in ways the user cannot see from our panel.
 
-## 10. Gaps — what is still unknown
+## 10. What is known and what is still open
 
-1. The **submit request body and the publish call**. Now known to be unreachable from the web surface
-   (§3b): the form lives in the app's wall engine, so this needs a captured app session, not more probing.
-2. Which category slugs this account may post in, and the per-category field set (برند/مدل/متراژ, the
-   `quality-checklist` steps for cars). Same dependency.
-3. The concrete `upload_url` path and whether it is single-use per session. Same dependency.
-4. ~~Whether a draft is created implicitly~~ — **answered**: routing creates nothing, but
-   `get-drafts-page` allocates a `live_draft_id` on every call (§3c).
-5. Whether پله rows appear on `/v8/post-management/page/<manage_token>` for an **active** ad. This demo
-   ad is expired, so the screen only offered resubmit/preview/support; the ladder rows are untested.
-6. `list-v2`, `async-reload-*`, `field-search`, and the whole `/v8/pelle/` family remain declared only.
+Known and verified: page 1 of the wizard and its three fields, the upload URL, the `carry` /
+`carry_signature` state contract, the draft allocation behaviour, the ad lists, `manage_token`, the
+management screen, the category tree.
 
-## 11. What was called, and what comes next
+Open, in the order it blocks us:
 
-Called against the demo session on 2026-12-28, all of it render-or-read:
+1. **Steps 2 and 3.** They only appear after `reload`/`submit` carries real values — an `Images` token
+   list, a `Title`, a `Description`. So seeing the category attributes, price and location fields needs
+   one photo upload (§11) plus a reload with a plausible title. Field schemas arrive from the server, so
+   there is nothing to design around, only to read.
+2. **The publish call itself.** The final shape is in the chunk (`skip_review` suggests a review step can
+   be skipped); untested. This is the one call that makes an ad live and can spend wallet money.
+3. The exact multipart field name and response body of one image upload.
+4. Whether پله rows appear on a *live* ad's management screen (the demo ad is expired, so none showed).
+5. `list-v2`, `async-reload-*`, `field-search`, the `/v8/pelle/` family: declared only.
+
+## 11. Calls made, and the one decision left
+
+Called against the demo session on 2026-12-28:
 
 ```
 GET   × 15  user-profile, auth, my-divar, categories, places, premium panel, business list,
-             promotion config, protected-payment deals, support, call help, three submit pages
-POST  /v8/my-posts/w/list                       {}                                  → 200
-GET   /v8/premium-user/web/get-business-list-web                                   → 200
-POST  /v8/premium-user/business/<brand>/post-list  {brand_token}                    → 200
-POST  /v8/submit-v2/get-drafts-page             {}                                  → 200 (×4, mints drafts)
-POST  /v8/submit-v2/get-submit-entry-route      SubmitPostPayload variants (×7)     → 200 (no state)
-POST  /v8/submit-v2/get-businesses-page         GetBusinessesPageRequest            → 200
-GET   /v8/post-management/page/<manage_token>                                       → 200
-POST  /v8/premium-user/web/v2/submit-post-page  {}                                  → 200
-POST  /v8/authenticate/session/refresh          (token rotation, persisted)         → 200
+             promotion config, protected-payment deals, support, call help, four submit pages
+POST  /v8/my-posts/w/list                              {}                        → 200
+GET   /v8/premium-user/web/get-business-list-web                                 → 200
+POST  /v8/premium-user/business/<brand>/post-list      {brand_token}             → 200
+POST  /v8/submit-v2/get-drafts-page                    {}                        → 200 (×4)
+POST  /v8/submit-v2/get-submit-entry-route             SubmitPostPayload (×8)    → 200
+POST  /v8/submit-v2/get-businesses-page                GetBusinessesPageRequest  → 200
+GET   /v8/post-management/page/<manage_token>                                    → 200
+POST  /v8/premium-user/web/v2/submit-post-page         {}                        → 200
+POST  /v8/submit-v2/simple-submit                      first-page body (×5)      → 200  page 1
+POST  /v8/submit-v2/reload-simple-submit               carry + title (×1)        → 200  page 1
+POST  /v8/authenticate/session/refresh                 token rotation, persisted → 200
 ```
 
-Not called, and not to be called without a specific decision each time:
-`simple-submit` (the verb is *submit* — refused by the probe's own allowlist), `delete-draft`,
-`/v8/submit-v2/edit`, `resubmit`, anything under `/v8/pelle/` that buys or bids,
-`/v8/premium-user/auto-promotion/register*`, `/v8/protected-payment/create*|ship*|dispute*|cancel*`,
-`DELETE /v8/ongoingposts/*`, `POST /v8/post-management/delete`, and any file upload.
+Every `simple-submit` and `get-drafts-page` call allocated a **live draft** on the demo account — about
+ten of them now. They hold no content (empty title, no images) and do not appear in the drafts list UI,
+but if they should be cleared the call is `POST /v8/submit-v2/delete-draft`, which is a write.
 
-**The next step is not another probe.** Given §3b, the productive order is:
+Not called, each needing a specific decision rather than a default: one image upload, the step 2/3
+reloads with real values, the final publish, `delete-draft`, anything under `/v8/pelle/` that buys or
+bids, `auto-promotion/register*`, `/v8/protected-payment/create*|ship*|dispute*|cancel*`,
+`DELETE /v8/ongoingposts/*`, `POST /v8/post-management/delete`.
 
-1. Capture one real ad creation from the mobile app (mitmproxy on a test device, or an APK's request log)
-   and write the submit + upload protocol into this file. Everything else is blocked behind it.
-2. Build the parts that need no new protocol: media in `map_message`, the ad list and status sync
-   (`my-posts/w/list`, brand `post-list`, `post-management/page`), and `manage_token` on `Lead`.
-3. Fix the stale `pairing_state=connected` row on account `b0ce94ef`, which has no `divar_auth_states`
-   record at all and would show a live channel with nothing behind it.
+**The path forward no longer needs a phone or an app capture.** Building `posting.py` is now: page 1 →
+upload the photos the operator attached in the panel → reload with `Images`/`Title`/`Description` →
+render whatever steps 2–3 return (category attributes, price, location) → show a review screen → publish
+only on an explicit click, with the price/quota answer from Divar shown verbatim.
 
 ## 12. What this changes in our connector
 
@@ -342,6 +389,7 @@ Not called, and not to be called without a specific decision each time:
   `/v8/postlist/w/categories`, city/place via `field-search`, photos via the per-form `upload_url`, and the
   step bodies from `reload-*` / `async-reload-*`.
 * Quota, captcha and price confirmation must surface as operator prompts in the panel, never auto-answered.
-* **Posting is blocked on the app protocol, not on our code.** §3b means the honest scope for now is
-  listing/sync/media; the publish button cannot be built from anything the web exposes, and pretending
-  otherwise means guessing at write endpoints against a real account.
+* **Posting is a web-protocol feature, not an app one.** §3b has the entry, page 1, the field schema and
+  the upload URL; steps 2–3 fall out of one upload plus one reload with real values. Design the connector
+  around `carry`/`carry_signature` as an opaque session token it must round-trip, and never assume a
+  `get-*-page` call is side-effect free (§3c).
