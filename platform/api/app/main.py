@@ -29,6 +29,7 @@ from app.routers import (
     channels,
     dashboard,
     desktop,
+    divar,
     edge,
     divar_ads,
     divar_connector,
@@ -178,6 +179,7 @@ ROUTERS = [
     channels.router,
     wa_pair.router,
     divar_pair.router,
+    divar.router,
     divar_ads.router,
     whatsapp.router,
     messages.router,
@@ -218,6 +220,10 @@ def _ensure_db_columns() -> None:
     tables = insp.get_table_names()
     avatar_type = "BYTEA" if engine.dialect.name == "postgresql" else "BLOB"
     stamp_type = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
+    # Two workers import this module simultaneously, reflect the same schema, and both try to widen it.
+    # Without IF NOT EXISTS the loser raises DuplicateColumn and dies mid-migration, leaving the columns
+    # below it missing until some later boot — indistinguishable from a patch that never shipped.
+    ine = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
     if "organizations" in tables:
         cols = {c["name"] for c in insp.get_columns("organizations")}
         if "plan_expires_at" not in cols:
@@ -557,6 +563,42 @@ def _ensure_db_columns() -> None:
                         "ON channel_accounts (edge_client_id)"
                     )
                 )
+            if "wallet_toman" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE channel_accounts ADD COLUMN {ine}wallet_toman BIGINT DEFAULT 0")
+                )
+            if "wallet_checked_at" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE channel_accounts ADD COLUMN {ine}wallet_checked_at {stamp_type}")
+                )
+    if "divar_ads" in tables:
+        cols = {c["name"] for c in insp.get_columns("divar_ads")}
+        with engine.begin() as conn:
+            for name, ddl in (
+                ("order_id", "VARCHAR(80) DEFAULT ''"),
+                ("cost_ids_json", "TEXT DEFAULT ''"),
+                ("paid_toman", "BIGINT DEFAULT 0"),
+                ("paid_at", stamp_type),
+                ("ad_url", "VARCHAR(200) DEFAULT ''"),
+                ("divar_state", "VARCHAR(60) DEFAULT ''"),
+                ("state_checked_at", stamp_type),
+                ("needs_json", "TEXT DEFAULT ''"),
+                ("intent", "VARCHAR(20) DEFAULT ''"),
+                ("intent_at", stamp_type),
+            ):
+                if name not in cols:
+                    conn.execute(text(f"ALTER TABLE divar_ads ADD COLUMN {ine}{name} {ddl}"))
+        if engine.dialect.name == "postgresql":
+            # `status` is a native enum here, so a new member is a new label — create_all will not add it,
+            # and an INSERT of an unknown label fails at runtime rather than at startup.
+            for label in ("needs_input", "awaiting_payment", "paying", "archived"):
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(
+                            text(f"ALTER TYPE divaradstatus ADD VALUE IF NOT EXISTS '{label}'")
+                        )
+                except Exception:  # noqa: BLE001 - the other worker added it a moment ago; nothing to do
+                    logger.debug("divaradstatus label %s: already present", label)
     if "outbound_jobs" in tables:
         cols = {c["name"] for c in insp.get_columns("outbound_jobs")}
         if "target_jid" not in cols:

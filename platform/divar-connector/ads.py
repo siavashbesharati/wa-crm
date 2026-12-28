@@ -3,10 +3,13 @@
 Runs where the account's cookies live (this connector today, the customer's laptop after the move), which
 is the only reason it exists: the hosted API cannot talk to Divar on the account's behalf.
 
-Two actions, and the difference between them is the whole point. `prepare` renders every page, uploads the
-photos and reports the tariff and the blockers — it leaves the ad unsubmitted and unpaid. `publish` fires
-the last submit, which is the call that puts the ad on the market and can spend wallet money, and it only
-happens for a row the panel moved to `publishing` after a human repeated the price back.
+Four actions, and the line between the last two is the whole point. `prepare` renders every page, uploads
+the photos and reports the blockers — unsubmitted, unpaid. `publish` fires the final submit: the ad goes to
+Divar, an order is quoted, and **no wallet money has moved yet**, because the price only becomes knowable
+at that moment («منتظر پرداخت (۵۹٬۰۰۰ تومان)» on the management page, never on the review page). `pay` is
+the action that spends, and it runs only for a row the panel moved to `paying` after a human repeated the
+quoted amount and the cost ids back. `refresh` re-reads Divar's state for an ad the panel already believes
+it knows, because ads expire and get removed on their side.
 
 Work is inline with chat polling, one job per tick: a walk is a handful of round trips, and Divar answers
 a second submit from the same account inside the same minute with error 278012.
@@ -178,8 +181,16 @@ def prepare(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
             page = client.reload(page, values)
         missing = [k for k in page.required_keys(optional) if _empty(values.get(k))]
         if missing:
-            names = ", ".join(_label(page, k) for k in missing)
-            _fail(job, handle, f"برای ادامه لازم است: {names}", code="missing_values")
+            # Not a failure: the wizard asked something the panel never offered an input for. Report the
+            # question with its options and the row comes back here answered. No carry is kept — the
+            # re-walk starts from page 0 with the full value set, which is what the operator just edited.
+            wants = page.questions(missing)
+            log.info("ad %s: page %s asks for %s", job.get("id"), page.number,
+                     ", ".join(str(w.get("key")) for w in wants))
+            api.complete_ad(str(job["id"]), account_id=handle.account_id, status="needs_input",
+                            page=page.number, step_label=page.step_label, needs=wants,
+                            blockers=page.error_rows(values) + page.validate(values, optional),
+                            photos=photos)
             return
         problems = page.validate(values, optional)
         if problems:
@@ -225,11 +236,164 @@ def publish(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
     done = client.publish(page, values)
     left = {k: v for k, v in tokens.items() if k != "raw_page"}
     left["published"] = True
-    log.info("ad %s: published (post token %s)", job.get("id"), "set" if done.get("post_token") else "absent")
+    post_token = str(done.get("post_token") or "")
+    manage = client.manage_token_for(post_token)
+    state = client.manage_state(manage)
+    owed = int(state.get("toman") or 0)
+    cost_ids: list[int] = []
+    if manage and (owed or state.get("can_pay")):
+        try:
+            cost_ids = client.promotion_action(post_token, manage).get("cost_ids") or []
+        except SubmitError as exc:
+            # A missing quote is no reason to lose the ad: it stays awaiting_payment and a refresh retries.
+            log.warning("ad %s: no promotion quote (%s)", job.get("id"), exc)
+    report = {
+        "account_id": handle.account_id,
+        "page": page.number,
+        "step_label": page.step_label,
+        "post_token": post_token,
+        "manage_token": manage,
+        "ad_url": str(state.get("ad_url") or ""),
+        "divar_state": str(state.get("state") or ""),
+        "tariff_amount": owed or confirmed,
+        "tariff_note": (str(state.get("state") or "") or page.tariff()[1])[:300],
+        "cost_ids": cost_ids,
+        "tokens": left,
+    }
+    if owed or state.get("can_pay"):
+        log.info("ad %s: submitted, Divar wants %s T before it goes live", job.get("id"), owed)
+        api.complete_ad(str(job["id"]), status="awaiting_payment", **report)
+    else:
+        log.info("ad %s: published (post token %s, nothing owed)", job.get("id"),
+                 "set" if post_token else "absent")
+        api.complete_ad(str(job["id"]), status="published", **report)
+
+
+def _refuse(job: dict[str, Any], handle: Any, status: str, message: str, code: str) -> None:
+    """Report a refusal without pretending the ad stopped existing.
+
+    A payment the wallet cannot cover, or a quote that moved, still leaves a payable ad with a live order
+    behind. Marking it `failed` would cost the operator the order id and make the ad impossible to finish,
+    so this repeats the row's own values back and only changes the words.
+    """
+    log.info("ad %s: refused (%s) — %s", job.get("id"), code, message[:160])
+    cost_ids = [int(c) for c in (job.get("cost_ids") or [])]
+    api.complete_ad(str(job.get("id")), account_id=handle.account_id, status=status,
+                    manage_token=str(job.get("manage_token") or ""),
+                    post_token=str(job.get("post_token") or ""),
+                    order_id=str(job.get("order_id") or ""),
+                    cost_ids=cost_ids or None,
+                    tariff_amount=int(job.get("tariff_amount") or 0),
+                    error=f"[{code}] {message}"[:1000])
+
+
+def pay(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
+    """Settle the order Divar quoted for this ad. The only function here that spends money.
+
+    What is re-checked comes from Divar, not from our row, because the row is a memory and the wallet is
+    real: the quoted amount, the cost ids the panel echoed, and whether an order was already opened.
+    `/start` mints a fresh order on every call, so a stored id is reused and never re-minted.
+    """
+    post_token = str(job.get("post_token") or "")
+    manage = str(job.get("manage_token") or "") or client.manage_token_for(post_token)
+    order_id = str(job.get("order_id") or "")
+    cost_ids = [int(c) for c in (job.get("cost_ids") or [])]
+    wanted = int(job.get("tariff_amount") or 0)
+    if not (post_token and manage):
+        _refuse(job, handle, "awaiting_payment",
+                "نشانۀ مدیریت آگهی در دسترس نیست؛ اول «بازخوانی» را بزنید", "no_manage_token")
+        return
+    state = client.manage_state(manage)
+    now = int(state.get("toman") or 0)
+    if now and wanted and now != wanted:
+        _refuse(job, handle, "awaiting_payment",
+                f"مبلغ در دیوار عوض شده ({wanted} → {now} تومان)", "tariff_changed")
+        return
+    if not state.get("can_pay") and not now and not order_id:
+        # Nothing owed after all: a free ad Divar accepted, or one paid outside our panel.
+        log.info("ad %s: nothing owed, marking published", job.get("id"))
+        api.complete_ad(str(job["id"]), account_id=handle.account_id, status="published",
+                        manage_token=manage, post_token=post_token,
+                        ad_url=str(state.get("ad_url") or ""), divar_state=str(state.get("state") or ""))
+        return
+    if not cost_ids:
+        _refuse(job, handle, "awaiting_payment",
+                "دیوار هنوز هزینهٔ این آگهی را اعلام نکرده است؛ «بازخوانی» را بزنید", "no_cost")
+        return
+    try:
+        if not order_id:
+            action = client.promotion_action(post_token, manage)
+            quoted = [int(c) for c in (action.get("cost_ids") or [])]
+            if quoted and quoted != cost_ids:
+                _refuse(job, handle, "awaiting_payment",
+                        f"هزینهٔ اعلامی دیوار عوض شده ({cost_ids} → {quoted})", "cost_changed")
+                return
+            order_id = client.start_order(action["path"], action["envelope"])
+            # Written before the charge: if this process dies here, the retry pays this order instead of
+            # opening a second one.
+            api.complete_ad(str(job["id"]), account_id=handle.account_id, status="paying",
+                            order_id=order_id, manage_token=manage, post_token=post_token,
+                            cost_ids=cost_ids, tariff_amount=wanted)
+        short = client.payment_flow(order_id)
+        if short:
+            _refuse(job, handle, "awaiting_payment", short, "wallet_short")
+            return
+        client.direct_pay(order_id)
+    except SubmitError as exc:
+        # The order still exists and is still payable, so the row stays put: a failed payment is not a
+        # failed ad, and dropping the order id would make the ad unpurchasable.
+        log.warning("ad %s: payment refused (%s) — kept awaiting_payment", job.get("id"), exc.code)
+        _refuse(job, handle, "awaiting_payment", str(exc), exc.code or "pay_failed")
+        return
+    after = client.manage_state(manage)
+    log.info("ad %s: paid %s T, divar says %s", job.get("id"), wanted, after.get("state") or "?")
     api.complete_ad(str(job["id"]), account_id=handle.account_id, status="published",
-                    page=page.number, step_label=page.step_label,
-                    post_token=str(done.get("post_token") or ""),
-                    tariff_amount=confirmed, tariff_note=page.tariff()[1], tokens=left)
+                    manage_token=manage, post_token=post_token, order_id=order_id, cost_ids=cost_ids,
+                    paid_toman=wanted, ad_url=str(after.get("ad_url") or ""),
+                    divar_state=str(after.get("state") or ""),
+                    tariff_amount=int(after.get("toman") or 0) or wanted)
+
+
+_LIVE_WORDS = ("منتشر", "در انتظار بازبینی", "فعال")
+_DEAD_WORDS = ("منقضی", "حذف", "توقف", "رد شده", "ناموفق")
+
+
+def refresh(handle: Any, job: dict[str, Any], client: DivarPostClient) -> None:
+    """Re-read the management page and let Divar correct us.
+
+    Ads expire, get withdrawn, or turn out to still be unpaid. The panel cannot learn that from its own
+    row, and a stale `published` is worse than no state: it is what an operator calls a customer about.
+    """
+    manage = str(job.get("manage_token") or "") or client.manage_token_for(str(job.get("post_token") or ""))
+    current = str(job.get("status") or "") or "published"
+    if not manage:
+        _refuse(job, handle, current, "این آگهی نشانهٔ مدیریت ندارد؛ احتمالاً هرگز ثبت نشده است",
+                "no_manage_token")
+        return
+    state = client.manage_state(manage)
+    label = str(state.get("state") or "")
+    if not label:
+        _refuse(job, handle, current, "دیوار وضعیت این آگهی را اعلام نکرد", "state_unreadable")
+        return
+    if any(w in label for w in _DEAD_WORDS):
+        status = "archived"
+    elif state.get("can_pay") or state.get("toman"):
+        status = "awaiting_payment"
+    elif any(w in label for w in _LIVE_WORDS):
+        status = "published"
+    else:
+        status = current if current in ("published", "awaiting_payment", "awaiting_confirm") else "published"
+    cost_ids = [int(c) for c in (job.get("cost_ids") or [])]
+    if status == "awaiting_payment" and not cost_ids:
+        try:
+            cost_ids = client.promotion_action(str(job.get("post_token") or ""), manage).get("cost_ids") or []
+        except SubmitError as exc:
+            log.info("ad %s: refresh found no quote (%s)", job.get("id"), exc)
+    log.info("ad %s: divar state %r → %s", job.get("id"), label[:28], status)
+    api.complete_ad(str(job["id"]), account_id=handle.account_id, status=status,
+                    manage_token=manage, divar_state=label, ad_url=str(state.get("ad_url") or ""),
+                    tariff_amount=int(state.get("toman") or 0) or int(job.get("tariff_amount") or 0),
+                    cost_ids=cost_ids or None)
 
 
 def tick(handle: Any) -> None:
@@ -243,9 +407,14 @@ def tick(handle: Any) -> None:
         return
     for job in jobs:
         client = _client_for(handle)
+        action = str(job.get("action") or "")
         try:
-            if str(job.get("action") or "") == "publish":
+            if action == "publish":
                 publish(handle, job, client)
+            elif action == "pay":
+                pay(handle, job, client)
+            elif action == "refresh":
+                refresh(handle, job, client)
             else:
                 prepare(handle, job, client)
         except SubmitError as exc:

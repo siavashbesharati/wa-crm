@@ -19,12 +19,24 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import AuthContext, require_roles
 from app.models import ChannelAccount, ChannelType, DivarAd, DivarAdStatus, MemberRole
-from app.schemas import DivarAdCreateIn, DivarAdOut, DivarAdPublishIn, DivarAdUpdateIn
+from app.schemas import (
+    DivarAdCreateIn,
+    DivarAdOut,
+    DivarAdPayIn,
+    DivarAdPublishIn,
+    DivarAdUpdateIn,
+)
 
 router = APIRouter(prefix="/divar/ads", tags=["divar-ads"])
 
 # Rows the operator may still change; after that the connector owns them.
-_EDITABLE = {DivarAdStatus.queued, DivarAdStatus.failed, DivarAdStatus.awaiting_confirm}
+# `needs_input` is editable on purpose: it is the connector asking the operator a question.
+_EDITABLE = {
+    DivarAdStatus.queued,
+    DivarAdStatus.failed,
+    DivarAdStatus.needs_input,
+    DivarAdStatus.awaiting_confirm,
+}
 
 
 def _dump(value: object) -> str:
@@ -63,6 +75,13 @@ def _out(row: DivarAd) -> DivarAdOut:
         tariff_note=row.tariff_note or "",
         post_token=row.post_token or "",
         manage_token=row.manage_token or "",
+        ad_url=row.ad_url or "",
+        divar_state=row.divar_state or "",
+        state_checked_at=row.state_checked_at,
+        paid_toman=int(row.paid_toman or 0),
+        paid_at=row.paid_at,
+        needs=_load(row.needs_json, []),
+        cost_ids=_load(row.cost_ids_json, []),
         error=row.error or "",
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -92,6 +111,7 @@ def _get(db: Session, auth: AuthContext, ad_id: str) -> DivarAd:
 @router.get("", response_model=list[DivarAdOut])
 def list_ads(
     account_id: str | None = None,
+    status: str | None = None,
     limit: int = 50,
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
@@ -99,6 +119,12 @@ def list_ads(
     q = db.query(DivarAd).filter(DivarAd.org_id == auth.org.id)
     if account_id:
         q = q.filter(DivarAd.account_id == account_id)
+    if status:
+        try:
+            wanted = DivarAdStatus(status)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"وضعیت ناشناخته: {status}")
+        q = q.filter(DivarAd.status == wanted)
     rows = q.order_by(DivarAd.created_at.desc()).limit(max(1, min(limit, 200))).all()
     return [_out(r) for r in rows]
 
@@ -181,6 +207,7 @@ def update_ad(
         row.tariff_amount = 0
         row.tariff_note = ""
         row.tokens_json = ""
+        row.needs_json = ""
         row.error = ""
     row.claimed_by = None
     row.claimed_at = None
@@ -201,9 +228,74 @@ def cancel_ad(
     management screen's job (POST /v8/post-management/delete), and mixing the two would let a click in
     our panel delete an ad the operator meant to keep."""
     row = _get(db, auth, ad_id)
-    if row.status in (DivarAdStatus.published, DivarAdStatus.publishing):
+    if row.status in (DivarAdStatus.published, DivarAdStatus.publishing, DivarAdStatus.paying):
         raise HTTPException(status_code=409, detail="این آگهی ثبت شده است؛ لغو نمی‌شود")
+    # awaiting_payment IS cancellable: it means "we will not pay", and an unpaid ad on Divar expires by
+    # itself. Withdrawing a live one is the management screen's job, not this button's.
     row.status = DivarAdStatus.cancelled
+    row.claimed_by = None
+    row.claimed_at = None
+    row.updated_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.post("/{ad_id}/pay", response_model=DivarAdOut)
+def pay_ad(
+    ad_id: str,
+    body: DivarAdPayIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Release the payment chain. This is the click that spends money, and it is irreversible.
+
+    Three echoes rather than one because the row's numbers are a memory: `tariff_amount` and `cost_ids`
+    must still be what the operator was shown, and the connector re-reads the management page before it
+    charges, so a price that moved between the two is caught twice.
+    """
+    row = _get(db, auth, ad_id)
+    if row.status != DivarAdStatus.awaiting_payment:
+        raise HTTPException(status_code=409, detail="این آگهی در انتظار پرداخت نیست")
+    if not row.post_token or not row.manage_token:
+        raise HTTPException(status_code=409, detail="نشانهٔ آگهی کامل نیست؛ اول بازخوانی کنید")
+    stored = [int(c) for c in _load(row.cost_ids_json, [])]
+    if not stored:
+        raise HTTPException(status_code=409, detail="دیوار هنوز هزینهٔ این آگهی را اعلام نکرده است")
+    if not body.confirm:
+        raise HTTPException(status_code=409, detail="تأیید کنید که مبلغ از کیف‌پول کسر می‌شود")
+    if int(body.tariff_amount or 0) != int(row.tariff_amount or 0):
+        raise HTTPException(status_code=409, detail="مبلغ تغییر کرده است؛ دوباره بازبینی کنید")
+    if sorted(int(c) for c in body.cost_ids or []) != sorted(stored):
+        raise HTTPException(status_code=409, detail="هزینهٔ اعلامی دیوار عوض شده است؛ دوباره بازبینی کنید")
+    row.status = DivarAdStatus.paying
+    row.claimed_by = None
+    row.claimed_at = None
+    row.error = ""
+    row.updated_at = datetime.utcnow()
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.post("/{ad_id}/refresh", response_model=DivarAdOut)
+def refresh_ad(
+    ad_id: str,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Ask a connector to re-read Divar's own state for this ad. Free, and the only honest verb for a row
+    that is already out of our hands: ads expire, get withdrawn, or turn out still to be unpaid.
+    """
+    row = _get(db, auth, ad_id)
+    if row.status in (DivarAdStatus.preparing, DivarAdStatus.publishing, DivarAdStatus.paying):
+        raise HTTPException(status_code=409, detail="آگهی همین حالا در دست کانکتور است")
+    if not (row.post_token or row.manage_token):
+        raise HTTPException(status_code=409, detail="این آگهی به دیوار نرفته است که بخواهیم وضعیتش را بخوانیم")
+    row.intent = "refresh"
+    row.intent_at = datetime.utcnow()
     row.claimed_by = None
     row.claimed_at = None
     row.updated_at = datetime.utcnow()

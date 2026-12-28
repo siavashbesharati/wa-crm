@@ -16,6 +16,7 @@ from config import (
     POLL_INBOUND_SEC,
     POLL_OUTBOUND_SEC,
     POLL_SESSIONS_SEC,
+    POLL_WALLET_SEC,
 )
 from session import SessionHandle, start_session
 
@@ -143,12 +144,38 @@ def tick_ads() -> None:
                 log.warning("ads %s: %s", h.account_id, exc)
 
 
+def tick_wallet() -> None:
+    """Read each account's Divar wallet and store it, so the panel shows a balance per number.
+
+    Deliberately its own slow tick: `ads.tick` runs every 20 s and must stay cheap, while a balance is
+    something an operator checks around the moment they top up.
+    """
+    for h in list(sessions.values()):
+        if not h.connected:
+            continue
+        try:
+            client = ads._client_for(h)
+            balance = client.wallet_toman()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("wallet %s: %s", h.account_id, exc)
+            continue
+        if balance is None:
+            # No balance row: keep whatever we last stored rather than writing a confident zero.
+            log.info("wallet %s: no row, skipping", h.account_id)
+            continue
+        try:
+            api.report_account_meta(h.account_id, wallet_toman=int(balance))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("wallet %s: report failed: %s", h.account_id, exc)
+
+
 def main() -> None:
     start_health()
     last_sess = 0.0
     last_in = 0.0
     last_out = 0.0
     last_ads = 0.0
+    last_wallet = 0.0
     log.info("divar-connector started")
     while True:
         now = time.time()
@@ -164,6 +191,9 @@ def main() -> None:
         if now - last_ads >= POLL_ADS_SEC:
             tick_ads()
             last_ads = now
+        if now - last_wallet >= POLL_WALLET_SEC:
+            tick_wallet()
+            last_wallet = now
         time.sleep(0.4)
 
 

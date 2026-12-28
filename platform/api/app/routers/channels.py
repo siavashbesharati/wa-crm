@@ -56,6 +56,9 @@ def _account_out(
         connector_type=getattr(r, "connector_type", None) or "baileys",
         pairing_state=pairing_state,
         wa_jid=getattr(r, "wa_jid", None) or "",
+        wallet_toman=int(getattr(r, "wallet_toman", 0) or 0),
+        wallet_checked_at=getattr(r, "wallet_checked_at", None),
+        hosting=getattr(r, "hosting", None) or "server",
     )
 
 

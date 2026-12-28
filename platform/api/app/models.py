@@ -421,6 +421,10 @@ class ChannelAccount(Base):
     # The same line's id inside that machine's own database. A migrated number keeps this row —
     # its leads, messages and jobs point at it — while the laptop goes on using its local uuid.
     edge_client_id: Mapped[str] = mapped_column(String(36), default="", index=True)
+    # Divar's bazaar_pay balance, read from the wallet page (the number is prose there, never an int), and
+    # when it was read. None/0 must not be conflated: an empty wallet and a failed read are different news.
+    wallet_toman: Mapped[int] = mapped_column(BigInteger, default=0)
+    wallet_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     organization = relationship("Organization", back_populates="channel_accounts")
@@ -1185,11 +1189,23 @@ class AffiliatePayout(Base):
 
 
 class DivarAdStatus(str, enum.Enum):
+    """Divar's own sequence, not ours: submitting an ad is free and pays nothing.
+
+    The wizard's last page answers with a post token and an order, and the ad waits in «منتظر پرداخت»
+    until `paymentcore/direct-pay` takes wallet money. `awaiting_confirm` therefore means "a submit is
+    safe to fire", `awaiting_payment` means "here is the real price, say yes again" — collapsing the two
+    is what let a row read `published` while Divar still held the ad unpaid.
+    """
+
     queued = "queued"                  # the panel wrote it, no connector has touched it
     preparing = "preparing"            # a connector is rendering the wizard pages
-    awaiting_confirm = "awaiting_confirm"  # last page rendered, tariff read, nothing published
+    needs_input = "needs_input"        # the wizard asked for a category field the panel can still supply
+    awaiting_confirm = "awaiting_confirm"  # last page rendered, nothing submitted, nothing charged
     publishing = "publishing"          # the final submit is on its way
+    awaiting_payment = "awaiting_payment"  # submitted: Divar holds the ad behind an unpaid order
+    paying = "paying"                  # a connector is running the payment chain for it
     published = "published"
+    archived = "archived"              # taken down on Divar's side (expiry, deletion, our own request)
     failed = "failed"
     cancelled = "cancelled"
 
@@ -1236,6 +1252,27 @@ class DivarAd(Base):
     tokens_json: Mapped[str] = mapped_column(Text, default="")
     post_token: Mapped[str] = mapped_column(String(40), default="")
     manage_token: Mapped[str] = mapped_column(String(40), default="")
+    # -- what happened after the submit --
+    # `promotion/post/<token>/start` answers an order_id; direct-pay settles that one and only that one.
+    # Kept because calling /start again mints a second order instead of paying the first.
+    order_id: Mapped[str] = mapped_column(String(80), default="")
+    cost_ids_json: Mapped[str] = mapped_column(Text, default="")   # the price ids echoed back on /start
+    paid_toman: Mapped[int] = mapped_column(BigInteger, default=0)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ad_url: Mapped[str] = mapped_column(String(200), default="")   # https://divar.ir/v/<post_token>
+    # Divar's own words for the ad («منتظر پرداخت», «منتشر شده», «منقضی شده»), re-read on demand: an ad
+    # expires or gets removed on their side and a row that still says published is a lie we serve.
+    divar_state: Mapped[str] = mapped_column(String(60), default="")
+    state_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # A category's own fields (تخصص‌ها, سابقهٔ کار …) only exist inside the wizard, so when a page asks for
+    # one we cannot answer we report the question: [{key, title, ftype, wtype, required, options, allowed,
+    # message}] and the panel renders it. This is the only way 100 categories work without 100 code paths.
+    needs_json: Mapped[str] = mapped_column(Text, default="")
+    # -- what Divar said (payment) --
+    # One-shot request for a row that is otherwise settled: "" | refresh | archive. Carried on the job
+    # rather than in `status`, because asking for a re-read must not make a published row claimable again.
+    intent: Mapped[str] = mapped_column(String(20), default="")
+    intent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # -- queue mechanics, same shape as OutboundJob so the connector reuses its claim loop --
     status: Mapped[DivarAdStatus] = mapped_column(Enum(DivarAdStatus), default=DivarAdStatus.queued)
     claimed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)

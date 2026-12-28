@@ -129,6 +129,10 @@ class ChannelAccountOut(BaseModel):
     connector_type: str = "baileys"
     pairing_state: str = "disconnected"
     wa_jid: str = ""
+    # Divar only: the connector's last wallet read, so the panel can show a balance per number
+    wallet_toman: int = 0
+    wallet_checked_at: datetime | None = None
+    hosting: str = "server"
 
 
 class DivarPairStartIn(BaseModel):
@@ -951,6 +955,15 @@ class DivarAdPublishIn(BaseModel):
     confirm: bool = False
 
 
+class DivarAdPayIn(BaseModel):
+    """The money gate. Both echoes are checked against the row before a connector is allowed to charge."""
+
+    # the price ids Divar quoted for this order — a new id means a different product, not a re-pay
+    cost_ids: list[int] = Field(default_factory=list)
+    tariff_amount: int = 0
+    confirm: bool = False
+
+
 class DivarAdOut(BaseModel):
     id: str
     account_id: str
@@ -974,6 +987,15 @@ class DivarAdOut(BaseModel):
     tariff_note: str = ""
     post_token: str = ""
     manage_token: str = ""
+    ad_url: str = ""
+    divar_state: str = ""
+    state_checked_at: datetime | None = None
+    paid_toman: int = 0
+    paid_at: datetime | None = None
+    # the wizard's own questions, so the operator can answer them in the panel and re-queue
+    needs: list = Field(default_factory=list)
+    # what the operator has to repeat back to be allowed to pay
+    cost_ids: list = Field(default_factory=list)
     error: str = ""
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -1001,6 +1023,15 @@ class DivarAdClaimOut(BaseModel):
     page: int = 0
     # the number a human repeated back when confirming; publish re-checks it against the stored page
     tariff_amount: int = 0
+    # "" | refresh | archive — a settled row can still be asked for a re-read or a take-down
+    intent: str = ""
+    # what the row is right now, so a refresh report can answer "unchanged" instead of guessing
+    status: str = ""
+    # payment leg: the order /start minted and the price ids it was quoted against
+    post_token: str = ""
+    manage_token: str = ""
+    order_id: str = ""
+    cost_ids: list = Field(default_factory=list)
 
 
 class DivarAdResultIn(BaseModel):
@@ -1014,4 +1045,19 @@ class DivarAdResultIn(BaseModel):
     photos: list | None = None
     post_token: str = ""
     manage_token: str = ""
+    ad_url: str = ""
+    divar_state: str = ""
+    order_id: str = ""
+    cost_ids: list | None = None
+    paid_toman: int = 0
+    # the wizard questions this page asked and the connector could not answer itself
+    needs: list | None = None
     error: str = ""
+
+
+class DivarAccountMetaIn(BaseModel):
+    """What a connector learned about the account itself, next to the chat session it keeps alive."""
+
+    wallet_toman: int | None = None
+    pairing_state: str = ""
+    status: str = ""

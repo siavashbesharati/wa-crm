@@ -420,6 +420,38 @@ class Page:
             return amount, line[:300]
         return 0, " · ".join(notes)[:300]
 
+    def questions(self, keys: list[str]) -> list[dict[str, Any]]:
+        """The fields this page still wants, in a shape a form can render.
+
+        A category's own attributes («تخصص‌ها», «سابقهٔ کار») exist only inside this render — no free read
+        lists them for a category nobody has walked. So the worker reports key, title, widget and option
+        list, the panel draws them, and the next pass carries the answers in `attributes`. That is what
+        turns "we have not coded that category" from a failed ad into two extra clicks.
+        """
+        out: list[dict[str, Any]] = []
+        for key in keys:
+            f = self.field(key)
+            if f is None:
+                out.append({"key": key, "title": key, "required": True, "options": [],
+                            "supports": False})
+                continue
+            out.append({
+                "key": f.key or key,
+                "title": f.title or f.key or key,
+                "ftype": f.ftype or "",
+                "wtype": f.wtype or "",
+                "required": bool(f.required),
+                "options": (f.options or [])[:80],
+                "allowed": (f.allowed or [])[:80],
+                "min_length": f.min_length,
+                "max_length": f.max_length,
+                "message": f.message("required") or f.message("min_length"),
+                # false means we have never seen this field type's payload shape, so an answer would be
+                # accepted and silently dropped by Divar — the operator must be told, not left guessing.
+                "supports": f.ftype in BUILDERS,
+            })
+        return out
+
     def error_rows(self, values: dict[str, Any] | None = None) -> list[str]:
         """Complaints the page renders by itself, in Divar's wording («حداقل یک روش تماس را…»).
 
@@ -544,6 +576,174 @@ class DivarPostClient(DivarChatClient):
             return _money(text) if "تومان" in text or "ریال" in text else None
         return None
 
+    # -- after the submit: which ad, what state, what it costs ------------------
+
+    def my_posts(self) -> list[dict[str, Any]]:
+        """The account's ads as `my-posts/w/list` names them: manage token + Divar's own label.
+
+        Free read, and the only one that enumerates the account's posts.
+        """
+        try:
+            r = self._request("POST", f"{API}/v8/my-posts/w/list",
+                              json={"@type": "type.googleapis.com/google.protobuf.Empty"}, timeout=45)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("my-posts: %s", exc)
+            return []
+        if r.status_code >= 400:
+            log.warning("my-posts: http %s", r.status_code)
+            return []
+        out: list[dict[str, Any]] = []
+        for node in _widgets(r.json() or {}):
+            if node.get("widget_type") != "POST_ROW":
+                continue
+            data = node.get("data") or {}
+            token = str(((data.get("action") or {}).get("payload") or {}).get("manage_token") or "")
+            if not token:
+                info = ((node.get("action_log") or {}).get("server_side_info") or {}).get("info") or {}
+                token = str(info.get("mng_token") or "")
+            if token:
+                out.append({"manage_token": token, "label": str(data.get("label") or ""),
+                            "title": str(data.get("title") or "")})
+        return out
+
+    def manage_token_for(self, post_token: str) -> str:
+        """Pair the public token the submit answered with the management token every later call wants.
+
+        Observed shape (2026-12-28): `manage_token` is the 8-char `post_token` with six more characters
+        appended, and a POST_ROW carries nothing else that names its ad. `startswith` is therefore the
+        join, not a guess.
+        """
+        if not post_token:
+            return ""
+        for row in self.my_posts():
+            if str(row["manage_token"]).startswith(post_token):
+                return str(row["manage_token"])
+        return ""
+
+    def manage_state(self, manage_token: str) -> dict[str, Any]:
+        """What Divar says about this ad right now, in Divar's words, plus the money it is asking for.
+
+        The management page is the first place an unpaid post states a price, and it states it as a
+        sentence — «منتظر پرداخت (۵۹٬۰۰۰ تومان)» on the TITLE_ROW — not as a field. So the amount is only
+        read when it is written next to «پرداخت»; a published ad's page mentions تومان in other places
+        (پله, نردبان offers) and none of those are this ad's price.
+        """
+        out: dict[str, Any] = {"state": "", "ad_url": "", "expiry": "", "toman": 0, "can_pay": False}
+        if not manage_token:
+            return out
+        try:
+            r = self._request("GET", f"{API}/v8/post-management/page/{manage_token}", timeout=45)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("manage page: %s", exc)
+            return out
+        if r.status_code >= 400:
+            log.warning("manage page: http %s", r.status_code)
+            return out
+        rows: dict[str, str] = {}
+        for node in _widgets(r.json() or {}):
+            wt = str(node.get("widget_type") or "")
+            data = node.get("data") or {}
+            title = str(data.get("title") or "").strip()
+            value = str(data.get("value") or "").strip() or str(data.get("text") or "").strip()
+            if wt == "TITLE_ROW" and value and not out["state"]:
+                out["state"] = value
+            elif title:
+                rows.setdefault(title, value)
+        out["ad_url"] = rows.get("لینک آگهی") or ""
+        out["expiry"] = rows.get("انقضاء آگهی") or ""
+        out["can_pay"] = "پرداخت" in out["state"] or any(
+            t.startswith("پرداخت هزینه") for t in rows)
+        for line in [out["state"], *(f"{k} {v}" for k, v in rows.items())]:
+            if "پرداخت" in line and ("تومان" in line or "ریال" in line):
+                out["toman"] = max(int(out["toman"] or 0), _money(line))
+        return out
+
+    # -- the payment chain -----------------------------------------------------
+
+    def promotion_action(self, post_token: str, manage_token: str) -> dict[str, Any]:
+        """Ask what the «پرداخت» button would do. Costs nothing; answers the call to make and its body.
+
+        The envelope comes back nested inside `payload.request_data` and is posted verbatim, because the
+        `@type` string is a protobuf name this API owns: rebuilding it by hand is how a request gets
+        accepted and then silently ignored.
+        """
+        r = self._request("POST", f"{API}/v8/promotion/get-promotion-page-action",
+                          json={"request_data": {
+                              "@type": "type.googleapis.com/payment.GetPromotionPageActionRequest.RequestData",
+                              "manage_token": manage_token,
+                              "post_token": post_token,
+                              "trigger_type": "PROMOTION_PAGE_TRIGGER_TYPE_POST_MANAGEMENT_SUBMIT"}},
+                          timeout=45)
+        try:
+            data = r.json() or {}
+        except ValueError:
+            data = {}
+        if r.status_code >= 400:
+            raise SubmitError(_error_text(data) or f"پرداخت صفحه‌سازی نشد ({r.status_code})",
+                              code=_error_code(data), status=r.status_code)
+        nxt = data.get("next_action") or {}
+        payload = nxt.get("payload") or {}
+        if nxt.get("type") != "START_PAYMENT" or not payload.get("rest_request_path"):
+            raise SubmitError("دیوار مسیر پرداخت را برای این آگهی اعلام نکرد",
+                              code="no_payment_action", status=r.status_code)
+        envelope = payload.get("request_data") or {}
+        inner = envelope.get("request_data") or {}
+        cost_ids = [int(c) for c in (inner.get("cost_ids") or []) if str(c).isdigit()]
+        return {"path": str(payload.get("rest_request_path")), "envelope": envelope, "cost_ids": cost_ids}
+
+    def start_order(self, path: str, envelope: dict[str, Any]) -> str:
+        """Open the order. No money moves, but each call creates another order — store the id immediately.
+
+        The order we already made is the only one worth paying; a retry that forgets it leaves the ad
+        behind on an unpaid order that expires on its own.
+        """
+        r = self._request("POST", f"{API}{path}", json=envelope, timeout=60)
+        try:
+            data = r.json() or {}
+        except ValueError:
+            data = {}
+        if r.status_code >= 400:
+            raise SubmitError(_error_text(data) or f"سفارش پرداخت باز نشد ({r.status_code})",
+                              code=_error_code(data), status=r.status_code)
+        order_id = str(data.get("order_id") or "")
+        if not order_id:
+            raise SubmitError("دیوار بدون شناسۀ سفارش پاسخ داد", code="no_order", status=r.status_code)
+        return order_id
+
+    def payment_flow(self, order_id: str) -> str:
+        """Render the methods for an order and say whether the wallet can cover it.
+
+        Called before the charge so «موجودی کیف‌پول کافی نیست» reaches the operator as Divar's sentence
+        rather than as an unexplained failure from direct-pay.
+        """
+        r = self._request("POST", f"{API}/v8/paymentcore/flow-v3/{order_id}",
+                          json={"order_id": order_id, "bazaar_installed_on_device": False,
+                                "install_source": "", "last_update_source": ""}, timeout=60)
+        if r.status_code >= 400:
+            raise SubmitError(f"درگاه پرداخت باز نشد ({r.status_code})", status=r.status_code)
+        text = " ".join(_texts(r.json() or {}))
+        if "موجودی کافی" in text:
+            return ""
+        for line in _texts(r.json() or {}):
+            if "کافی" in line and "موجودی" in line:
+                return line[:200]
+        return "" if "bazaar_pay" in text or "کیف پول" in text else "روش پرداخت کیف‌پول در دسترس نیست"
+
+    def direct_pay(self, order_id: str, *, method: str = "bazaar_pay", invoice_type: int = 6) -> None:
+        """The charge itself. Irreversible — the caller has to have seen the amount confirmed by a human."""
+        r = self._request("POST", f"{API}/v8/paymentcore/direct-pay",
+                          json={"request_data": {
+                              "@type": "type.googleapis.com/paymentcore.InitiatePaymentRequestV2.Data",
+                              "order_id": order_id, "method": method, "invoice_type": invoice_type}},
+                          timeout=60)
+        if r.status_code >= 400:
+            try:
+                bad = r.json() or {}
+            except ValueError:
+                bad = {}
+            raise SubmitError(_error_text(bad) or f"پرداخت ناموفق ({r.status_code})",
+                              code=_error_code(bad), status=r.status_code)
+        self._request("GET", f"{API}/v8/paymentcore/bazaarpay/callback/{order_id}/", timeout=60)
 
     def city_districts(self, city_id: int) -> list[dict[str, Any]]:
         """Districts of a city: free read, cached, and never a draft.
