@@ -39,6 +39,20 @@ class SubmitError(RuntimeError):
         self.status = status
 
 
+class Submitted(RuntimeError):
+    """The wizard ended: the answer is not a page, it is a post.
+
+    Raised instead of parsed because a published ad is not a value any caller should receive by
+    accident. `post_token` and `action` carry what Divar sent back (the action points at the payment
+    page for the new post).
+    """
+
+    def __init__(self, post_token: str = "", action: dict[str, Any] | None = None) -> None:
+        super().__init__("آخرین مرحله ارسال شد: آگهی ثبت شد و پاسخ صفحه نیست")
+        self.post_token = post_token
+        self.action = action or {}
+
+
 class UnsupportedValue(Exception):
     """A field type whose payload shape we have not seen from Divar yet.
 
@@ -69,12 +83,21 @@ def _boolean(v: Any) -> dict[str, Any]:
     return {"boolean": {"value": bool(v)}}
 
 
+def _point(v: Any) -> dict[str, Any]:
+    lat = v.get("latitude") if isinstance(v, dict) else None
+    lng = v.get("longitude") if isinstance(v, dict) else None
+    if lat is None or lng is None:
+        raise ValueError("a point needs {latitude, longitude}")
+    return {"point": {"value": {"latitude": float(lat), "longitude": float(lng)}}}
+
+
 # Keyed by the `field.type` the server puts on each input.
 BUILDERS = {
     "str": _str,
     "repeated_string": _repeated_string,
     "integer": _integer,
     "boolean": _boolean,
+    "point": _point,
 }
 
 
@@ -117,6 +140,13 @@ class Field:
         ]
         if self.subfields:
             self.required = any(sf.required for sf in self.subfields)
+            # The map's own widget asks for nothing but the point, yet a submit without the district
+            # id is refused: «لطفا محله را دقیق تر انتخاب کنید». A point inside a neighbourhood is
+            # only accepted together with that neighbourhood, so require the pair.
+            if any(sf.key == "Location_Point" and sf.required for sf in self.subfields):
+                for sf in self.subfields:
+                    if sf.key == "Location_NeighborhoodId":
+                        sf.required = True
 
     def _each_validator(self):
         for group in self.validators.values():
@@ -200,6 +230,11 @@ class Field:
                 problems.append(self.message("min_length") or f"«{label}» حداقل {self.min_length} حرف")
             if self.max_length and len(text) > self.max_length:
                 problems.append(self.message("max_length") or f"«{label}» حداکثر {self.max_length} حرف")
+        if self.ftype == "point":
+            pt = value if isinstance(value, dict) else {}
+            missing = [k for k in ("latitude", "longitude") if _as_float(pt.get(k)) is None]
+            if missing:
+                problems.append(self.message("required") or f"«{label}» مختصات کامل نیست")
         if self.allowed is not None:
             wanted = value if isinstance(value, (list, tuple)) else [value]
             for w in wanted:
@@ -212,6 +247,13 @@ class Field:
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<Field {self.key or self.wtype} type={self.ftype or '-'} required={self.required}>"
+
+
+def _as_float(raw: Any) -> float | None:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _as_int(raw: Any) -> int:
@@ -310,6 +352,11 @@ class Page:
             out[key] = f.build(value)
         return out
 
+    @property
+    def is_last(self) -> bool:
+        """Submitting this page publishes; step 3 of 3 is the submit page, not a review to re-render."""
+        return bool(self.total_steps) and self.number >= self.total_steps
+
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<Page {self.number} of {self.total_steps} «{self.step_label}» fields={len(self.inputs)}>"
 
@@ -367,7 +414,15 @@ class DivarPostClient(DivarChatClient):
 
         Page-bound: sending the next page index here is answered with
         `400 INVALID_FORM «invalid carry: invalid carry page»`.
+
+        Refused on the last page: it has not been shown that a reload there stays a reload, and the
+        tariff a city picker would need is re-rendered by advancing from the previous page instead.
         """
+        if page.is_last:
+            raise SubmitError(
+                f"صفحهٔ {page.number} آخرین مرحله است؛ برای تازه‌کردن تعرفه از مرحلهٔ قبل advance کنید",
+                code="final_page",
+            )
         built = page.build(values)
         return self._page(
             f"{SUBMIT}/reload-simple-submit",
@@ -387,7 +442,16 @@ class DivarPostClient(DivarChatClient):
         Evidence for the shape (2026-12-28): the current page's `carry` + `carry_signature` plus all
         values so far in BOTH `data.data` and `default_values.data`, `changed_fields` naming them, and
         `page` = the page being submitted. Answer was 200 / 177,697 B / `page: 2`.
+
+        This is the verb that ends the wizard, and the call that ends it publishes the ad and can spend
+        wallet money: a `simple-submit` on page 3 of 3 answered with an action and a post token, not a
+        page. So it stops short of the last page and publishing stays a deliberate, separate act.
         """
+        if page.is_last:
+            raise SubmitError(
+                f"صفحهٔ {page.number} آخرین مرحله است؛ ارسال آن آگهی را منتشر می‌کند",
+                code="final_page",
+            )
         built = page.build(values)
         return self._page(
             f"{SUBMIT}/simple-submit",
@@ -451,16 +515,28 @@ class DivarPostClient(DivarChatClient):
                 code=_error_code(data),
                 status=r.status_code,
             )
-        page = Page(data or {})
+        body = data or {}
+        if not body.get("page"):
+            action = body.get("action") if isinstance(body.get("action"), dict) else {}
+            if action.get("type") == "MAKE_NETWORK_CALL" or body.get("token"):
+                raise Submitted(str(body.get("token") or ""), action)
+            raise SubmitError("answer without a page — the wizard did not render", status=r.status_code)
+        page = Page(body)
         if not page.carry:
             raise SubmitError("page arrived without a carry — the wizard will not advance", status=r.status_code)
         return page
 
 
 def _error_text(data: Any) -> str:
-    """Divar's own words for a rejected submit: {"error": {"type", "message": {"title"}}}."""
+    """Divar's own words for a rejected submit.
+
+    Two shapes, both live: a validation refusal is top-level `{"type": "FORM_ERROR", "message":
+    {"title": …}}`, an older path nests it under `error`.
+    """
     if not isinstance(data, dict):
         return str(data or "")[:300]
+    if isinstance(data.get("message"), dict):
+        return str(data["message"].get("title") or data["message"].get("message") or "")[:300]
     err = data.get("error")
     if isinstance(err, dict):
         msg = err.get("message")
@@ -477,6 +553,8 @@ def _error_text(data: Any) -> str:
 
 def _error_code(source: Any) -> str:
     if isinstance(source, dict):
+        if source.get("error_code") or source.get("type"):
+            return str(source.get("error_code") or source.get("type"))
         err = source.get("error")
         if isinstance(err, dict):
             return str(err.get("error_code") or err.get("type") or "")

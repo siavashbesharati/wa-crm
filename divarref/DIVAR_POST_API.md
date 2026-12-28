@@ -337,16 +337,15 @@ behind a human click in the panel.
 
 Known and verified: page 1 of the wizard and its three fields, the upload call and its response,
 the `carry` / `carry_signature` state contract, **the verb that advances a page**, step 2 and its whole
-field schema (§13), the draft allocation behaviour, the ad lists, `manage_token`, the management screen,
-the category tree.
+field schema (§13), step 3 and the tariff (§14), the warning socket and what it does not do (§14), the
+draft allocation behaviour, the ad lists, `manage_token`, the management screen, the category tree.
 
 Open, in the order it blocks us:
 
-1. **Step 3, the review screen.** Reaching it means satisfying every step-2 validator — a category,
-   a location point and city, the required attributes and a price — on a real draft. Nothing about it is
-   guessed yet, and it is where the captcha and the price/quota answer are expected to appear.
-2. **The publish call itself.** The same endpoint with the final page index, per the bundle; untested.
-   This is the one call that makes an ad live and can spend wallet money.
+1. **Payment.** The wizard ends at a post in `منتظر پرداخت`, and the money moves in the
+   `/v8/promotion/get-promotion-page-action` flow the completion response points at — never traced.
+2. Whether a **captcha** ever appears: none did, for a free single-city submit from a connector session
+   with no browser fingerprint beyond a copied user-agent.
 3. Whether پله rows appear on a *live* ad's management screen (the demo ad is expired, so none showed).
 4. `list-v2`, `async-reload-*`, `field-search`, the `/v8/pelle/` family: declared only.
 
@@ -369,6 +368,14 @@ POST  /v8/submit-v2/simple-submit                      first-page body (×5)    
 POST  /v8/submit-v2/reload-simple-submit               carry + title (×1)        → 200  page 1
 POST  /v8/upload/post/live-post-image                  1 jpeg, raw body          → 201  (approved write)
 POST  /v8/submit-v2/simple-submit                      page:1 + page-0 carry     → 200  page 2
+GET   /v8/places/cities                                 list, free                → 200  1 177 cities
+GET   /v8/places/cities/1/districts                     list, free                → 200  453 districts
+POST  /v8/submit-v2/simple-submit                      page:2, no district       → 400  278000
+POST  /v8/submit-v2/simple-submit                      page:2 + district + point → 200  page 3
+POST  /v8/submit-v2/simple-submit                      page:3 (intended reload)  → 200  COMPLETED
+GET   /v8/post-management/page/<manage_token>                                     → 200  منتظر پرداخت
+WSS   submit-warning.divar.ir/ws-web                    no uid cookie             → 401
+WSS   submit-warning.divar.ir/ws-web                    with uid                  → 101, then silent
 POST  /v8/authenticate/session/refresh                 token rotation, persisted → 200
 ```
 
@@ -382,8 +389,8 @@ Every `simple-submit` and `get-drafts-page` call allocated a **live draft** on t
 ten of them now. They hold no content (empty title, no images) and do not appear in the drafts list UI,
 but if they should be cleared the call is `POST /v8/submit-v2/delete-draft`, which is a write.
 
-Not called, each needing a specific decision rather than a default: the step 3 reload with real
-values, the final publish, `delete-draft`, anything under `/v8/pelle/` that buys or
+Not called, each needing a specific decision rather than a default: the final publish (page 3 +
+`ثبت اطلاعات`, which §14 shows is an ordinary advance), the payment follow-up, `delete-draft`, anything under `/v8/pelle/` that buys or
 bids, `auto-promotion/register*`, `/v8/protected-payment/create*|ship*|dispute*|cancel*`,
 `DELETE /v8/ongoingposts/*`, `POST /v8/post-management/delete`.
 
@@ -434,9 +441,26 @@ In the order the server sent them:
 | `I_SINGLE_SELECT_ROW` | `condition_for_used_furniture` | `{"str": …}` | `contain` allows `""` and has no `min_length` → optional |
 | `I_TEXT_FIELD_ROW` ×2 | `wood_metal_color`, `upholstery_color` | `{"str": …}` | ≤256, optional |
 
-Location is one widget over five independent fields: `Location_ApproximatePoint` (`point`), `Location_Point`
-(`point`, **required**), `Location_CityId` (`integer`, **required**, «پس از ثبت، شهر آگهی قابل ویرایش
-نیست»), `Location_NeighborhoodId` (`integer`), `Location_Street` (`str`). `map_config` points at
+Location is one widget over five independent fields: `Location_ApproximatePoint` (`point`),
+`Location_Point` (`point`, **required**), `Location_CityId` (`integer`, **required**),
+`Location_NeighborhoodId` (`integer`, declared optional, **refused when absent**), `Location_Street`
+(`str`).
+
+`point` is a real envelope key, not a guess: `{"point": {"value": {"latitude": 35.6787033,
+"longitude": 51.442131}}}` passed on the first try. But the page-2 → page-3 advance answered
+`400 / error_code 278000 / FORM_ERROR` with `field_errors: {"Location_NeighborhoodId": "لطفا محله را
+دقیق تر انتخاب کنید"}` while its own `validators` block for that field was empty. Requiredness on the
+map is therefore **implied by the widget**, not declared: send the district id whose centroid the point
+came from. `posting.py` derives it (`Page.required_keys()` returns `Location_NeighborhoodId` whenever the
+page has a required `Location_Point`) instead of trusting the validator list.
+
+The ids come from two free reads: `GET /v8/places/cities` → `{cities: [{id, name, slug, …}], top_cities}`
+(1 177 rows, no coordinates) and `GET /v8/places/cities/<id>/districts` → 426 KB for Tehran with 453
+districts carrying `{id, name, slug, centroid: {latitude, longitude}}`. `GET /v8/places/find?lat=&lng=`
+exists but answers `404 GrpcNotFoundError — «امکان ثبت آگهی در این مکان وجود ندارد»` for a bare
+coordinate, so the panel should offer a district picker rather than reverse-geocode.
+
+`map_config` points at
 `map.divar.ir/back/style/...-neshan.json`, i.e. Neshan tiles; `bottom_sheet_config` carries the
 exact/approximate toggle and a warning that editing the place after publish can make the ad uneditable
 because the tariff changes.
@@ -462,3 +486,94 @@ Three things this settles for the implementation:
    (`کاملا_سالم`, `کلاسیک و استیل` are the literal values, and `display` ≠ `value` for `seat_count`).
 3. **Every validator arrives with its own Persian error string**, so the panel can validate locally with
    Divar's wording and still let Divar have the last word.
+
+## 14. Step 3 «اطلاعات تماس», the tariff, and what the last page actually is
+
+Reached with one more photo upload and a page-2 advance that carried `Location_CityId`,
+`Location_NeighborhoodId` and `Location_Point`. Response `200`, 25 827 bytes, `page: 3`,
+`STEP_INDICATOR_ROW {total_steps: 3, current_step: 3, text: "صفحهٔ ۳ از ۳: اطلاعات تماس"}`,
+`submit_button {type: SPLIT_BUTTON_BAR, label: "ثبت اطلاعات"}`, `submission_message {message: "ثبت شد",
+type: BOTTOM_SHEET}`.
+
+The page is short — five fields, all optional except one:
+
+| widget | field key | envelope | note |
+|---|---|---|---|
+| `I_MULTI_SELECT_HIERARCHY_ROW` | `Location_OtherPlacesIds` | `{"repeated_string": {"value": ["2", …]}}` | `reload: true`; 32 cities, each option carries its own price as `hint` («کرج — ۱۴۴٬۰۰۰ تومان») |
+| `I_CHECKBOX_ROW` | `Contact_CallEnabled` | `{"boolean": …}` | default `true` |
+| `I_RADIO_ROW` | `Contact_CallMethod` | `{"str": {"value": "DIRECT_CALL"}}` | **required**, `contain` allows `DIRECT_CALL`, `SECURE_CALL`, `""`; default `DIRECT_CALL`; the option display embeds the account phone |
+| `I_CHECKBOX_ROW` | `Contact_ChatEnabled` | `{"boolean": …}` | default `true` |
+| `I_CHECKBOX_ROW` | `Contact_ProtectedPayment_Enabled` | `{"boolean": …}` | «پرداخت امن تومن», with a whole marketing `LEGEND_TITLE_ROW`/`IMAGE_CAROUSEL`/`FEATURE_ROW` block above it |
+
+Plus non-input rows that matter to the panel: `TITLE_ROW "تعرفهٔ انتشار آگهی"`, a
+`STATEFUL_ROW {title: "انتشار در شهر تهران", value: "رایگان", state: "DONE"}`, an `ERROR_ROW`
+(«حداقل یک روش تماس را انتخاب کنید.») rendered **because the page was reached without a contact method**
+— i.e. the review page ships its own unsatisfied-validator message, and `INFO_BOX`/`tooltip_data` blocks
+explaining that the phone cannot be changed after publishing and that secure-call numbers are recorded.
+
+**The tariff is decided here, by city count, and it is the reason a connector must never advance
+blind.** Single city (the account's own) = رایگان. Adding one more city produced, on the management
+screen, `منتظر پرداخت (۲۸۸٬۰۰۰ تومان)` with the explanation
+«آگهی چندشهری از سهمیهٔ رایگان استفاده نمی‌کند» — the free quota is void for a multi-city ad and the
+charge is the **sum over cities**, not a delta. The rows offered on such a post: `پرداخت هزینهٔ ثبت آگهی`
+(`MAKE_NETWORK_CALL → /v8/promotion/get-promotion-page-action`, `manage_token` + trigger),
+`چرا ثبت این آگهی رایگان نیست؟`, `پیش‌نمایش` (`OPEN_THE_WALL_PAGE / manage_preview_post`),
+`ویرایش آگهی` (`manage_edit_post`), `حذف آگهی` (`OPEN_FORM_PAGE → POST /v8/post-management/delete` with
+`GetDeleteFormPageRequest.RequestData {manage_token, delete_post: true}`).
+
+### The last page has no reload — POST page N is the submit
+
+What was meant to be a same-page reload on `page: 3` returned **no page at all**:
+
+```json
+{"action": {"type": "MAKE_NETWORK_CALL", "payload": {"rest_request_path":
+  "/v8/promotion/get-promotion-page-action", "request_data": {"trigger_type":
+  "PROMOTION_PAGE_TRIGGER_TYPE_POST_MANAGEMENT_SUBMIT", "post_token": "…"}, "needs_auth": true}},
+ "enable_socket": true, "source": "CLIENT_SIMPLE_SUBMIT", "token": "…"}
+```
+
+A `simple-submit` carrying the final page's `carry` **is** the publish call: same endpoint, same body,
+just `page: 3` instead of `page: 2`. The `MAKE_NETWORK_CALL` answer is the client instruction to fetch
+the promotion/payment page for the post it just created. Retrying within the same minute gave
+`400 / 278012 / "not allowed to submit response from the post storage"` — «کمتر از یک دقیقه از آخرین
+آگهی ثبت شده شما می‌گذرد. لطفا چند لحظه صبر کنید.» — so there is also a **per-account submit rate limit**
+of one post per minute, which a retry loop will hit and must not mistake for a transient failure.
+
+That call was meant to re-read the page and instead created a post on the demo account. It is unpaid and
+unpublished (`منتظر پرداخت`), no wallet money moved, and it can be removed from `حذف آگهی`. Three rules
+follow, all enforced in `posting.py`:
+
+1. `Page.is_last` (`number >= total_steps`) makes both `advance()` and `reload()` raise
+   `SubmitError(code="final_page")`. Publishing gets its own method and its own opt-in, and a wizard
+   walk can never reach it by falling off the end. Re-rendering the tariff means advancing from the
+   previous page again, not re-posting the last one.
+2. A completion is **not** a page: `_page()` branches on `action.type == MAKE_NETWORK_CALL` / a
+   top-level `token` and raises `Submitted(post_token, action)` rather than reporting a protocol error,
+   so the caller has to decide what a live ad means.
+3. `278012` arrives as a top-level `BAD_REQUEST`, so it now reaches `SubmitError.code`; the worker must
+   map it to retry-after-a-minute and never to a failed ad.
+
+### submit-warning: reachable, useless to us
+
+`enable_socket: true` comes with every simple-submit response. The client then opens
+`wss://submit-warning.divar.ir/ws-web` (bundle 78012), and — because browsers cannot set handshake
+headers on a WebSocket — passes its three "headers" as **query parameters** (bundle 96340 builds
+`url + "?" + URLSearchParams(headers)`): `form_id`, `source`, `authorization`.
+
+`authorization` is `"Basic " + "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" + "." + base64url(JSON
+{uid, "user-type", iss:"auth", exp, iat}) + "." + 43 random alphanumerics`. The client invents it: fixed
+header, no signature, random "signature" segment. `uid` is normally the `uid` cookie; our session jar has
+no such cookie but the connector already stores `user_id`, which serves the same purpose. Without any uid
+the endpoint answers **HTTP 401**, with it the handshake succeeds.
+
+Frames decode (bundle 96340 `w`) to `{event_type, update_warning_body: {field, warning_widget: {action,
+warning_message}}, delete_warning_body: {field}, validation_body: {field, validation_report: {status,
+messages[], trial_counter: {current, max}, validation_reference}}}` — i.e. per-field warnings, plus a
+validation report with a trial counter, which is where a captcha or an anti-fraud gate would surface.
+
+Observed live, holding the socket across a page-2 → page-3 advance, a city add and a post completion:
+**the connection opened and sent nothing**, ~75 s, through every one of those state changes. Nothing in
+the submit path depends on it, and everything a warning would have said arrived in the page response
+instead (`ERROR_ROW`, the `STATEFUL_ROW` tariff, the management screen's «منتظر پرداخت»). So the
+connector will **not** implement this socket; `DIVAR` posting needs no WebSocket at all. If a future
+submit does get a captcha, the `validation_body` frame is where to look for it.
