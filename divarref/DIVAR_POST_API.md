@@ -685,11 +685,26 @@ a page at all — 521 bytes, one key:
     "request_data": {"request_data": {"post_token": "<…>", "cost_ids": [115725]}}}}}
 ```
 
-`cost_ids` is the price Divar already decided; the id came from the same form that step 3 priced. So
-**`POST /v8/promotion/post/<post_token>/start` is the verb that takes money and makes the ad live.** That is
-why this note was written before it was ever called: everything upstream in §13–§14 is draft-scoped and
-recoverable, this one is neither. The panel should treat it as its own confirmed action (echo `cost_ids`
-back the way `publish_ad` echoes `tariff_amount`), not as a side effect of publish.
+`cost_ids` is the price Divar already decided; the id came from the same form that step 3 priced.
+
+**Corrected 2026-12-28, after paying one: `/start` does not take money.** It creates an order and answers
+`{"order_id": "…", "source": "SOURCE_PROMOTION_PAGE"}`, and the ad stays in `منتظر پرداخت` until that order is
+settled. The full chain, verified against a real 59 000 T charge (wallet 100 000 → 41 000):
+
+| step | call | note |
+|---|---|---|
+| 1 | `POST /v8/promotion/get-promotion-page-action` | trigger `PROMOTION_PAGE_TRIGGER_TYPE_POST_MANAGEMENT_SUBMIT` (the button on the management page uses `_SUBMIT`; the plain `_POST_MANAGEMENT` trigger answers the same `START_PAYMENT`); returns `rest_request_path` + envelope |
+| 2 | `POST /v8/promotion/post/<post_token>/start` | body is the envelope verbatim: `{"@type": "…promotion.StartPostPromotionRequest", "request_data": {"post_token": "…", "cost_ids": [<int>]}}` → `order_id`. Calling it again mints **another** order; the old one is simply never paid |
+| 3 | `POST /v8/paymentcore/flow-v3/<order_id>` | body `{"order_id": "…", "bazaar_installed_on_device": false, "install_source": "", "last_update_source": ""}` → renders the methods, including «کیف پول بازارپی / موجودی کافی» |
+| 4 | `POST /v8/paymentcore/direct-pay` | **the charge.** `{"request_data": {"@type": "type.googleapis.com/paymentcore.InitiatePaymentRequestV2.Data", "order_id": "…", "method": "bazaar_pay", "invoice_type": 6}}` |
+| 5 | `GET /v8/paymentcore/bazaarpay/callback/<order_id>/` | closes it; after this the management page reads `منتشر شده` |
+
+So a connector can pay a Divar order headlessly — there is no bank redirect when the wallet already covers
+it, because `direct-pay` + `callback` are plain authenticated POST/GET. Nothing before step 4 is spendable.
+Treat 4 as its own confirmed action, echoing `cost_ids` the way `publish_ad` echoes `tariff_amount`.
+
+Once paid, the public link is **`https://divar.ir/v/<post_token>`** (not `/post/…`, which 404s) and the owner
+copy of it comes back as the `لینک آگهی` row on `GET /v8/post-management/web-page/<manage_token>`.
 
 Wallet, from the same pass: `POST /v8/wallet/wallet-and-payments` (free, no auth) renders the payment
 methods — `کیف پول` → «آسان پرداخت», marked `کیف‌پول پیش‌فرض من`, plus `پرداخت اعتباری` → «دیجی‌پی», and
