@@ -697,6 +697,34 @@ methods — `کیف پول` → «آسان پرداخت», marked `کیف‌پو
 cannot *fill* it: topping up means a bank gateway in a browser. `POST /v8/wallet/my-wallet` returns a
 ~98-byte empty page — the number is not there, so balance cannot be checked with that call.
 
+### The balance *is* readable — just not where the name suggests
+
+`POST /v8/wallet/my-wallet` is a dead end: 83 bytes, `state: EMPTY`, no number. **`POST
+/v8/wallet/my-wallet-foreigners`** (empty body, same auth) renders the wallet in 10.6 KB, and the balance is
+one row:
+
+```json
+{"widget_type": "SCORE_ROW", "data": {"title": "موجودی", "descriptive_score": "۰ تومان",
+ "score_color": "TEXT_SECONDARY", "icon": {"icon_name": "MONEY"}}}
+```
+
+Nothing in that render carries the amount as an integer — Divar sends it only as Persian prose — so any
+balance feature parses text. `DivarPostClient.wallet_toman()` does exactly that and returns `None` when no
+`موجودی` row exists, because a failed read and an empty wallet are different statements to an operator. The
+same page also answers the question the panel will get next: `افزایش موجودی` is an `OPEN_WEB_PAGE` action (a
+bank gateway, uncrawlable from a connector) and `افزایش موجودی با شناسهٔ واریز` says the credit lands after
+the first **پایا** cycle, «تا ۲۴ ساعت».
+
+### A tariff of 0 can mean "we did not find the price"
+
+The Baneh services ad reached the review page with no `STATEFUL_ROW` at all, `tariff()` returned 0, the
+confirm gate echoed that 0, and the order Divar created was **`منتظر پرداخت (۵۹٬۰۰۰ تومان)`** — visible on
+`GET /v8/post-management/page/<manage_token>` as `TITLE_ROW` title + description. City price lines are one
+presentation; a services ad in a small city is priced in free text. `tariff()` now sums the rows, and when
+the rows are silent falls back to the largest toman amount anywhere on the render, so 0 means the page said
+«رایگان» in words. `_money` also reads the number glued to the currency rather than the first digit on the
+line — «پک ۳ روزه — ۲۴۹٬۰۰۰ تومان» priced at 3 before.
+
 ### Two places the free reads run out
 
 1. **Small cities have no districts.** `GET /v8/places/cities/662/districts` (بانه, slug `baneh`) answers

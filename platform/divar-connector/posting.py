@@ -518,6 +518,33 @@ class DivarPostClient(DivarChatClient):
 
     # -- reads the wizard will not make for us --------------------------------
 
+    def wallet_toman(self) -> int | None:
+        """Wallet balance in toman, or None when the account shows no balance row at all.
+
+        Only the `-foreigners` variant carries a SCORE_ROW for this account; `my-wallet` returns an empty
+        page. The number exists in the render as prose («۵۹٬۰۰۰ تومان»), never as an integer field, and
+        None is what a missing row means — reporting that as 0 would tell an operator a wallet is empty
+        when the read simply did not work.
+        """
+        try:
+            r = self._request("POST", f"{API}/v8/wallet/my-wallet-foreigners", json={}, timeout=45)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("wallet read: %s", exc)
+            return None
+        if r.status_code >= 400:
+            log.warning("wallet read: http %s", r.status_code)
+            return None
+        for node in _widgets(r.json() or {}):
+            if node.get("widget_type") != "SCORE_ROW":
+                continue
+            data = node.get("data") or {}
+            if "موجودی" not in str(data.get("title") or ""):
+                continue
+            text = str(data.get("descriptive_score") or "")
+            return _money(text) if "تومان" in text or "ریال" in text else None
+        return None
+
+
     def city_districts(self, city_id: int) -> list[dict[str, Any]]:
         """Districts of a city: free read, cached, and never a draft.
 
