@@ -252,6 +252,21 @@ class Field:
 _FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٬", "0123456789,")
 
 
+def _texts(node: Any) -> list[str]:
+    """Every string on a render — the price of some categories is prose, not a row we can enumerate."""
+    out: list[str] = []
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, str):
+            out.append(cur)
+    return out
+
+
 def _money(text: Any) -> int:
     """Divar writes prices with Persian digits and thousands separators; free is the word «رایگان»."""
     t = str(text or "").translate(_FA_DIGITS).replace(",", "")
@@ -259,8 +274,9 @@ def _money(text: Any) -> int:
         return 0
     if "تومان" not in t and "ریال" not in t:
         return 0
-    found = re.search(r"\d+", t)
-    return int(found.group()) if found else 0
+    head = t.split("تومان")[0] if "تومان" in t else t.split("ریال")[0]
+    nums = re.findall(r"\d+", head)
+    return int(nums[-1]) if nums else 0
 
 
 def _as_float(raw: Any) -> float | None:
@@ -376,8 +392,12 @@ class Page:
     def tariff(self) -> tuple[int, str]:
         """What this page says publishing costs, in toman, plus the line that explains it.
 
-        The last page prices the ad as one `STATEFUL_ROW` per city («انتشار در شهر تهران — رایگان»), and
-        the number is a total, not a delta: adding a second city voids the free quota entirely.
+        The last page prices an ad two different ways and only one of them is a row we can enumerate.
+        City lines come as `STATEFUL_ROW` («انتشار در شهر تهران — رایگان») and their values sum, but a
+        services ad in a small city is priced in free text («منتظر پرداخت (۵۹٬۰۰۰ تومان)») with no row
+        at all. So: sum the rows, and when the rows say nothing, fall back to the largest amount written
+        anywhere on the page. Returning 0 for "no STATEFUL_ROW" is what let a 59 000 T order through a
+        confirm gate that echoes the price back — zero now means the page said free in words.
         """
         total = 0
         notes: list[str] = []
@@ -390,7 +410,15 @@ class Page:
             if title or value:
                 notes.append(f"{title} {value}".strip())
             total += _money(value)
-        return total, " · ".join(notes)[:300]
+        if total:
+            return total, " · ".join(notes)[:300]
+        prices = [(_money(t), t) for t in _texts(self.raw_page) if "تومان" in t]
+        if any(amount for amount, _ in prices):
+            # Over-reporting is the safe direction: a gate that confirms too big a number refuses the
+            # submit, while a gate that confirms zero spends money nobody saw.
+            amount, line = max(prices)
+            return amount, line[:300]
+        return 0, " · ".join(notes)[:300]
 
     def error_rows(self, values: dict[str, Any] | None = None) -> list[str]:
         """Complaints the page renders by itself, in Divar's wording («حداقل یک روش تماس را…»).
