@@ -535,3 +535,14 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+// stop() flushes the pending auth write, so a SIGTERM during a docker restart or an
+// upgrade must not drop up to maxWaitMs worth of Signal keys.
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    log.info({ sig, sessions: sessions.size }, "wa-connector shutting down");
+    const closing = [...sessions.values()].map((s) => s.stop());
+    void Promise.allSettled(closing).then(() => process.exit(0));
+    setTimeout(() => process.exit(0), 8000).unref();
+  });
+}

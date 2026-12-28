@@ -196,6 +196,21 @@ def put_auth(
     if not row:
         row = WaAuthState(account_id=account_id)
         db.add(row)
+    else:
+        # The auth blob is one whole value: rewriting identical bytes churns the toast table.
+        try:
+            unchanged = (
+                decrypt_text(row.creds_enc or "", strict=True) == (body.creds_json or "")
+                and decrypt_text(row.keys_enc or "", strict=True) == (body.keys_json or "")
+            )
+        except ValueError:
+            unchanged = False
+        if unchanged:
+            return WaAuthStateOut(
+                account_id=account_id,
+                creds_json=body.creds_json or "",
+                keys_json=body.keys_json or "",
+            )
     row.creds_enc = encrypt_text(body.creds_json or "")
     row.keys_enc = encrypt_text(body.keys_json or "")
     row.updated_at = datetime.utcnow()
