@@ -604,6 +604,22 @@ def _ensure_db_columns() -> None:
                         "ON knowledge_docs (persona_id)"
                     )
                 )
+    if "ai_personas" in tables:
+        cols = {c["name"] for c in insp.get_columns("ai_personas")}
+        with engine.begin() as conn:
+            for name, ddl in (
+                ("auto_send_mode", "VARCHAR(8) DEFAULT ''"),
+                ("business_hours_mode", "VARCHAR(8) DEFAULT ''"),
+                ("hours_start", "VARCHAR(8) DEFAULT ''"),
+                ("hours_end", "VARCHAR(8) DEFAULT ''"),
+                ("min_confidence_override", "FLOAT DEFAULT -1"),
+                # Text, not JSON: an empty stage list already means "answer nothing" at the gate,
+                # so '' (inherit) and '[]' (nothing allowed) have to stay distinguishable.
+                ("allowed_stages_json", "TEXT DEFAULT ''"),
+                ("fallback_message", "TEXT DEFAULT ''"),
+            ):
+                if name not in cols:
+                    conn.execute(text(f"ALTER TABLE ai_personas ADD COLUMN {ine}{name} {ddl}"))
     if "divar_ads" in tables:
         cols = {c["name"] for c in insp.get_columns("divar_ads")}
         with engine.begin() as conn:

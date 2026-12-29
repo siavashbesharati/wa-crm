@@ -970,10 +970,11 @@ class AiPolicy(Base):
 
 
 class AiPersona(Base):
-    """A sub-business voice. ai_policies stays org-unique and keeps every autonomy gate.
+    """A workspace: one sub-business inside the organization, shown to the customer as «فضای کاری».
 
-    This table carries only what differs between two numbers of the same organization: the
-    instructions it answers with, and — through knowledge_docs.persona_id — which pages it may quote.
+    ai_policies stays org-unique and keeps every autonomy gate, so what differs between two numbers
+    of one organization lives here: the instructions it answers with, which pages it may quote
+    (through knowledge_docs.persona_id), and how cautiously it may send on its own.
     """
 
     __tablename__ = "ai_personas"
@@ -983,6 +984,15 @@ class AiPersona(Base):
     name: Mapped[str] = mapped_column(String(120), default="")
     # Empty = inherit the organization's role text, and scope the knowledge only.
     agent_role: Mapped[str] = mapped_column(Text, default="")
+    # '' and -1 mean "like the organization", never "no" — an untouched workspace must behave
+    # exactly as it did before these columns existed. Only effective_policy reads them.
+    auto_send_mode: Mapped[str] = mapped_column(String(8), default="")
+    business_hours_mode: Mapped[str] = mapped_column(String(8), default="")
+    hours_start: Mapped[str] = mapped_column(String(8), default="")
+    hours_end: Mapped[str] = mapped_column(String(8), default="")
+    min_confidence_override: Mapped[float] = mapped_column(Float, default=-1.0)
+    allowed_stages_json: Mapped[str] = mapped_column(Text, default="")
+    fallback_message: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
