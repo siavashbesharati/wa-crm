@@ -36,6 +36,7 @@ class SessionHandle:
         self._known_conversations: set[str] = set()
         self._lock = threading.Lock()
         self._started_at: datetime | None = None
+        self._no_cookie_logged = 0.0
 
     def stop(self) -> None:
         self._stop.set()
@@ -46,7 +47,10 @@ class SessionHandle:
         auth = api.get_auth(self.account_id)
         blob = parse_auth_blob(auth.get("cookies_json") or "")
         if not blob:
-            log.warning("[%s] no cookies — waiting for OTP pair", self.account_id)
+            # ensure_session retries every 8s while a paired row has no cookies; say it once.
+            if time.monotonic() - self._no_cookie_logged > 600:
+                self._no_cookie_logged = time.monotonic()
+                log.warning("[%s] no cookies — waiting for OTP pair", self.account_id)
             return
         try:
             cursors = json.loads(auth.get("cursors_json") or "{}")
@@ -88,7 +92,8 @@ class SessionHandle:
             self.connected = False
             return
 
-        unread = set(self.client.unread_conversation_ids())
+        unread = self.client.unread_conversation_ids()
+        unread = set(unread) if unread is not None else None
         now = datetime.now(timezone.utc)
         dirty = False
 
@@ -98,11 +103,10 @@ class SessionHandle:
             conv_id = str(conv.get("id") or "").strip()
             if not conv_id:
                 continue
-            preview = conv.get("preview") or {}
             is_new = conv_id not in self._cursors
             should_fetch = (
-                conv_id in unread
-                or (not preview.get("from_me", True))
+                unread is None
+                or conv_id in unread
                 or is_new
                 or conv_id not in self._known_conversations
             )
@@ -111,7 +115,7 @@ class SessionHandle:
                 continue
 
             try:
-                messages = self.client.get_messages(conv_id, limit=40)
+                messages = self.client.get_messages(conv_id, limit=100)
             except Exception as exc:  # noqa: BLE001
                 log.debug("[%s] get_messages %s failed: %s", self.account_id, conv_id, exc)
                 continue
@@ -146,6 +150,7 @@ class SessionHandle:
                 )
                 if not payload:
                     continue
+                placeholder = bool(payload.pop("_placeholder", False))
                 sent_at = _parse_sent_at(msg.get("sent_at"))
                 if sent_at is None:
                     payload["suppress_auto_reply"] = is_new
@@ -159,6 +164,9 @@ class SessionHandle:
                         self._started_at is not None
                         and sent_at_utc <= self._started_at
                     )
+                if placeholder:
+                    # nothing to answer yet — an operator opens Divar and reads what was sent
+                    payload["suppress_auto_reply"] = True
                 try:
                     api.ingest(self.account_id, payload)
                 except Exception as exc:  # noqa: BLE001

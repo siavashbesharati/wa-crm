@@ -13,6 +13,9 @@ import requests
 
 log = logging.getLogger("divar-connector.chat")
 
+# shapes seen since start, so a busy thread logs one line and not one per message
+_non_text_shapes: set[str] = set()
+
 API = "https://api.divar.ir"
 _UA = (
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
@@ -81,11 +84,16 @@ class DivarChatClient:
         r.raise_for_status()
         return list((r.json() or {}).get("conversations") or [])
 
-    def unread_conversation_ids(self) -> list[str]:
+    def unread_conversation_ids(self) -> list[str] | None:
+        """Conversation ids Divar still counts as unread, or None when unknown.
+
+        None must not be read as "nothing unread" — the caller falls back to scanning
+        every chat, because nothing else in the payload says who wrote last.
+        """
         try:
             r = self._request("POST", f"{API}/chat/api/unread-conversation-ids", json={})
             if r.status_code >= 400:
-                return []
+                return None
             data = r.json() or {}
             for key in ("conversation_ids", "ids", "unread_conversation_ids"):
                 if isinstance(data.get(key), list):
@@ -94,9 +102,9 @@ class DivarChatClient:
                 return [str(x) for x in data]
         except Exception as exc:  # noqa: BLE001
             log.debug("unread-conversation-ids failed: %s", exc)
-        return []
+        return None
 
-    def get_messages(self, conversation_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def get_messages(self, conversation_id: str, limit: int = 100) -> list[dict[str, Any]]:
         r = self._request(
             "POST",
             f"{API}/chat/api/get-conversation-messages",
@@ -151,8 +159,6 @@ def map_message(
     text_content = message.get("text_content") or {}
     text = (text_content.get("text") if isinstance(text_content, dict) else "") or ""
     text = str(text).strip()
-    if not text:
-        return None
 
     conv_id = str(
         message.get("conversation_id") or conversation.get("id") or ""
@@ -172,7 +178,7 @@ def map_message(
         post_token = str(action.get("token") or "").strip()
 
     from_me = bool(message.get("from_me"))
-    return {
+    payload = {
         "account_id": account_id,
         "chat_name": peer_name[:200],
         "body": text,
@@ -189,3 +195,15 @@ def map_message(
         "media_url": "",
         "trace_id": "",
     }
+    if not text:
+        # Divar never documented attachments, so keep the row instead of losing it, and record
+        # the key names once: the next real photo tells us the shape to map.
+        shape = ",".join(
+            sorted(k for k, v in message.items() if v not in (None, "", {}, []) and k != "text_content")
+        ) or "empty"
+        if len(_non_text_shapes) < 40 and shape not in _non_text_shapes:
+            _non_text_shapes.add(shape)
+            log.info("non-text divar message keys=%s", shape)
+        payload["body"] = "[پیام بدون متن در دیوار]"
+        payload["_placeholder"] = True
+    return payload
