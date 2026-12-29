@@ -17,12 +17,26 @@ _PHONE_CHUNK = re.compile(r"[\d۰-۹٠-٩][\d۰-۹٠-٩\s\-.]{8,22}[\d۰-۹٠-٩
 # A courtesy or a question is never somebody's name; without this the regex path is glad to
 # rename a lead to «ممنونم».
 _NOT_A_NAME = frozenset(
-    "سلام درود بخیر صبح شب ممنون ممنونم مرسی تشکر متشکرم بله نه آره چشم خوب خوبه باشه حله اوکی "
-    "لطفا لطفاً میشه میشود قیمت هزینه چنده چقدر کجا کی چرا چطور کِی وقت نوبت نوبته تلفن شماره "
-    "آدرس اسم نام پیام پیامک تماس واری کارت فاکتور تخفیف تضمین حتما الان بعدا چی چه چیسه کدوم "
-    "کدام چند چندتا چن ok hi hello yes no "
-    "thanks price".split()
+    # courtesies and acknowledgements
+    "سلام درود بخیر صبح شب ممنون ممنونم مرسی تشکر متشکرم بله نه آره چشم حتما باشه حله اوکی خوب "
+    "خوبه لطفا لطفاً متشکرم قربون فدات ok hi hello yes no thanks price "
+    # questions, and the talk about names that comes with them
+    "چی چیه چیست چیسه چه کدوم کدام کِی کی کجا کیه چرا چطور چنده چند چندتا چن چندین آیا "
+    "اسمان نامگذاری "
+    # the shape of a booking conversation, not a person
+    "قیمت هزینه وقت نوبت نوبته تلفن شماره آدرس اسم نام پیام پیامک تماس واری کارت فاکتور تخفیف "
+    "تضمین جنس خانم آقا آگهی "
+    # pronouns, postpositions, conjunctions — none of them ever a name on its own
+    "من تو شما خودمون خودتون این اون آن و با به از که را در برای هم فقط خیلی دیگه دیگر یه "
+    # verbs
+    "هست هستم هستیم هستید بود بودم شد میشه میشود میشن میام میای میرم میری میتونم "
+    "میشم دارم داری دارد دارید داشتم بفرما بفرمایید بده بگیر کمک کن"
+    # days and times
+    "الان حالا امروز فردا فردا هفته ساعت روز".split()
 )
+# «اسمت چیه» mentions a name, it is not one. Only the bare word and its possessive endings — a real
+# name like «اسماعیل» must survive this.
+_NAME_TALK_RE = re.compile(r"^(?:اسم|نام)(?:م|ت|ش|مون|تون|شون|ی|تان|شان)?$", re.I)
 _HANDLE_RE = re.compile(r"\.(?:ir|com|net|org|info|shop|site|store|online)\b", re.I)
 _EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
 _BRAND_WORDS = (
@@ -101,7 +115,11 @@ def looks_like_stated_name(text: str) -> bool:
         return False
     if any(ch in raw for ch in "./@"):  # a caption, a url, a file name
         return False
-    return not any(w.strip(".,!?،!:") in _NOT_A_NAME for w in words)
+    for w in words:
+        token = w.strip(".,!?،!:")
+        if token in _NOT_A_NAME or _NAME_TALK_RE.match(token):
+            return False
+    return True
 
 
 def extends_current_name(current: str, name: str) -> bool:
@@ -217,15 +235,29 @@ def apply_contact_fields_to_lead(
         replace = looks_like_stated_name(name)
     else:
         # On WhatsApp or Bale the current name is what the customer chose for their own profile, so it
-        # gives way only to a shop handle or an unreadable id, or to a fuller spelling of itself.
+        # gives way only to a shop handle or an unreadable id, to a fuller spelling of itself, or to
+        # the customer's own later answer replacing the name this module wrote earlier.
+        wrote = (getattr(lead, "ai_meta", None) or {}).get("captured_name") if isinstance(
+            getattr(lead, "ai_meta", None), dict
+        ) else ""
+        ours = bool((wrote or "").strip()) and current.casefold() == str(wrote).strip().casefold()
         stale = looks_like_business_handle(current) or not looks_like_person_name(current)
-        replace = (stale and looks_like_stated_name(name)) or extends_current_name(current, name)
+        replace = (
+            ((stale or ours) and looks_like_stated_name(name))
+            or extends_current_name(current, name)
+        )
     if replace and name != current:
         lead.name = name[:200]
         parts = name.split(maxsplit=1)
         lead.first_name = parts[0][:80]
         lead.last_name = parts[1][:80] if len(parts) > 1 else ""
         applied["name"] = name
+        # JSON needs the object replaced, not edited, and the key is what tells a name we captured
+        # from the profile name that must be left alone.
+        meta = dict(lead.ai_meta) if isinstance(lead.ai_meta, dict) else {}
+        if meta.get("captured_name") != name:
+            meta["captured_name"] = name
+            lead.ai_meta = meta
 
     if applied:
         lead.updated_at = datetime.utcnow()
