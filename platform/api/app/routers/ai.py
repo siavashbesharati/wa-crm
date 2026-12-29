@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
@@ -26,6 +28,7 @@ from app.schemas import (
     KnowledgeSyncIn,
     OrgAiCredentialIn,
     PersonaIn,
+    WorkspaceRulesIn,
     SuggestIn,
     SuggestOut,
     PirProfileIn,
@@ -44,7 +47,7 @@ from app.services.ai_reply import (
     playground_reply,
     retrieve_knowledge,
 )
-from app.services.persona import persona_id_for_org
+from app.services.persona import effective_policy, persona_id_for_org, workspace_stages
 from app.services.wa_crypto import decrypt_text, encrypt_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
@@ -581,6 +584,90 @@ def put_policy(
     }
 
 
+_RULE_MODES = {"", "on", "off"}
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _fa(value) -> str:
+    """Persian digits — every number this panel's copy shows is written with them."""
+    return str(value).translate(_FA_DIGITS)
+
+
+def _org_persona(db: Session, org_id: str, persona_id: str) -> AiPersona:
+    """One workspace of this organization, or a 404. Never another tenant's row."""
+    persona = (
+        db.query(AiPersona)
+        .filter(AiPersona.id == persona_id, AiPersona.org_id == org_id)
+        .first()
+    )
+    if not persona:
+        raise HTTPException(status_code=404, detail="فضای کاری یافت نشد")
+    return persona
+
+
+def _hhmm_to_minutes(value: str) -> int | None:
+    """Same acceptance as policy_gates._parse_hhmm, so a time that saves is a time that works."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    parts = raw.split(":")
+    try:
+        hour = int(parts[0])
+        minute = int(parts[1]) if len(parts) > 1 else 0
+    except (TypeError, ValueError, IndexError):
+        return None
+    if 0 <= hour <= 23 and 0 <= minute <= 59:
+        return hour * 60 + minute
+    return None
+
+
+def _rules_out(persona: AiPersona) -> dict:
+    """The raw columns, so the form's prefill can show "follow the organization" as its own state."""
+    stages = workspace_stages(persona)
+    return {
+        "auto_send_mode": (getattr(persona, "auto_send_mode", "") or ""),
+        "business_hours_mode": (getattr(persona, "business_hours_mode", "") or ""),
+        "hours_start": (getattr(persona, "hours_start", "") or ""),
+        "hours_end": (getattr(persona, "hours_end", "") or ""),
+        "min_confidence_override": float(getattr(persona, "min_confidence_override", -1) or -1),
+        "allowed_stages": stages or [],
+        "stages_follow_org": stages is None,
+        "fallback_message": (getattr(persona, "fallback_message", "") or ""),
+    }
+
+
+def _effective_block(db: Session, org, persona: AiPersona | None) -> dict:
+    """What the next inbound message of an attached number will actually be gated by.
+
+    Computed by effective_policy — the same call the worker makes — so the panel states the result
+    rather than re-deriving it from the form. The two cap flags are why "روشن" on a workspace can
+    still mean silent: the organization or the plan holds the final switch.
+    """
+    from app.plans import plan_limits
+
+    policy = _get_or_create_policy(db, org.id)
+    gate = effective_policy(policy, persona)
+    limits = plan_limits(org.plan, db=db)
+    return {
+        "auto_send_enabled": bool(gate.auto_send_enabled),
+        "business_hours_only": bool(gate.business_hours_only),
+        "hours_start": gate.hours_start or "",
+        "hours_end": gate.hours_end or "",
+        "min_confidence": float(gate.min_confidence or 0.45),
+        "allowed_stages": list(gate.allowed_stages or []),
+        "fallback_message": gate.fallback_message or "",
+        "auto_apply_stage": bool(gate.auto_apply_stage),
+        "auto_send_capped_by_org": not bool(policy.auto_send_enabled),
+        "auto_send_capped_by_plan": not bool(limits.get("ai_auto_send", False)),
+        "org_min_confidence": float(policy.min_confidence or 0.45),
+        "org_allowed_stages": list(policy.allowed_stages or []),
+        "org_hours_start": policy.hours_start or "",
+        "org_hours_end": policy.hours_end or "",
+        "org_hours_only": bool(policy.business_hours_only),
+        "org_fallback_message": policy.fallback_message or "",
+    }
+
+
 @router.get("/personas")
 def list_personas(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     """Every persona of this organization, with what hangs off it: numbers and knowledge pages."""
@@ -635,7 +722,7 @@ def create_persona(
     """Creating one is free and attaches nothing: numbers are pointed at it afterwards."""
     name = (body.name or "").strip()
     if not name:
-        raise HTTPException(status_code=400, detail="نام شخصیت لازم است")
+        raise HTTPException(status_code=400, detail="نام فضای کاری لازم است")
     if len(name) > 120:
         raise HTTPException(status_code=400, detail="نام کوتاه‌تر باشد (حداکثر ۱۲۰ نویسه)")
     persona = AiPersona(
@@ -667,7 +754,7 @@ def update_persona(
         .first()
     )
     if not persona:
-        raise HTTPException(status_code=404, detail="شخصیت یافت نشد")
+        raise HTTPException(status_code=404, detail="فضای کاری یافت نشد")
     name = (body.name or "").strip()
     if name:
         if len(name) > 120:
@@ -680,22 +767,204 @@ def update_persona(
     return {"ok": True, "id": persona.id, "name": persona.name}
 
 
-@router.delete("/personas/{persona_id}")
-def delete_persona(
+@router.get("/personas/{persona_id}")
+def get_persona(
     persona_id: str,
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """One workspace with everything hanging off it: rules, numbers, pages — one round trip.
+
+    The detail page is read on every visit from /workspaces?id=, so it carries the organization's
+    side of each rule too (the org_* keys inside "effective"). Fetching /policy as well would make
+    the panel stitch two sources into one sentence about what a number will do.
+    """
+    from app.models import ChannelAccount, ChannelType
+
+    persona = _org_persona(db, auth.org.id, persona_id)
+    accounts = (
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.persona_id == persona.id)
+        .order_by(ChannelAccount.created_at.asc())
+        .all()
+    )
+    docs = (
+        db.query(KnowledgeDoc)
+        .filter(KnowledgeDoc.org_id == auth.org.id, KnowledgeDoc.persona_id == persona.id)
+        .order_by(KnowledgeDoc.created_at.desc())
+        .all()
+    )
+    return {
+        "id": persona.id,
+        "name": persona.name,
+        "agent_role": persona.agent_role or "",
+        "rules": _rules_out(persona),
+        "effective": _effective_block(db, auth.org, persona),
+        "accounts": [
+            {
+                "id": a.id,
+                "label": a.label or "",
+                "channel": a.channel.value if isinstance(a.channel, ChannelType) else str(a.channel),
+                "external_id": a.external_id or "",
+            }
+            for a in accounts
+        ],
+        "docs": [{"id": d.id, "title": d.title or ""} for d in docs],
+        "account_count": len(accounts),
+        "doc_count": len(docs),
+    }
+
+
+@router.patch("/personas/{persona_id}/rules")
+def patch_persona_rules(
+    persona_id: str,
+    body: WorkspaceRulesIn,
     auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
     db: Session = Depends(get_db),
 ):
-    """Detach and forget. Private pages become shared again instead of being deleted with the persona."""
+    """Record a workspace's rules. Narrowing only — and a value that would widen is refused, not dropped.
+
+    Rejected on write rather than clamped silently, because a customer who asked one line to answer
+    around the clock and got the organization's inherited hours would believe the number was live.
+    effective_policy still narrows anything edited straight in SQL; this only keeps the panel honest.
+    """
+    persona = _org_persona(db, auth.org.id, persona_id)
+    policy = _get_or_create_policy(db, auth.org.id)
+
+    for field, detail in (
+        ("auto_send_mode", "حالت پاسخ خودکار نامعتبر است"),
+        ("business_hours_mode", "حالت ساعت کاری نامعتبر است"),
+    ):
+        given = getattr(body, field, None)
+        if given is None:
+            continue
+        mode = (given or "").strip().lower()
+        if mode not in _RULE_MODES:
+            raise HTTPException(status_code=400, detail=detail)
+        setattr(persona, field, mode)
+
+    for field in ("hours_start", "hours_end"):
+        given = getattr(body, field, None)
+        if given is None:
+            continue
+        minutes = _hhmm_to_minutes(given)
+        if (given or "").strip() and minutes is None:
+            raise HTTPException(status_code=400, detail="ساعت را به شکل ۰۹:۳۰ بنویسید")
+        setattr(persona, field, f"{minutes // 60:02d}:{minutes % 60:02d}" if minutes is not None else "")
+
+    # Only the case effective_policy would use the window in is checked: the workspace restricting
+    # while the organization also restricts. Overnight windows wrap, so two of them cannot be
+    # ordered — those pass, and the workspace simply cannot be looser than the org at send time.
+    if persona.business_hours_mode == "on" and policy.business_hours_only:
+        ws_start = _hhmm_to_minutes(persona.hours_start)
+        ws_end = _hhmm_to_minutes(persona.hours_end)
+        org_start = _hhmm_to_minutes(policy.hours_start)
+        org_end = _hhmm_to_minutes(policy.hours_end)
+        if None not in (ws_start, ws_end, org_start, org_end):
+            wraps = ws_start > ws_end or org_start > org_end
+            if not wraps and (ws_start < org_start or ws_end > org_end):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "ساعت کاری این فضای کاری باید داخل بازۀ سازمان "
+                        f"({_fa(policy.hours_start)} تا {_fa(policy.hours_end)}) بماند"
+                    ),
+                )
+
+    if body.min_confidence_override is not None:
+        try:
+            wanted = float(body.min_confidence_override)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="حداقل اطمینان باید عدد باشد") from None
+        if wanted < 0:
+            persona.min_confidence_override = -1.0
+        else:
+            org_min = float(policy.min_confidence or 0.45)
+            if wanted > 1:
+                raise HTTPException(
+                    status_code=400, detail="حداقل اطمینان باید عددی بین ۰ و ۱ باشد"
+                ) from None
+            if wanted < org_min:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "یک فضای کاری فقط می‌تواند محتاط‌تر از سازمان باشد؛ "
+                        f"حداقل اطمینان سازمان {_fa(org_min)} است"
+                    ),
+                ) from None
+            persona.min_confidence_override = wanted
+
+    if body.allowed_stages is not None:
+        picked = [str(s).strip() for s in (body.allowed_stages or []) if str(s).strip()]
+        org_stages = list(policy.allowed_stages or [])
+        if not picked:
+            persona.allowed_stages_json = ""
+        else:
+            unknown = [s for s in picked if s not in org_stages]
+            if unknown:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "این مرحله‌ها را سازمان برای پاسخ خودکار باز نکرده است: "
+                        + "، ".join(unknown[:5])
+                    ),
+                )
+            # Stored in the organization's order so the panel's checklist stays stable.
+            persona.allowed_stages_json = json.dumps(
+                [s for s in org_stages if s in picked], ensure_ascii=False
+            )
+
+    if body.fallback_message is not None:
+        persona.fallback_message = (body.fallback_message or "").strip()[:4000]
+
+    db.add(persona)
+    db.commit()
+    return {
+        "ok": True,
+        "id": persona.id,
+        "rules": _rules_out(persona),
+        "effective": _effective_block(db, auth.org, persona),
+    }
+
+
+@router.delete("/personas/{persona_id}")
+def delete_persona(
+    persona_id: str,
+    force: bool = False,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Detach and forget — but ask first while a workspace still owns anything.
+
+    A deleted workspace's private pages fall back to persona_id "" and retrieve_knowledge keeps
+    chunks owned by "", so every number of the organization could quote them — a clinic's prices and
+    protocols on plant-shop lines. The safe route is one click away (move the pages in /knowledge),
+    so deletion is blocked until then and ?force=1 is the caller saying "yes, share them".
+    """
     from app.models import ChannelAccount
 
-    persona = (
-        db.query(AiPersona)
-        .filter(AiPersona.id == persona_id, AiPersona.org_id == auth.org.id)
-        .first()
+    persona = _org_persona(db, auth.org.id, persona_id)
+    accounts = int(
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.persona_id == persona.id)
+        .count()
     )
-    if not persona:
-        raise HTTPException(status_code=404, detail="شخصیت یافت نشد")
+    docs = (
+        db.query(KnowledgeDoc)
+        .filter(KnowledgeDoc.org_id == auth.org.id, KnowledgeDoc.persona_id == persona.id)
+        .all()
+    )
+    if (accounts or docs) and not force:
+        titles = "، ".join((d.title or "")[:40] for d in docs[:3])
+        extra = f" ({titles})" if titles else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"این فضای کاری هنوز {_fa(accounts)} شماره و {_fa(len(docs))} صفحۀ دانش دارد{extra}. "
+                "اول شماره‌ها را جدا کنید و صفحه‌ها را به جای دیگری منتقل کنید؛ "
+                "با حذف اجباری، صفحه‌های خصوصی دوباره برای همه باز می‌شوند."
+            ),
+        )
     detached = (
         db.query(ChannelAccount)
         .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.persona_id == persona.id)

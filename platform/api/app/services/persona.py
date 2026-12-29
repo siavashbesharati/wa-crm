@@ -72,7 +72,7 @@ class WorkspaceGate:
     auto_apply_stage: bool
 
 
-def _workspace_stages(persona: AiPersona) -> list[str] | None:
+def workspace_stages(persona: AiPersona) -> list[str] | None:
     """The stage list this workspace asks for, or None when it asks for the organization's.
 
     '' means inherit. A broken value also means inherit: falling back to "no stage" would silence
@@ -107,7 +107,7 @@ def effective_policy(org_policy: AiPolicy | None, persona: AiPersona | None) -> 
     }
     ws_start = (getattr(persona, "hours_start", "") or "").strip()
     ws_end = (getattr(persona, "hours_end", "") or "").strip()
-    ws_stages = _workspace_stages(persona)
+    ws_stages = workspace_stages(persona)
     ws_fallback = (getattr(persona, "fallback_message", "") or "").strip()
     try:
         ws_min = float(getattr(persona, "min_confidence_override", -1) or -1)
@@ -155,7 +155,7 @@ def persona_id_for_org(db: Session, org_id: str, persona_id: str | None) -> str 
     """Validate an attachment. None = leave unchanged, "" = detach, an id = attach.
 
     Another organization's id is a 404 and never a silent no-op: an owner who believes a number is
-    covered by a persona while it is not would keep answering for the wrong business.
+    covered by a workspace while it is not would keep answering for the wrong business.
     """
     if persona_id is None:
         return None
@@ -164,5 +164,5 @@ def persona_id_for_org(db: Session, org_id: str, persona_id: str | None) -> str 
         return ""
     row = db.get(AiPersona, pid)
     if row is None or row.org_id != org_id:
-        raise HTTPException(status_code=404, detail="شخصیت یافت نشد")
+        raise HTTPException(status_code=404, detail="فضای کاری یافت نشد")
     return pid

@@ -131,6 +131,30 @@ class PersonaIn(BaseModel):
     agent_role: str | None = None
 
 
+class WorkspaceRulesIn(BaseModel):
+    """One workspace's say in how its numbers answer. Every field is optional.
+
+    None = leave alone, "" (or -1) = follow the organization again. An empty allowed_stages list
+    also means "follow the organization" — the panel never offers "answer nothing", which is what a
+    stored [] means at the gate, so it can only be set through SQL.
+    """
+
+    auto_send_mode: str | None = None
+    business_hours_mode: str | None = None
+    hours_start: str | None = None
+    hours_end: str | None = None
+    min_confidence_override: float | None = None
+    allowed_stages: list[str] | None = None
+    fallback_message: str | None = None
+
+
+class WorkspaceMoveIn(BaseModel):
+    """Point these numbers at a workspace. "" sends them back to the organization's own voice."""
+
+    account_ids: list[str] = Field(default_factory=list)
+    persona_id: str = ""
+
+
 class ChannelAccountOut(BaseModel):
     id: str
     channel: str

@@ -29,6 +29,7 @@ from app.schemas import (
     ChannelAccountOut,
     ChannelLabelIn,
     HeartbeatIn,
+    WorkspaceMoveIn,
 )
 from app.services.persona import persona_id_for_org
 from app.services.phone import normalize_phone_for_storage
@@ -239,6 +240,49 @@ def rename_account(
     db.commit()
     db.refresh(acc)
     return _account_out(acc)
+
+
+@router.post("/accounts/workspace")
+def move_accounts_to_workspace(
+    body: WorkspaceMoveIn,
+    auth: AuthContext = Depends(require_roles(MemberRole.owner, MemberRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Attach these numbers to a workspace — with persona_id "" , detach them from any.
+
+    One route for single and bulk because a workspace's number list is edited both ways, and because
+    PATCH /accounts/{id} cannot serve it: that route also renames and rejects an empty label, and both
+    the panel and the desktop call it. Only persona_id is written here; sessions and hosting are
+    untouched, so a move never drops a connected number. The id set is filtered by this organization
+    before anything is written, so a guessed foreign id comes back as not_found instead of re-attaching.
+    """
+    ids = []
+    for raw in body.account_ids or []:
+        acc_id = str(raw or "").strip()
+        if acc_id and acc_id not in ids:
+            ids.append(acc_id)
+    if not ids:
+        raise HTTPException(status_code=400, detail="شماره‌ای انتخاب نشده است")
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="حداکثر ۲۰۰ شماره در هر درخواست")
+    # Validated once for the whole set; an id from another organization is persona_id_for_org's 404.
+    wanted = persona_id_for_org(db, auth.org.id, body.persona_id) or ""
+    rows = (
+        db.query(ChannelAccount)
+        .filter(ChannelAccount.org_id == auth.org.id, ChannelAccount.id.in_(ids))
+        .all()
+    )
+    for acc in rows:
+        acc.persona_id = wanted
+        db.add(acc)
+    db.commit()
+    moved = {r.id for r in rows}
+    return {
+        "ok": True,
+        "moved": len(moved),
+        "persona_id": wanted,
+        "not_found": [i for i in ids if i not in moved],
+    }
 
 
 @router.post("/heartbeat")
