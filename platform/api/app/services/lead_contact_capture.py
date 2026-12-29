@@ -24,6 +24,7 @@ _NOT_A_NAME = frozenset(
     "thanks price".split()
 )
 _HANDLE_RE = re.compile(r"\.(?:ir|com|net|org|info|shop|site|store|online)\b", re.I)
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
 _BRAND_WORDS = (
     "شرکت",
     "گروه",
@@ -92,7 +93,11 @@ def looks_like_stated_name(text: str) -> bool:
     """
     raw = (text or "").strip()
     words = raw.split()
-    if not 1 <= len(words) <= 5 or "?" in raw or "؟" in raw:
+    if not 1 <= len(words) <= 4 or "?" in raw or "؟" in raw:
+        return False
+    if _EMOJI_RE.search(raw):
+        return False
+    if any(ch in raw for ch in "./@"):  # a caption, a url, a file name
         return False
     return not any(w.strip(".,!?،!:") in _NOT_A_NAME for w in words)
 
