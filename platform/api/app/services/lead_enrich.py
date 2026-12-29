@@ -627,6 +627,9 @@ def apply_enrichment_to_lead(
         contact_name=str(enrichment.get("contact_name") or "").strip() or None,
         contact_phone=str(enrichment.get("contact_phone") or "").strip() or None,
         force_name_on_divar=True,
+        # The model has read the conversation, so a name it returns is a name the customer stated —
+        # unlike a lone line of chat, which the regex path cannot tell from «گرونه».
+        stated_explicitly=True,
     )
     if contact_applied.get("phone"):
         from app.services.lead_identity import merge_if_phone_collision

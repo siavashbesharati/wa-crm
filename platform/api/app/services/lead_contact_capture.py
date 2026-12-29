@@ -102,14 +102,17 @@ def looks_like_business_handle(text: str) -> bool:
     )
 
 
-def looks_like_stated_name(text: str) -> bool:
-    """The shape of an answer to «اسم شما چیست»: one to four bare words, no courtesy, no question.
+def looks_like_stated_name(text: str, *, allow_single: bool = False) -> bool:
+    """The shape of an answer to «اسم شما چیست»: bare words, no courtesy, no question.
 
-    looks_like_person_name only rules out phone numbers, urls and digit runs; it lets «ممنونم» through.
+    looks_like_person_name only rules out phone numbers, urls and digit runs, so it lets «ممنونم»
+    through. One word on its own is not evidence of a name either — «گرونه», «عالی», «الو» are one word
+    too — so it counts only when something vouched for it: the customer wrote «اسم من … هست», or the
+    model that has read the conversation picked it out.
     """
     raw = (text or "").strip()
     words = raw.split()
-    if not 1 <= len(words) <= 4 or "?" in raw or "؟" in raw:
+    if not (1 if allow_single else 2) <= len(words) <= 4 or "?" in raw or "؟" in raw:
         return False
     if _EMOJI_RE.search(raw):
         return False
@@ -162,21 +165,30 @@ def extract_phones_from_text(text: str) -> list[str]:
     return found
 
 
-def extract_contact_name_from_text(text: str) -> str | None:
+def _extract_contact_name(text: str) -> tuple[str | None, bool]:
+    """(candidate, explicit) — explicit when the message introduced the name itself.
+
+    The single-line rule is a guess: any one-line message passes it. A pattern hit is not — the
+    customer wrote «اسم من … هست», «نامم …», «اسم: …».
+    """
     raw = (text or "").strip()
     if not raw:
-        return None
+        return None, False
     for pat in _NAME_PATTERNS:
         m = pat.search(raw)
         if not m:
             continue
         cand = _clean_name_candidate(m.group(1).split("\n")[0])
         if looks_like_person_name(cand):
-            return cand[:80]
+            return cand[:80], True
     lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
     if len(lines) == 1 and not extract_phones_from_text(lines[0]) and looks_like_person_name(lines[0]):
-        return lines[0][:80]
-    return None
+        return lines[0][:80], False
+    return None, False
+
+
+def extract_contact_name_from_text(text: str) -> str | None:
+    return _extract_contact_name(text)[0]
 
 
 def divar_lead_name_should_be_replaced(lead: Lead) -> bool:
@@ -205,8 +217,13 @@ def apply_contact_fields_to_lead(
     contact_name: str | None = None,
     contact_phone: str | None = None,
     force_name_on_divar: bool = False,
+    stated_explicitly: bool = False,
 ) -> dict[str, str]:
-    """Mutate lead in place; return keys actually applied."""
+    """Mutate lead in place; return keys actually applied.
+
+    `stated_explicitly` says the name was introduced in the message, or drawn out of the conversation
+    by the enrichment model, rather than guessed from a lone line of chat.
+    """
     applied: dict[str, str] = {}
     phone = try_normalize_ir_mobile((contact_phone or "").strip()) if contact_phone else None
     if not phone and contact_phone:
@@ -221,29 +238,31 @@ def apply_contact_fields_to_lead(
 
     slug = resolve_lead_channel_slug(lead)
     current = (lead.name or "").strip()
+    vouched = bool(stated_explicitly or force_name_on_divar)
     if slug == "divar":
-        # A Divar thread title is the ad's headline, so the buyer's name simply takes its place —
-        # but still only a name may take it: this branch renames on any difference, and without the
-        # check a «ممنونم» arriving after a good capture would become the lead's name.
+        # A Divar thread title is the ad's headline, so the buyer's name takes its place: on a name
+        # statement, or on two bare words when the title is plainly not a person's name.
         replace = bool(
-            looks_like_stated_name(name)
-            and (force_name_on_divar or divar_lead_name_should_be_replaced(lead) or name != current)
+            (vouched or divar_lead_name_should_be_replaced(lead))
+            and looks_like_stated_name(name, allow_single=vouched)
         )
     elif not current:
         # Nothing to protect, but a courtesy is still not a name — a lead named «ممنونم» is worse
         # than a lead with no name, and the panel has the number and the chat title to show instead.
-        replace = looks_like_stated_name(name)
+        replace = looks_like_stated_name(name, allow_single=True)
     else:
-        # On WhatsApp or Bale the current name is what the customer chose for their own profile, so it
-        # gives way only to a shop handle or an unreadable id, to a fuller spelling of itself, or to
-        # the customer's own later answer replacing the name this module wrote earlier.
+        # On WhatsApp or Bale the current name is the one the customer chose for their own profile, so
+        # it takes a name statement, or the enrichment model's word for it, to move — with one
+        # exception: a name this module wrote itself is ours to correct, not theirs to keep. A line
+        # that only looks like a name («هر ماه», «سریال های خارجی») renames nothing.
         wrote = (getattr(lead, "ai_meta", None) or {}).get("captured_name") if isinstance(
             getattr(lead, "ai_meta", None), dict
         ) else ""
         ours = bool((wrote or "").strip()) and current.casefold() == str(wrote).strip().casefold()
         stale = looks_like_business_handle(current) or not looks_like_person_name(current)
-        replace = (
-            ((stale or ours) and looks_like_stated_name(name))
+        replace = bool(
+            (ours and vouched and looks_like_stated_name(name, allow_single=True))
+            or (stale and not ours and vouched and looks_like_stated_name(name, allow_single=True))
             or extends_current_name(current, name)
         )
     if replace and name != current:
@@ -267,10 +286,11 @@ def apply_contact_fields_to_lead(
 def maybe_capture_lead_contact_from_inbound(lead: Lead, text: str) -> dict[str, str]:
     """Run on each inbound message — fast regex path before LLM enrich."""
     phones = extract_phones_from_text(text)
-    name = extract_contact_name_from_text(text)
+    name, explicit = _extract_contact_name(text)
     return apply_contact_fields_to_lead(
         lead,
         contact_name=name,
         contact_phone=phones[0] if phones else None,
-        force_name_on_divar=bool(name),
+        force_name_on_divar=explicit,
+        stated_explicitly=explicit,
     )
