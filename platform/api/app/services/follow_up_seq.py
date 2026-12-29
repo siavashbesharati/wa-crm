@@ -18,6 +18,7 @@ from app.models import (
     OutboundStatus,
     SenderType,
 )
+from app.services.persona import effective_policy, resolve_persona
 from app.services.queue import enqueue
 
 # Hours after trigger before each step fires (relative to schedule time).
@@ -178,8 +179,19 @@ def handle_follow_up_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         db.add(lead)
         return {"status": "skipped", "reason": "bot_paused"}
 
+    trigger = db.get(Message, trigger_id) if trigger_id else None
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
-    if not policy or not policy.auto_send_enabled:
+    # A reminder answers on the line that received the original message, so its workspace decides.
+    gate = effective_policy(
+        policy,
+        resolve_persona(
+            db,
+            org_id=org_id,
+            account_id=str(trigger.account_id or "") if trigger else "",
+            lead=lead,
+        ),
+    )
+    if not gate or not gate.auto_send_enabled:
         mark_follow_up_plan(lead, payload, status="cancelled_auto_send_off")
         db.add(lead)
         return {"status": "skipped", "reason": "auto_send_disabled"}
@@ -189,13 +201,13 @@ def handle_follow_up_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         db.add(lead)
         return {"status": "skipped", "reason": "group_chat"}
 
-    allowed = list(policy.allowed_stages or [])
-    if allowed and (lead.stage or "") not in allowed:
+    # No stage on the list means no reminder either — the same reading the reply gate uses.
+    allowed = list(gate.allowed_stages or [])
+    if (lead.stage or "") not in allowed:
         mark_follow_up_plan(lead, payload, status="cancelled_stage")
         db.add(lead)
         return {"status": "skipped", "reason": "stage_not_allowed"}
 
-    trigger = db.get(Message, trigger_id) if trigger_id else None
     after = trigger.created_at if trigger else None
     if _has_outbound_since(db, org_id=org_id, lead_id=lead_id, after=after):
         mark_follow_up_plan(lead, payload, status="cancelled_already_replied")

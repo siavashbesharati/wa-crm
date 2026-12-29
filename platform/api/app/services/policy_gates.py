@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta, timezone
+from typing import TYPE_CHECKING
 
 from app.models import AiPolicy
+
+if TYPE_CHECKING:  # annotations here are strings; the gate is a duck-typed stand-in
+    from app.services.persona import WorkspaceGate
 
 # Iran Standard Time (no DST)
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -25,8 +29,13 @@ def _parse_hhmm(value: str, default: time) -> time:
     return default
 
 
-def within_business_hours(policy: AiPolicy | None, *, now: datetime | None = None) -> bool:
-    """Return True if auto-send is allowed under business-hours policy."""
+def within_business_hours(
+    policy: AiPolicy | WorkspaceGate | None, *, now: datetime | None = None
+) -> bool:
+    """Return True if auto-send is allowed under business-hours policy.
+
+    A WorkspaceGate is accepted on purpose: its window is the organization's, narrowed.
+    """
     if not policy or not policy.business_hours_only:
         return True
     local = (now or datetime.now(TEHRAN)).astimezone(TEHRAN)
@@ -39,7 +48,9 @@ def within_business_hours(policy: AiPolicy | None, *, now: datetime | None = Non
     return t >= start or t <= end
 
 
-def meets_min_confidence(policy: AiPolicy | None, confidence: float) -> bool:
+def meets_min_confidence(
+    policy: AiPolicy | WorkspaceGate | None, confidence: float
+) -> bool:
     if not policy:
         return True
     try:

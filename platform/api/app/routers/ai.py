@@ -47,7 +47,12 @@ from app.services.ai_reply import (
     playground_reply,
     retrieve_knowledge,
 )
-from app.services.persona import effective_policy, persona_id_for_org, workspace_stages
+from app.services.persona import (
+    effective_policy,
+    persona_id_for_org,
+    resolve_persona,
+    workspace_stages,
+)
 from app.services.wa_crypto import decrypt_text, encrypt_text
 from app.services.group_reply import (
     GROUP_REPLY_KEYWORDS,
@@ -1413,13 +1418,22 @@ def run_auto_reply_for_lead(
 ):
     """Manual trigger used by workers/tests; respects policy."""
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == auth.org.id).first()
-    if not policy or not policy.auto_send_enabled:
+    lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == auth.org.id).first()
+    gate = effective_policy(
+        policy,
+        resolve_persona(
+            db,
+            org_id=auth.org.id,
+            account_id=(account_id or "").strip(),
+            lead=lead,
+        ),
+    )
+    if not gate or not gate.auto_send_enabled:
         return {"sent": False, "reason": "auto_send_disabled"}
 
-    lead = db.query(Lead).filter(Lead.id == lead_id, Lead.org_id == auth.org.id).first()
     if not lead or lead.bot_paused:
         return {"sent": False, "reason": "lead_paused_or_missing"}
-    if lead.stage not in (policy.allowed_stages or []):
+    if lead.stage not in (gate.allowed_stages or []):
         return {"sent": False, "reason": "stage_not_allowed"}
     from app.services.group_reply import evaluate_group_auto_reply, lead_looks_like_group
 
@@ -1438,13 +1452,13 @@ def run_auto_reply_for_lead(
 
     from app.services.policy_gates import meets_min_confidence, within_business_hours
 
-    if not within_business_hours(policy):
+    if not within_business_hours(gate):
         return {"sent": False, "reason": "outside_business_hours"}
     conf = float(result.get("confidence") or 0)
     is_fallback = bool(result.get("fallback_reason")) or str(
         result.get("provider") or ""
     ).strip().lower() == "fallback"
-    if not is_fallback and not meets_min_confidence(policy, conf):
+    if not is_fallback and not meets_min_confidence(gate, conf):
         return {"sent": False, "reason": "below_min_confidence", "confidence": result.get("confidence")}
 
     from app.services.thread_routing import resolve_reply_account

@@ -70,6 +70,7 @@ class WorkspaceGate:
     allowed_stages: list[str]
     fallback_message: str
     auto_apply_stage: bool
+    pause_bot_on_escalate: bool
 
 
 def workspace_stages(persona: AiPersona) -> list[str] | None:
@@ -148,6 +149,10 @@ def effective_policy(org_policy: AiPolicy | None, persona: AiPersona | None) -> 
         allowed_stages=allowed,
         fallback_message=ws_fallback or (getattr(org_policy, "fallback_message", "") or ""),
         auto_apply_stage=bool(getattr(org_policy, "auto_apply_stage", False)),
+        # Lead enrichment reads this off the same object, and there is no workspace switch for it,
+        # so the organization's value rides along. Dropping it would silently turn escalation
+        # pausing back on for every workspace number.
+        pause_bot_on_escalate=bool(getattr(org_policy, "pause_bot_on_escalate", True)),
     )
 
 

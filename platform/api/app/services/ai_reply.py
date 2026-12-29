@@ -756,10 +756,13 @@ def generate_reply(
     """
     policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
     platform = get_org_ai_settings(db, org_id, policy=policy)
-    fallback_text = resolve_fallback_message(
+    persona = resolve_persona(db, org_id=org_id, account_id=account_id, lead=lead)
+    ws_fallback = (getattr(persona, "fallback_message", "") or "").strip() if persona else ""
+    # The workspace's text wins over the organization's and over the platform default — it is the
+    # one written for this business. Everything else keeps the old order.
+    fallback_text = ws_fallback or resolve_fallback_message(
         db, org_id=org_id, policy=policy, platform=platform
     )
-    persona = resolve_persona(db, org_id=org_id, account_id=account_id, lead=lead)
     hits = retrieve_knowledge(
         db, org_id, message, k=4, persona_id=persona.id if persona else ""
     )

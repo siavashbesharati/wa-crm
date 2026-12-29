@@ -26,6 +26,7 @@ from app.models import (
     SenderType,
 )
 from app.services.ai_reply import generate_reply, message_text
+from app.services.persona import effective_policy, resolve_persona
 from app.services.queue import dequeue, dequeue_due
 from app.services.reply_trace import link_job_trace, trace_event
 
@@ -333,7 +334,25 @@ def handle_auto_reply(payload: dict) -> dict:
         lead = db.get(Lead, payload["lead_id"])
         msg = db.get(Message, payload["message_id"])
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org.id).first()
-        if not policy or not policy.auto_send_enabled:
+        # The workspace of the line that received the message gets a say, and it can only ever
+        # narrow what the organization already allowed. At inherit this hands back `policy` itself,
+        # so a number without a workspace answers exactly as it did before workspaces existed.
+        persona = resolve_persona(
+            db,
+            org_id=org.id,
+            account_id=str(msg.account_id or "") if msg else "",
+            lead=lead,
+        )
+        gate = effective_policy(policy, persona)
+        if persona is not None:
+            trace_event(
+                trace_id,
+                "auto_reply_workspace",
+                persona_id=persona.id,
+                auto_send_enabled=bool(gate.auto_send_enabled),
+                min_confidence=float(gate.min_confidence or 0),
+            )
+        if not gate or not gate.auto_send_enabled:
             trace_event(trace_id, "auto_reply_skip", reason="auto_send_disabled")
             safe_print(f"[worker] auto_reply skip: auto_send disabled org={payload.get('org_id')}")
             _notify_paused(lead, msg)
@@ -357,7 +376,7 @@ def handle_auto_reply(payload: dict) -> dict:
             trace_event(trace_id, "auto_reply_skip", reason="media_placeholder")
             _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "media_placeholder")
-        if lead.stage not in (policy.allowed_stages or []):
+        if lead.stage not in (gate.allowed_stages or []):
             trace_event(
                 trace_id,
                 "auto_reply_skip",
@@ -366,7 +385,7 @@ def handle_auto_reply(payload: dict) -> dict:
             )
             safe_print(
                 f"[worker] auto_reply skip: stage={lead.stage!r} "
-                f"allowed={policy.allowed_stages} lead={lead.id}"
+                f"allowed={gate.allowed_stages} lead={lead.id}"
             )
             _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "stage_not_allowed")
@@ -381,6 +400,8 @@ def handle_auto_reply(payload: dict) -> dict:
             ),
         )
         if is_group:
+            # Group mode is an organization switch; a workspace mutes its lines, it does not
+            # re-decide who may answer in a group.
             allow_group, group_reason = evaluate_group_auto_reply(policy, said)
             if not allow_group:
                 trace_event(trace_id, "auto_reply_skip", reason=group_reason)
@@ -433,7 +454,7 @@ def handle_auto_reply(payload: dict) -> dict:
         from app.services.policy_gates import meets_min_confidence, within_business_hours
         from app.services.ai_events import record_ai_event
 
-        if not within_business_hours(policy):
+        if not within_business_hours(gate):
             record_ai_event(
                 db,
                 org_id=org.id,
@@ -453,7 +474,7 @@ def handle_auto_reply(payload: dict) -> dict:
         is_fallback = bool(result.get("fallback_reason")) or str(
             result.get("provider") or ""
         ).strip().lower() == "fallback"
-        if not is_fallback and not meets_min_confidence(policy, conf):
+        if not is_fallback and not meets_min_confidence(gate, conf):
             record_ai_event(
                 db,
                 org_id=org.id,
@@ -462,7 +483,7 @@ def handle_auto_reply(payload: dict) -> dict:
                 payload={
                     "reason": "below_min_confidence",
                     "confidence": conf,
-                    "min_confidence": float(policy.min_confidence or 0),
+                    "min_confidence": float(gate.min_confidence or 0),
                 },
             )
             # Soft signal only — do not mark needs_human (that triggers risk UI / escalation)
@@ -480,7 +501,7 @@ def handle_auto_reply(payload: dict) -> dict:
             )
             safe_print(
                 f"[worker] auto_reply skip: below_min_confidence "
-                f"conf={conf} min={policy.min_confidence} lead={lead.id}"
+                f"conf={conf} min={gate.min_confidence} lead={lead.id}"
             )
             _notify_paused(lead, msg)
             return _auto_reply_result("skipped", "below_min_confidence")
@@ -651,6 +672,17 @@ def handle_lead_enrich(payload: dict) -> dict:
             return {"status": "skipped", "reason": "already_enriched"}
 
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org.id).first()
+        # Stage auto-apply and the confidence bar behind it follow the workspace of the line that
+        # received the message, the same way the reply gate does.
+        gate = effective_policy(
+            policy,
+            resolve_persona(
+                db,
+                org_id=org.id,
+                account_id=str(msg.account_id or "") if msg else "",
+                lead=lead,
+            ),
+        )
         from app.services.lead_enrich import apply_enrichment_to_lead, generate_enrichment
         from app.services.ai_events import record_ai_event
 
@@ -664,7 +696,7 @@ def handle_lead_enrich(payload: dict) -> dict:
             lead=lead,
             enrichment=enrichment,
             message_id=message_id,
-            policy=policy,
+            policy=gate,
         )
         db.add(lead)
         record_ai_event(
@@ -762,6 +794,8 @@ def handle_campaign_send(payload: dict) -> dict:
         if camp.status not in ("running", "queued"):
             return {"status": "skipped", "reason": f"status_{camp.status}"}
 
+        # Campaign hours stay organization-level: a send there is something the owner started by
+        # hand, not an automatic answer, and muting a workspace must not cancel a schedule.
         policy = db.query(AiPolicy).filter(AiPolicy.org_id == org_id).first()
         if not within_business_hours(policy):
             # leave running; worker will retry later

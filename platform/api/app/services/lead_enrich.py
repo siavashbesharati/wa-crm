@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    from app.services.persona import WorkspaceGate
 
 from app.models import AiPolicy, Lead, Sprint, Task, TaskStatus
 from app.services.ai_reply import (
@@ -488,7 +491,7 @@ def append_ai_note(notes: str, note: str, *, when: datetime | None = None) -> st
 
 
 def should_auto_apply_stage(
-    policy: AiPolicy | None,
+    policy: AiPolicy | WorkspaceGate | None,
     *,
     current_stage: str,
     suggested: str | None,
@@ -502,9 +505,10 @@ def should_auto_apply_stage(
         return False
     if is_terminal_stage(current_stage):
         return False
-    # Never leave the auto-reply stage allow-list — otherwise AI stops answering
+    # Never leave the auto-reply stage allow-list — otherwise AI stops answering. An empty list is
+    # empty on purpose (the organization, or its workspace, closed every stage) and grants nothing.
     allowed = list(policy.allowed_stages or [])
-    if allowed and suggested not in allowed:
+    if suggested not in allowed:
         return False
     min_c = float(getattr(policy, "min_confidence", 0.45) or 0.45)
     return confidence >= min_c
@@ -611,9 +615,13 @@ def apply_enrichment_to_lead(
     lead: Lead,
     enrichment: dict[str, Any],
     message_id: str = "",
-    policy: AiPolicy | None = None,
+    policy: AiPolicy | WorkspaceGate | None = None,
 ) -> dict[str, Any]:
-    """Mutate lead from enrichment; caller commits. Returns applied summary."""
+    """Mutate lead from enrichment; caller commits. Returns applied summary.
+
+    `policy` may be a workspace gate — it must carry every field read below
+    (auto_apply_stage, allowed_stages, min_confidence, pause_bot_on_escalate).
+    """
     contact_applied = apply_contact_fields_to_lead(
         lead,
         contact_name=str(enrichment.get("contact_name") or "").strip() or None,
