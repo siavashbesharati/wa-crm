@@ -695,7 +695,20 @@ def process_message_ingest(
             return _to_ingest_out(seen, trace_id=trace_id, bot_paused=lead.bot_paused)
 
     # Never treat stop/start/handoff as echo of our outbound — resume must always apply.
-    if body.direction == "inbound" and body_text and not bot_cmd:
+    # Echoes are a text concern. A media message carries a placeholder as its body («[تصویر]»,
+    # «[photo]»), which matches every other photo in the thread, so an inbound picture was dropped as
+    # an echo of a reply the operator had sent weeks ago. The message id below dedups a real resend.
+    has_media = bool(proto_type and proto_type not in ("text", "revoke", "edit")) or bool(
+        (getattr(body, "media_url", "") or "").strip()
+    )
+    placeholder_body = body_text.startswith("[") and body_text.endswith("]")
+    if (
+        body.direction == "inbound"
+        and body_text
+        and not bot_cmd
+        and not has_media
+        and not placeholder_body
+    ):
         echo = (
             db.query(Message)
             .filter(
