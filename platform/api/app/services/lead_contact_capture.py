@@ -14,9 +14,33 @@ _UUID_RE = re.compile(
     re.I,
 )
 _PHONE_CHUNK = re.compile(r"[\d۰-۹٠-٩][\d۰-۹٠-٩\s\-.]{8,22}[\d۰-۹٠-٩]")
+# A courtesy or a question is never somebody's name; without this the regex path is glad to
+# rename a lead to «ممنونم».
+_NOT_A_NAME = frozenset(
+    "سلام درود بخیر صبح شب ممنون ممنونم مرسی تشکر متشکرم بله نه آره چشم خوب خوبه باشه حله اوکی "
+    "لطفا لطفاً میشه میشود قیمت هزینه چنده چقدر کجا کی چرا چطور کِی وقت نوبت نوبته تلفن شماره "
+    "آدرس اسم نام پیام پیامک تماس واری کارت فاکتور تخفیف تضمین حتما الان بعدا چی چه چیسه کدوم "
+    "کدام چند چندتا چن ok hi hello yes no "
+    "thanks price".split()
+)
+_HANDLE_RE = re.compile(r"\.(?:ir|com|net|org|info|shop|site|store|online)\b", re.I)
+_BRAND_WORDS = (
+    "شرکت",
+    "گروه",
+    "فروشگاه",
+    "کلینیک",
+    "درمانگاه",
+    "آژانس",
+    "نمایندگی",
+    "دفتر",
+    "ساپورت",
+    "پشتیبانی",
+)
+
 _NAME_PATTERNS = (
     re.compile(r"(?:نام\s*مه|نامم|اسمم|اسم\s*مه)\s*[:\-]?\s*(.+)", re.I),
     re.compile(r"من\s+(.+?)\s+هستم", re.I),
+    re.compile(r"(?:نام|اسم)(?:\s+(?:من|بنده))?\s*(?:به\s+)?(.+?)\s+(?:هستم|هست)\s*$", re.I),
     re.compile(r"(?:نام|اسم)\s*[:\-]\s*(.+)", re.I),
 )
 
@@ -40,12 +64,60 @@ def looks_like_person_name(text: str) -> bool:
     return True
 
 
+def looks_like_business_handle(text: str) -> bool:
+    """A chat profile is very often the shop's name rather than a person's.
+
+    «IRANEXPEDIA.IR» passes looks_like_person_name — nothing about it is un-name-like — so on its own
+    that test never lets a patient's stated name onto the lead.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if _HANDLE_RE.search(raw):
+        return True
+    low = raw.lower()
+    if any(word in low for word in _BRAND_WORDS):
+        return True
+    return (
+        not re.search(r"[\u0600-\u06FF]", raw)
+        and len(raw.split()) == 1
+        and bool(re.search(r"[A-Z].*[A-Z]", raw) or "_" in raw)
+    )
+
+
+def looks_like_stated_name(text: str) -> bool:
+    """The shape of an answer to «اسم شما چیست»: one to four bare words, no courtesy, no question.
+
+    looks_like_person_name only rules out phone numbers, urls and digit runs; it lets «ممنونم» through.
+    """
+    raw = (text or "").strip()
+    words = raw.split()
+    if not 1 <= len(words) <= 5 or "?" in raw or "؟" in raw:
+        return False
+    return not any(w.strip(".,!?،!:") in _NOT_A_NAME for w in words)
+
+
+def extends_current_name(current: str, name: str) -> bool:
+    """True when the stated name is the same name said more fully, «سیاوش» then «سیاوش بشارتی».
+
+    A name the customer put on their own profile is theirs to keep — but the fuller spelling of it is
+    strictly more useful to the CRM, and it is the one case where renaming them is not a guess.
+    """
+    a = (current or "").split()
+    b = (name or "").split()
+    if not a or len(b) <= len(a) or not looks_like_stated_name(name):
+        return False
+    have = {w.casefold().strip(".,!?،!:") for w in b}
+    return all(w.casefold().strip(".,!?،!:") in have for w in a)
+
+
 def _clean_name_candidate(cand: str) -> str:
     out = (cand or "").strip()
     for phone in extract_phones_from_text(out):
         out = out.replace(phone, "")
     out = re.sub(r"[\d۰-۹٠-٩]+", "", out).strip(" .،؛:-")
-    out = re.sub(r"\s+هستم\s*$", "", out, flags=re.I).strip()
+    # «اسمم سیاوش هست» names a person, «هست» does not.
+    out = re.sub(r"\s+(?:هستم|هست|هستیم|می‌?باشم)\s*$", "", out, flags=re.I).strip()
     return out.strip()
 
 
@@ -125,15 +197,27 @@ def apply_contact_fields_to_lead(
     slug = resolve_lead_channel_slug(lead)
     current = (lead.name or "").strip()
     if slug == "divar":
-        if force_name_on_divar or divar_lead_name_should_be_replaced(lead) or name != current:
-            if name != current:
-                lead.name = name
-                parts = name.split(maxsplit=1)
-                lead.first_name = parts[0][:80]
-                lead.last_name = (parts[1][:80] if len(parts) > 1 else "")
-                applied["name"] = name
-    elif not current or (looks_like_person_name(name) and not looks_like_person_name(current)):
-        lead.name = name
+        # A Divar thread title is the ad's headline, so the buyer's name simply takes its place —
+        # but still only a name may take it: this branch renames on any difference, and without the
+        # check a «ممنونم» arriving after a good capture would become the lead's name.
+        replace = bool(
+            looks_like_stated_name(name)
+            and (force_name_on_divar or divar_lead_name_should_be_replaced(lead) or name != current)
+        )
+    elif not current:
+        # Nothing to protect, but a courtesy is still not a name — a lead named «ممنونم» is worse
+        # than a lead with no name, and the panel has the number and the chat title to show instead.
+        replace = looks_like_stated_name(name)
+    else:
+        # On WhatsApp or Bale the current name is what the customer chose for their own profile, so it
+        # gives way only to a shop handle or an unreadable id, or to a fuller spelling of itself.
+        stale = looks_like_business_handle(current) or not looks_like_person_name(current)
+        replace = (stale and looks_like_stated_name(name)) or extends_current_name(current, name)
+    if replace and name != current:
+        lead.name = name[:200]
+        parts = name.split(maxsplit=1)
+        lead.first_name = parts[0][:80]
+        lead.last_name = parts[1][:80] if len(parts) > 1 else ""
         applied["name"] = name
 
     if applied:
