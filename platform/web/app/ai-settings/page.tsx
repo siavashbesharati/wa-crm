@@ -14,14 +14,6 @@ import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
 import { STAGES } from "@/components/crm/shared";
 
-type Persona = {
-  id: string;
-  name: string;
-  agent_role: string;
-  account_count: number;
-  doc_count: number;
-};
-
 type GroupReplyMode = "off" | "keywords";
 
 type Policy = {
@@ -115,10 +107,6 @@ export default function AiSettingsPage() {
   const [testing, setTesting] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [personas, setPersonas] = useState<Persona[]>([]);
-  const [personaDraft, setPersonaDraft] = useState<{ id: string; name: string; agent_role: string } | null>(null);
-  const [personaSaving, setPersonaSaving] = useState(false);
-  const [personaDelete, setPersonaDelete] = useState<Persona | null>(null);
   const { busy, run } = useMutation();
   const toast = useToast();
 
@@ -126,12 +114,10 @@ export default function AiSettingsPage() {
     (async () => {
       setLoading(true);
       try {
-        const [p, aiCredentials, people] = await Promise.all([
+        const [p, aiCredentials] = await Promise.all([
           api<Policy>("/ai/policy"),
-          api<AiCredentials>("/ai/credentials"),
-          api<Persona[]>("/ai/personas").catch(() => [] as Persona[])
+          api<AiCredentials>("/ai/credentials")
         ]);
-        setPersonas(people || []);
         const mode: GroupReplyMode =
           p.group_reply_mode === "keywords" || p.group_auto_send_enabled
             ? "keywords"
@@ -244,45 +230,6 @@ export default function AiSettingsPage() {
     setCredentials(saved);
     setApiKeyDraft("");
     setGeminiKeyDraft("");
-  }
-
-  async function savePersona() {
-    if (!personaDraft) return;
-    const name = personaDraft.name.trim();
-    if (!name) {
-      toast.push("نام شخصیت لازم است", "err");
-      return;
-    }
-    setPersonaSaving(true);
-    try {
-      const body = JSON.stringify({ name, agent_role: personaDraft.agent_role });
-      if (personaDraft.id) {
-        await api(`/ai/personas/${personaDraft.id}`, { method: "PATCH", body });
-      } else {
-        await api("/ai/personas", { method: "POST", body });
-      }
-      setPersonaDraft(null);
-      toast.push("شخصیت ذخیره شد", "ok");
-      setPersonas(await api<Persona[]>("/ai/personas").catch(() => personas));
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا", "err");
-    } finally {
-      setPersonaSaving(false);
-    }
-  }
-
-  async function deletePersona(persona: Persona) {
-    setPersonaSaving(true);
-    try {
-      await api(`/ai/personas/${persona.id}`, { method: "DELETE" });
-      setPersonaDelete(null);
-      toast.push("شخصیت حذف شد؛ شماره‌ها و صفحه‌هایش به نام خود کسب‌وکار برگشتند", "ok");
-      setPersonas(await api<Persona[]>("/ai/personas").catch(() => personas));
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : "خطا", "err");
-    } finally {
-      setPersonaSaving(false);
-    }
   }
 
   async function switchProviderMode(next: "server" | "byok") {
@@ -834,161 +781,26 @@ export default function AiSettingsPage() {
           </Card>
 
           <Card
-            title="شخصیت‌های جدا برای شماره‌های جدا"
+            title="فضاهای کاری"
             help={{
-              title: "شخصیت پاسخ‌گویی",
-              body: "یک شخصیت یعنی یک کسب‌وکار کوچک‌تر داخل همان سازمان: دستور خودش را دارد و فقط دانش مخصوص خودش را به کار می‌برد.",
+              title: "یک فضای کاری، یک کسب‌وکار کوچک",
+              body: "اگر چند کار را از همین پنل پیش می‌برید، هر کدام می‌تواند فضای کاری خودش را داشته باشد: دستور جدا، دانش جدا و قوانین پاسخ جدا.",
               tips: [
-                "شماره‌ها را بعداً از صفحۀ کانال‌ها به شخصیت وصل کنید؛ یک شخصیت می‌تواند چند شماره داشته باشد.",
-                "شمارۀ بدون شخصیت با دستور خودِ کسب‌وکار پاسخ می‌دهد و صفحۀ دانشِ اختصاصی هیچ شخصیتی را نمی‌خواند.",
-                "روشن‌کردن پاسخ خودکار، حداقل اطمینان، مراحل مجاز و ساعت کاری در سطح سازمان می‌ماند؛ شخصیت نمی‌تواند این را باز کند."
+                "شمارۀ بدون فضای کاری با «نقش دستیار» همین صفحه و با دانش مشترک پاسخ می‌دهد.",
+                "در یک فضای کاری می‌توانید پاسخ خودکار را خاموش کنید، ساعت کاری را تنگ‌تر کنید و اطمینان بیشتری بخواهید.",
+                "هیچ فضای کاری نمی‌تواند چیزی را که سازمان بسته است باز کند — از جمله پاسخ خودکار."
               ]
             }}
           >
-            <div className="persona-list">
-              {personas.length === 0 ? (
-                <p className="hint">
-                  هنوز شخصیتی نساخته‌اید. همهٔ شماره‌ها فعلاً با «نقش دستیار» بالا پاسخ می‌دهند.
-                </p>
-              ) : (
-                personas.map((p) => (
-                  <div className="persona-row" key={p.id}>
-                    <div className="persona-row-main">
-                      <strong>{p.name}</strong>
-                      <span className="hint">
-                        {(p.agent_role || "").trim()
-                          ? "دستور جدا"
-                          : "بی‌دستور — نقش سازمانی را به‌کار می‌برد"}
-                        {" · "}
-                        {p.account_count.toLocaleString("fa-IR")} شماره ·{" "}
-                        {p.doc_count.toLocaleString("fa-IR")} صفحۀ دانش
-                      </span>
-                    </div>
-                    <div className="persona-row-actions">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          setPersonaDraft({ id: p.id, name: p.name, agent_role: p.agent_role || "" })
-                        }
-                      >
-                        ویرایش
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPersonaDelete(p)}>
-                        حذف
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            <p className="hint">
+              ساختن فضای کاری، وصل‌کردن شماره‌ها و نوشتن قوانینش در صفحۀ جداگانه‌ای انجام می‌شود.
+            </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-              <Button
-                variant="secondary"
-                onClick={() => setPersonaDraft({ id: "", name: "", agent_role: "" })}
-              >
-                شخصیت جدید
-              </Button>
-              <Link href="/channels" className="btn secondary">
-                وصل‌کردن شماره‌ها
-              </Link>
-              <Link href="/knowledge" className="btn secondary">
-                اختصاص صفحۀ دانش
+              <Link href="/workspaces" className="btn secondary">
+                مدیریت فضاهای کاری
               </Link>
             </div>
           </Card>
-
-          <Modal
-            open={!!personaDraft}
-            title={personaDraft?.id ? "ویرایش شخصیت" : "شخصیت جدید"}
-            onClose={() => {
-              if (!personaSaving) setPersonaDraft(null);
-            }}
-            presentation="sheet"
-            panelClassName="pair-modal"
-            footer={
-              <>
-                <Button variant="secondary" disabled={personaSaving} onClick={() => setPersonaDraft(null)}>
-                  انصراف
-                </Button>
-                <Button
-                  loading={personaSaving}
-                  disabled={!(personaDraft?.name || "").trim()}
-                  onClick={() => void savePersona()}
-                >
-                  ذخیره شخصیت
-                </Button>
-              </>
-            }
-          >
-            {personaDraft ? (
-              <div className="pair-form">
-                <p className="pair-lead">
-                  نام را کوتاه و به زبان خودتان بگذارید: همین نام در صفحۀ کانال‌ها و کنار صفحۀ دانش
-                  نمایش داده می‌شود.
-                </p>
-                <label>
-                  نام شخصیت
-                  <input
-                    autoFocus
-                    value={personaDraft.name}
-                    maxLength={120}
-                    dir="auto"
-                    placeholder="مثلاً نجاری شعبۀ کرج"
-                    onChange={(e) => setPersonaDraft({ ...personaDraft, name: e.target.value })}
-                  />
-                </label>
-                <label>
-                  دستور و لحن این کسب‌وکار
-                  <textarea
-                    rows={7}
-                    value={personaDraft.agent_role}
-                    dir="auto"
-                    placeholder="این شماره برای چه کاری است، چه چیزی می‌فروشد، قیمت و ضمانت را چطور بگوید، و هرگز چه چیزی را وعده ندهد."
-                    onChange={(e) => setPersonaDraft({ ...personaDraft, agent_role: e.target.value })}
-                  />
-                </label>
-                <p className="hint">
-                  پرکردن این متن، «نقش دستیار» سازمان را برای شماره‌های این شخصیت کنار می‌گذارد؛ خالی
-                  بگذاریدید همان نقش سازمانی می‌ماند و فقط دانش جدا می‌شود.
-                </p>
-              </div>
-            ) : null}
-          </Modal>
-
-          <Modal
-            open={!!personaDelete}
-            title="حذف شخصیت"
-            onClose={() => {
-              if (!personaSaving) setPersonaDelete(null);
-            }}
-            presentation="sheet"
-            panelClassName="pair-modal"
-            footer={
-              <>
-                <Button variant="secondary" disabled={personaSaving} onClick={() => setPersonaDelete(null)}>
-                  نگه‌داشتن
-                </Button>
-                <Button
-                  variant="danger"
-                  loading={personaSaving}
-                  onClick={() => personaDelete && void deletePersona(personaDelete)}
-                >
-                  حذف شخصیت
-                </Button>
-              </>
-            }
-          >
-            {personaDelete ? (
-              <p className="pair-lead">
-                «{personaDelete.name}» حذف شود؟ شماره‌هایش{' '}
-                <strong>{personaDelete.account_count.toLocaleString("fa-IR")}</strong> تا حالا با دستور
-                خودِ کسب‌وکار پاسخ می‌دهند و{' '}
-                <strong>{personaDelete.doc_count.toLocaleString("fa-IR")}</strong> صفحۀ دانشش مشترک
-                می‌ماند — هیچ صفحه‌ای پاک نمی‌شود.
-              </p>
-            ) : null}
-          </Modal>
 
           <Card
             title="پاسخ خودکار"

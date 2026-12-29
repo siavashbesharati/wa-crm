@@ -46,6 +46,7 @@ const BASE_MORE_LINKS = [
   { href: "/divar", label: "دیوار", Icon: IconAd },
   { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks },
   { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
+  { href: "/workspaces", label: "فضاهای کاری", Icon: IconGroups },
   { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
   { href: "/team", label: "تیم", Icon: IconTeam },
   { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },

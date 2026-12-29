@@ -900,7 +900,7 @@ function ChannelsPageInner() {
       </Modal>
       <Modal
         open={!!renameTarget}
-        title="نام و شخصیت این شماره"
+        title="نام و فضای کاری این شماره"
         onClose={() => setRenameTarget(null)}
         presentation="sheet"
         panelClassName="pair-modal"
@@ -917,7 +917,7 @@ function ChannelsPageInner() {
       >
         <div className="pair-form">
           <p className="pair-lead">
-            فقط برچسب و شخصیت است: اتصال، نشست ورود و کیف‌پول دست نمی‌خورند. همین نام در صفحۀ دیوار و در
+            فقط برچسب و فضای کاری است: اتصال، نشست ورود و کیف‌پول دست نمی‌خورند. همین نام در صفحۀ دیوار و در
             گفت‌وگوهای هوش مصنوعی هم نمایش داده می‌شود.
           </p>
           <label>
@@ -934,7 +934,7 @@ function ChannelsPageInner() {
             />
           </label>
           <label>
-            شخصیت پاسخ‌گویی
+            فضای کاری این شماره
             <select value={renamePersona} onChange={(e) => setRenamePersona(e.target.value)} dir="auto">
               <option value="">خودِ کسب‌وکار (پیش‌فرض)</option>
               {personas.map((p) => (
@@ -945,8 +945,8 @@ function ChannelsPageInner() {
             </select>
             <span className="hint">
               {personas.length === 0
-                ? "برای داشتن شخصیت جدا، اول در «تنظیمات هوش مصنوعی» یکی بسازید."
-                : "این شماره با دستور و دانش آن شخصیت پاسخ می‌دهد؛ پاسخ خودکار همچنان در سطح سازمان کنترل می‌شود."}
+                ? "برای داشتن فضای کاری جدا، اول از منوی «فضاهای کاری» یکی بسازید."
+                : "این شماره با دستور و دانش آن فضای کاری پاسخ می‌دهد. فضای کاری می‌تواند پاسخ خودکار را برای شماره‌هایش خاموش کند، اما نمی‌تواند چیزی را که سازمان بسته است باز کند."}
             </span>
           </label>
         </div>
@@ -1118,9 +1118,13 @@ function ChannelCard({
                     <td className="channel-session-name">
                       {a.label || title}
                       {a.persona_id && personaNames[a.persona_id] ? (
-                        <span className="channel-persona-chip" title="شخصیت پاسخ‌گویی این شماره">
+                        <Link
+                          href={`/workspaces?id=${a.persona_id}`}
+                          className="channel-persona-chip"
+                          title="فضای کاری این شماره — برای قوانین و شماره‌ها باز شود"
+                        >
                           {personaNames[a.persona_id]}
-                        </span>
+                        </Link>
                       ) : null}
                     </td>
                     <td className="channel-session-num" dir="ltr">
