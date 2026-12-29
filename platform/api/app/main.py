@@ -268,6 +268,16 @@ def _ensure_db_columns() -> None:
                     "WHERE referral_code IS NOT NULL AND referral_code <> ''"
                 )
             )
+    if "otp_challenges" in tables:
+        cols = {c["name"] for c in insp.get_columns("otp_challenges")}
+        with engine.begin() as conn:
+            if "ip" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE otp_challenges ADD COLUMN {ine}ip VARCHAR(45) DEFAULT ''")
+                )
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_otp_challenges_ip ON otp_challenges (ip)")
+            )
     if "blog_posts" in tables:
         cols = {c["name"] for c in insp.get_columns("blog_posts")}
         with engine.begin() as conn:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -26,7 +26,7 @@ from app.schemas import (
     UserProfileIn,
 )
 from app.services import affiliate, router_client
-from app.services.otp import consume_otp, issue_otp
+from app.services.otp import consume_otp, issue_otp, request_ip
 from app.services.phone import phone_aliases, require_ir_mobile
 from app.services.security import (
     create_access_token,
@@ -132,7 +132,7 @@ def _token_out(
 
 
 @router.post("/otp/request")
-def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
+def request_otp(body: OtpRequestIn, request: Request, db: Session = Depends(get_db)):
     """Unified phone OTP — works for both existing and new numbers.
 
     Desktop edition forwards the request to the hosted router (bidar-app.ir) so the
@@ -148,7 +148,7 @@ def request_otp(body: OtpRequestIn, db: Session = Depends(get_db)):
         }
 
     existing = _find_user_by_phone(db, phone)
-    issue_otp(db, phone)
+    issue_otp(db, phone, client_ip=request_ip(request))
     return {
         "ok": True,
         "exists": bool(existing),

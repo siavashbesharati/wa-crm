@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from app.database import Base, get_db
 from app.deps import SuperAuthContext, get_super_auth
 from app.plans import ensure_default_plans, list_plans_admin, plan_exists, plan_limits, row_to_meta
 from app.schemas import LogoutIn, OtpRequestIn, OtpVerifyIn, TokenOut, TokenRefreshIn
-from app.services.otp import consume_otp, issue_otp
+from app.services.otp import consume_otp, issue_otp, request_ip
 from app.services import audit
 from app.services.sms import normalize_mobile_for_sms_ir
 from app.services.phone import normalize_phone_for_storage, phone_aliases
@@ -272,7 +272,9 @@ def _ai_defaults_public(data: dict) -> dict:
 
 
 @router.post("/otp/request")
-def super_otp_request(body: OtpRequestIn, db: Session = Depends(get_db)):
+def super_otp_request(
+    body: OtpRequestIn, request: Request, db: Session = Depends(get_db)
+):
     """OTP for platform owner only (phone must match SUPER_ADMIN_PHONE)."""
     phone = _normalize_phone(body.phone or settings.super_admin_phone)
     expected = _normalize_phone(settings.super_admin_phone)
@@ -281,7 +283,7 @@ def super_otp_request(body: OtpRequestIn, db: Session = Depends(get_db)):
     # Store challenge against the canonical env phone so verify is consistent
     issue_phone = expected
     _ensure_platform_admin(db)
-    issue_otp(db, issue_phone)
+    issue_otp(db, issue_phone, client_ip=request_ip(request))
     return {"ok": True, "message": "کد تأیید پیامک شد"}
 
 

@@ -26,6 +26,16 @@ from app.routers import auth
 from app.services.phone import IR_MOBILE_HINT
 
 
+class _NoRequest:
+    """request_otp reads only the caller address, and a unit test has no socket to read it from."""
+
+    headers: dict[str, str] = {}
+    client = None
+
+
+NO_REQUEST = _NoRequest()
+
+
 class TestOtpPhoneDoor(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -41,7 +51,7 @@ class TestOtpPhoneDoor(unittest.TestCase):
 
     def test_a_number_missing_a_digit_is_refused_before_any_challenge_exists(self):
         with self.assertRaises(HTTPException) as caught:
-            auth.request_otp(auth.OtpRequestIn(phone="0919541088"), db=self.db)
+            auth.request_otp(auth.OtpRequestIn(phone="0919541088"), request=NO_REQUEST, db=self.db)
         self.assertEqual(caught.exception.status_code, 400)
         self.assertEqual(caught.exception.detail, IR_MOBILE_HINT)
         self.assertIn("۰۹۱۲۱۲۳۴۵۶۷", caught.exception.detail, "the message has to show the shape")
@@ -56,13 +66,13 @@ class TestOtpPhoneDoor(unittest.TestCase):
 
     def test_a_landline_is_not_a_login(self):
         with self.assertRaises(HTTPException):
-            auth.request_otp(auth.OtpRequestIn(phone="02188776655"), db=self.db)
+            auth.request_otp(auth.OtpRequestIn(phone="02188776655"), request=NO_REQUEST, db=self.db)
 
     def test_every_way_a_valid_number_is_typed_reaches_the_sender_as_09(self):
         seen: list[str] = []
         self._stub_issue_otp(seen)
         for raw in ("09121234567", "۰۹۱۲۱۲۳۴۵۶۷", "+98 912 123 4567", "00989121234567", "9121234567"):
-            auth.request_otp(auth.OtpRequestIn(phone=raw), db=self.db)
+            auth.request_otp(auth.OtpRequestIn(phone=raw), request=NO_REQUEST, db=self.db)
         self.assertEqual(seen, ["09121234567"] * 5)
 
     def _stub_issue_otp(self, seen: list[str]) -> None:
@@ -80,7 +90,7 @@ class TestOtpPhoneDoor(unittest.TestCase):
         auth.issue_otp = lambda *a, **kw: None
         self.addCleanup(lambda: setattr(auth, "issue_otp", original))
 
-        auth.request_otp(auth.OtpRequestIn(phone="09129998877"), db=self.db)
+        auth.request_otp(auth.OtpRequestIn(phone="09129998877"), request=NO_REQUEST, db=self.db)
         self.db.add(
             OtpChallenge(
                 phone="09129998877",

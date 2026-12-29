@@ -271,6 +271,7 @@ class OtpChallenge(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    ip: Mapped[str] = mapped_column(String(45), default="", index=True)
 
 
 class RefreshToken(Base):

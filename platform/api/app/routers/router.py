@@ -116,7 +116,7 @@ def router_otp_request(body: RouterOtpRequestIn, request: Request, db: Session =
     _hosted_only()
     _rate_limit_ip(request)
     phone = require_ir_mobile(body.phone)
-    issue_otp(db, phone)
+    issue_otp(db, phone, client_ip=_client_ip(request))
     return {"ok": True, "message": "کد تأیید پیامک شد"}
 
 
