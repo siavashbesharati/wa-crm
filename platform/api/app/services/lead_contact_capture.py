@@ -72,6 +72,8 @@ def looks_like_person_name(text: str) -> bool:
         return False
     if re.search(r"https?://|www\.", t, re.I):
         return False
+    if t.endswith((".", "!", "!", "۔")):  # a sentence, not a name
+        return False
     if re.search(r"\d{5,}", t):
         return False
     if not re.search(r"[\u0600-\u06FFA-Za-z]", t):
