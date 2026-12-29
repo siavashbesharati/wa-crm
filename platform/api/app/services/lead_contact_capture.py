@@ -50,6 +50,8 @@ def looks_like_person_name(text: str) -> bool:
     t = (text or "").strip()
     if len(t) < 2 or len(t) > 80:
         return False
+    if t.startswith("[") and t.endswith("]"):  # [photo], [تصویر], [این پیام حذف شد]
+        return False
     if try_normalize_ir_mobile(t):
         return False
     if _UUID_RE.match(t):
