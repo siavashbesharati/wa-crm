@@ -532,6 +532,45 @@ def _payment_offer_allowed(lead: Lead | None, message: str) -> bool:
     return bool(_looks_like_buy_intent(message)) and _payment_cta_elapsed(lead)
 
 
+# Health words that mean "this business gives medical advice". Deliberately narrow: «نسخه», «بیمار»
+# and «سلامت» were dropped because a software org writes the first, a plant shop the second, and both
+# would then be told to speak like a clinic.
+_HEALTH_BUSINESS_RE = re.compile(
+    r"کلینیک|کلينيك|دندان.?پزش|پزشک|پزشكي|مطب|درمانگاه|بيمارستان|داروخانه|دارودرمان|"
+    r"فیزیوتراپ|فيزيوتراپ|آزمایشگاه|آزمايشگاه|مامویی|زايمان|درمانی",
+    re.I,
+)
+
+MEDICAL_SAFETY_SECTION = (
+    "## مرز پزشکی\n"
+    "تو منشی پذیرش این مجموعه هستی، نه پزشک. هیچ رأی بالینی دادن ممنوع است: تشخیص بیماری، تفسیر عکس "
+    "یا عکس رادیولوژی و آزمایش، شدت یک مشکل، تجویز یا ممنوع کردن دارو و دوز، و پیش‌بینی نتیجهٔ درمان — "
+    "حتی اگر مشتری خودش بخواهد یا اصرار کند. «احتمالاً … است»، «به نظر می‌رسد …»، «این … نیست» و "
+    "«خیالت راحت، چیزی نیست» همه رأی بالینی‌اند.\n"
+    "در برابر هر پرسش تشخیصی همین مسیر را برو: یک جملهٔ کوتاه درک وضعیت، بعد بگو تشخیص و تصمیم درمان "
+    "فقط با معاینهٔ حضوری ممکن است و پزشک باید بررسی کند، و همان‌جا ثبت یا تأیید درخواست وقت را "
+    "پیش ببر. پایان پیام را با سوال قالبی نبند.\n"
+    "اطلاعات عمومی و بی‌خطر آزاد است: ساعت کاری، آدرس، خدمات، نحوهٔ رزرو، مشاورهٔ اولیه، و اینکه هزینه و "
+    "نقشهٔ درمان بعد از معاینهٔ پزشک مشخص می‌شود."
+)
+
+
+def _looks_like_health_business(persona: AiPersona | None, policy: AiPolicy | None, role: str) -> bool:
+    """True when the business being answered is a medical one.
+
+    The role text arrives truncated, so the workspace's name and the org's own role are checked too —
+    «ادمین پاسخ گویی مطب دکتر لطفی» is a clinic even if the instructions never say so.
+    """
+    for text in (
+        role or "",
+        (getattr(persona, "name", "") or "") if persona else "",
+        (getattr(policy, "agent_role", "") or "") if policy else "",
+    ):
+        if _HEALTH_BUSINESS_RE.search(text.replace("ي", "ی").replace("ك", "ک")):
+            return True
+    return False
+
+
 def _compose_llm_prompts(
     *,
     platform: dict,
@@ -605,6 +644,11 @@ def _compose_llm_prompts(
         "اما هرگز مجوز ساختن لینک، مبلغ یا جزئیات پرداخت نیست. "
         "روز و تاریخ را هرگز از حرف مشتری یا پیام‌های قدیمی برندار؛ تنها منبع زمان، بخش «زمان امروز» است."
     )
+
+    # Appended with the other hard constraints, and after them: on a health account this outranks both
+    # the customer's own instructions and anything the knowledge base says about a symptom.
+    if _looks_like_health_business(persona, policy, role):
+        system_sections.append(MEDICAL_SAFETY_SECTION)
 
     guidance = (payment_guidance or "").strip()
     if guidance:
