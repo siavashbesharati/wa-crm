@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import re
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -835,13 +839,64 @@ def ingest(
 ):
     from app.services.ingest_service import process_message_ingest as shared_ingest
 
-    return shared_ingest(
-        db,
-        auth.org.id,
-        body,
-        background_tasks,
+    return shared_ingest(db, auth.org.id, body, background_tasks)
 
-    )
+
+MEDIA_TOKEN_TTL_SEC = 60 * 60 * 24
+
+
+def _media_token_key(*, include_user: bool, user_id: str = "") -> bytes:
+    seed = get_settings().jwt_secret
+    if include_user:
+        seed = f"{seed}|{user_id}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest().encode("ascii")
+
+
+def _make_media_token(m: Message, user_id: str) -> str:
+    exp = int(time.time()) + MEDIA_TOKEN_TTL_SEC
+    sig = hmac.new(
+        _media_token_key(include_user=True, user_id=user_id),
+        f"{m.id}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    return f"{exp}.{sig}"
+
+
+def _media_token_url(m: Message, user_id: str) -> str:
+    return f"/api/messages/{m.id}/media?t={_make_media_token(m, user_id)}"
+
+
+def _media_for_out(m: Message) -> str:
+    """Bytes the client fetches on demand, not on every poll: an ingest row carries its
+    data: URL (the sender just produced it), a row from a list poll does not."""
+    url = getattr(m, "media_url", "") or ""
+    if getattr(m, "_keep_media_url", False):
+        return url
+    return "" if url.startswith("data:") else url
+
+
+def _media_token(m: Message) -> str:
+    url = getattr(m, "media_url", "") or ""
+    if not url.startswith("data:") or getattr(m, "_keep_media_url", False):
+        return ""
+    return _media_token_url(m, getattr(m, "_token_user", "") or "")
+
+
+def _verify_media_token(m: Message, token: str, user_id: str) -> None:
+    exp_s, _, sig = (token or "").partition(".")
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="توکن نامعتبر است")
+    if exp < time.time():
+        raise HTTPException(status_code=403, detail="توکن منقضی شده است")
+    want = hmac.new(
+        _media_token_key(include_user=True, user_id=user_id),
+        f"{m.id}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(want, sig):
+        raise HTTPException(status_code=403, detail="توکن نامعتبر است")
 
 
 def _sender_name_for(m: Message, user_names: dict[str, str] | None = None) -> str:
@@ -866,7 +921,8 @@ def _to_out(m: Message, sender_name: str | None = None) -> MessageOut:
         sender_name=sender_name,
         created_at=m.created_at,
         media_type=getattr(m, "media_type", "") or "",
-        media_url=getattr(m, "media_url", "") or "",
+        media_url=_media_for_out(m),
+        media_token=_media_token(m),
         transcription=getattr(m, "transcription", "") or "",
         delivery_status=getattr(m, "delivery_status", "") or "",
         wa_message_id=getattr(m, "wa_message_id", "") or "",
@@ -883,6 +939,9 @@ def _to_ingest_out(
     bot_command: str = "",
 ) -> MessageIngestOut:
     ar = auto_reply or {}
+    # The ingest response is the one place the bytes earned their trip: the caller (a
+    # connector, an edge install) just produced them and may render the bubble directly.
+    m._keep_media_url = True
     base = _to_out(m)
     return MessageIngestOut(
         **base.model_dump(),
@@ -2204,6 +2263,9 @@ def wa_resolve_username(
 def inbox(
     lead_id: str | None = None,
     account_id: str | None = None,
+    after: str = Query(default="", description="message id — delta mode: only newer rows plus ack changes"),
+    changed_since: datetime | None = Query(default=None),
+    full: bool = Query(default=False, description="ignore the after cursor and answer like a cold open"),
     limit: int = Query(default=100, le=500),
     auth: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
@@ -2213,14 +2275,108 @@ def inbox(
         q = q.filter(Message.lead_id == lead_id)
     if account_id:
         q = q.filter(Message.account_id == account_id)
-    rows = q.order_by(Message.created_at.desc()).limit(limit).all()
+    delta = bool(after) and not full
+    anchor = None
+    if delta:
+        anchor = (
+            db.query(Message)
+            .filter(Message.id == after, Message.org_id == auth.org.id)
+            .first()
+        )
+        if anchor is None:
+            raise HTTPException(status_code=404, detail="پیام مرجع پیدا نشد")
+    if delta:
+        # The open inbox polls this every few seconds. Ship what moved since the cursor:
+        # rows created after it, plus rows whose delivery ladder moved (a status_at the
+        # poll has not seen). Full history stays behind the cold-open path.
+        new_rows = (
+            q.filter(Message.created_at > anchor.created_at)
+            .order_by(Message.created_at.asc())
+            .limit(limit)
+            .all()
+        )
+        since = changed_since or anchor.created_at
+        changed = (
+            q.filter(
+                Message.status_at.isnot(None),
+                Message.status_at > since,
+                Message.created_at <= anchor.created_at,
+            )
+            .order_by(Message.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+        seen: set[str] = set()
+        rows: list[Message] = []
+        for r in [*changed, *reversed(new_rows)]:
+            if r.id not in seen:
+                seen.add(r.id)
+                rows.append(r)
+        rows.sort(key=lambda r: (r.created_at, r.id))
+        has_more = len(new_rows) >= limit
+    else:
+        rows = q.order_by(Message.created_at.desc()).limit(limit).all()
+        rows.reverse()
+        has_more = len(rows) >= limit
 
     agent_ids = {r.agent_id for r in rows if r.agent_id}
     user_names: dict[str, str] = {}
     if agent_ids:
         for u in db.query(User).filter(User.id.in_(agent_ids)).all():
             user_names[u.id] = (u.display_name or "").strip() or (u.phone or "")
-    return [_to_out(r, sender_name=_sender_name_for(r, user_names)) for r in rows]
+    for r in rows:
+        r._token_user = auth.user.id
+    out = JSONResponse(
+        [
+            _to_out(r, sender_name=_sender_name_for(r, user_names)).model_dump(mode="json")
+            for r in rows
+        ]
+    )
+    if delta:
+        newest = rows[-1] if rows else anchor
+        out.headers["X-Inbox-Newest"] = newest.id
+        out.headers["X-Inbox-Has-More"] = "1" if has_more else "0"
+    return out
+
+
+@router.get("/{message_id}/media")
+def message_media(
+    message_id: str,
+    t: str = Query(default=""),
+    auth: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """The bytes behind a bubble, one row per request, cacheable by the browser.
+
+    Auth is double-keyed on purpose: a Bearer token *or* a token minted for this exact
+    message by *this* user (see `_make_media_token`), because an <img>/<audio> tag cannot
+    send the Authorization header.
+    """
+    m = (
+        db.query(Message)
+        .filter(Message.id == message_id, Message.org_id == auth.org.id)
+        .first()
+    )
+    if m is None:
+        raise HTTPException(status_code=404, detail="پیام پیدا نشد")
+    url = (m.media_url or "").strip()
+    if not url.startswith("data:"):
+        raise HTTPException(status_code=404, detail="رسانه‌ای برای این پیام ذخیره نشده")
+    _verify_media_token(m, t, auth.user.id)
+    header, _, b64 = url.partition(",")
+    mime = header[5:].split(";", 1)[0].strip().lower() or "application/octet-stream"
+    try:
+        data = base64.b64decode(b64, validate=False)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail="مدیا خراب است")
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/threads")

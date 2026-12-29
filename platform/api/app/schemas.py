@@ -651,6 +651,9 @@ class MessageOut(BaseModel):
     created_at: datetime
     media_type: str = ""
     media_url: str = ""
+    # Short-lived signed URL for /messages/{id}/media, set on list responses where the raw
+    # data: URL is stripped so a poll never re-ships megabytes of base64.
+    media_token: str = ""
     transcription: str = ""
     delivery_status: str = ""
     wa_message_id: str = ""

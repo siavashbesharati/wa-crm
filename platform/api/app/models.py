@@ -19,7 +19,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import event
+from sqlalchemy.orm import Mapped, attributes, mapped_column, relationship
 
 from app.database import Base
 from app.services.crm_taxonomy import AUTO_REPLY_STAGES
@@ -599,10 +600,22 @@ class Message(Base):
     transcription: Mapped[str] = mapped_column(Text, default="")
     # pending | sent | delivered | read | played (WhatsApp ack ladder)
     delivery_status: Mapped[str] = mapped_column(String(20), default="")
+    # When delivery_status last moved. The inbox delta poll answers "what changed since I
+    # last looked" and an ack is a change to an old row, invisible to created_at alone.
+    status_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     source: Mapped[str] = mapped_column(String(20), default="", index=True)
     # Set by edge installs so a retried push cannot store (and answer) the same message twice.
     client_msg_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+def _stamp_message_status(mapper, connection, target):
+    hist = attributes.get_history(target, "delivery_status")
+    if hist.has_changes():
+        target.status_at = now()
+
+
+event.listen(Message, "before_update", _stamp_message_status)
 
 
 class EdgeInstall(Base):

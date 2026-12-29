@@ -129,7 +129,7 @@ begin
     with. Both are checked - two supervisors on one sqlite file is a corrupted install waiting to
     happen. The path alone is not enough either: these three executable names are shared with anything
     else the customer runs, a bare folder prefix also matches a sibling whose name merely starts the
-    same way, and unins000.exe lives in {app} while an uninstall is running, so it must not be caught. }
+    same way, and unins000.exe lives in the application directory while an uninstall is running, so it must not be caught. }
   Root := ExpandConstant('{app}');
   Legacy := ExpandConstant('{localappdata}\{#AppName}\bidar');
   if not (DirExists(Root) or DirExists(Legacy)) then Exit;

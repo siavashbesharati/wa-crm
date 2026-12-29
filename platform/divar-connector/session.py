@@ -9,7 +9,7 @@ from typing import Any
 
 from api_client import api
 from chat_client import DivarChatClient, map_message, parse_auth_blob
-from config import FIRST_SYNC_LOOKBACK_SEC
+from config import FIRST_SYNC_LOOKBACK_SEC, MSG_PAGE_LIMIT
 
 log = logging.getLogger("divar-connector.session")
 
@@ -78,6 +78,40 @@ class SessionHandle:
     def persist_cursors(self) -> None:
         api.put_cursors(self.account_id, self._cursors)
 
+    def _fetch_since_cursor(self, conv_id: str, last_seen: str) -> tuple[list[dict[str, Any]], bool]:
+        """Messages newer than the cursor, newest first, walking back past the first page.
+
+        Returns (newest→oldest collected, cursor_found). A server that ignores the walk-back
+        key hands back the same page twice; that stops the walk instead of looping forever.
+        """
+        collected: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        found = False
+        before = ""
+        for _page in range(MSG_PAGE_LIMIT if last_seen else 1):
+            try:
+                page = self.client.get_messages(conv_id, limit=40, before_id=before)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("[%s] get_messages %s failed: %s", self.account_id, conv_id, exc)
+                page = []
+            ids = [str(m.get("id") or "") for m in page]
+            if before and ids and ids[0] == before:
+                break  # server ignored the walk-back key
+            stop = False
+            for m, mid in zip(page, ids):
+                if not mid or mid in seen_ids:
+                    continue
+                if mid == last_seen:
+                    found = True
+                    stop = True
+                    break
+                seen_ids.add(mid)
+                collected.append(m)
+            if stop or not page or len(page) < 40:
+                break
+            before = ids[-1]
+        return collected, found
+
     def sync_inbound(self) -> None:
         if not self.client or not self.connected:
             return
@@ -99,7 +133,14 @@ class SessionHandle:
             if not conv_id:
                 continue
             preview = conv.get("preview") or {}
-            is_new = conv_id not in self._cursors
+            last_seen = self._cursors.get(conv_id, "")
+            is_new = not last_seen
+            # The preview row IS the newest message in the conversation. When it is the row we
+            # last ingested, nothing can be newer — fetching the 40-page again would re-ship
+            # identical bytes to divar every tick forever. Unread is the one signal that says
+            # otherwise, so it keeps its override.
+            if last_seen and conv_id not in unread and str(preview.get("id") or "") == last_seen:
+                continue
             should_fetch = (
                 conv_id in unread
                 or (not preview.get("from_me", True))
@@ -110,25 +151,20 @@ class SessionHandle:
             if not should_fetch:
                 continue
 
-            try:
-                messages = self.client.get_messages(conv_id, limit=40)
-            except Exception as exc:  # noqa: BLE001
-                log.debug("[%s] get_messages %s failed: %s", self.account_id, conv_id, exc)
+            messages, cursor_found = self._fetch_since_cursor(conv_id, last_seen)
+            if not messages and not cursor_found:
                 continue
 
-            last_seen = self._cursors.get(conv_id, "")
             # messages are DESC (newest first)
             incoming: list[dict[str, Any]] = []
-            newest_id = last_seen
+            newest_id = last_seen or (str(messages[0].get("id") or "") if messages else "")
             for msg in messages:
                 mid = str(msg.get("id") or "")
                 if not mid:
                     continue
                 if not newest_id:
                     newest_id = mid
-                if mid == last_seen:
-                    break
-                if is_new and last_seen == "":
+                if is_new:
                     sent = _parse_sent_at(msg.get("sent_at"))
                     if sent is not None:
                         age = (now - sent.astimezone(timezone.utc)).total_seconds()

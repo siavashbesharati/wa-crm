@@ -609,6 +609,11 @@ def _ensure_db_columns() -> None:
     if "messages" in tables:
         cols = {c["name"] for c in insp.get_columns("messages")}
         with engine.begin() as conn:
+            if "status_at" not in cols:
+                conn.execute(text(f"ALTER TABLE messages ADD COLUMN status_at {stamp_type}"))
+                conn.execute(
+                    text("CREATE INDEX IF NOT EXISTS ix_messages_status_at ON messages (status_at)")
+                )
             if "media_type" not in cols:
                 conn.execute(text("ALTER TABLE messages ADD COLUMN media_type VARCHAR(40) DEFAULT ''"))
             if "media_url" not in cols:

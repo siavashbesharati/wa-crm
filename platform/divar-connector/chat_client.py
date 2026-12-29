@@ -69,17 +69,44 @@ class DivarChatClient:
         r = self._request("GET", f"{API}/v8/user-profile/user-nationality")
         return r.status_code == 200
 
-    def list_conversations(self, page_size: int = 100) -> list[dict[str, Any]]:
-        r = self._request(
-            "POST",
-            f"{API}/chat/api/conversations",
-            json={
+    def _next_page(self, data: dict[str, Any], used: int) -> Any:
+        """Whatever token the conversations page hands out for the page after `used` items.
+
+        Unverified shape: the probe never exceeded one page, so we echo `page_size` back and
+        hunt for a token key. No token, or no more rows than asked, ends the walk.
+        """
+        if not used:
+            return None
+        for key in ("next_page", "page", "cursor", "next_cursor", "offset", "page_token"):
+            val = data.get(key)
+            if val not in (None, "", 0):
+                return val
+        return None
+
+    def list_conversations(self, page_size: int = 100, max_pages: int = 5) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        page: Any = None
+        for _ in range(max_pages):
+            body: dict[str, Any] = {
                 "filter": {"filter": {"main_filter": {}}},
                 "page_size": page_size,
-            },
-        )
-        r.raise_for_status()
-        return list((r.json() or {}).get("conversations") or [])
+            }
+            if page is not None:
+                body["page"] = page
+            r = self._request("POST", f"{API}/chat/api/conversations", json=body)
+            if r.status_code >= 400:
+                if out:
+                    break
+                r.raise_for_status()
+            data = r.json() or {}
+            rows = list(data.get("conversations") or [])
+            out.extend(rows)
+            if len(rows) < page_size:
+                break
+            page = self._next_page(data, len(rows))
+            if page is None:
+                break
+        return out
 
     def unread_conversation_ids(self) -> list[str]:
         try:
@@ -96,16 +123,17 @@ class DivarChatClient:
             log.debug("unread-conversation-ids failed: %s", exc)
         return []
 
-    def get_messages(self, conversation_id: str, limit: int = 50) -> list[dict[str, Any]]:
-        r = self._request(
-            "POST",
-            f"{API}/chat/api/get-conversation-messages",
-            json={
-                "limit": limit,
-                "conversation_id": conversation_id,
-                "order": "DESC",
-            },
-        )
+    def get_messages(self, conversation_id: str, limit: int = 50, before_id: str = "") -> list[dict[str, Any]]:
+        body: dict[str, Any] = {
+            "limit": limit,
+            "conversation_id": conversation_id,
+            "order": "DESC",
+        }
+        # Walk-back key is unverified against the live API; a server that ignores it is
+        # handled by the caller (it detects an unchanged page and stops).
+        if before_id:
+            body["end_frame"] = before_id
+        r = self._request("POST", f"{API}/chat/api/get-conversation-messages", json=body)
         r.raise_for_status()
         return list((r.json() or {}).get("messages") or [])
 

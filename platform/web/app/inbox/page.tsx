@@ -36,7 +36,7 @@ import { ChannelBadge, ChannelBrand } from "@/components/channels/brand";
 import { LeadModal } from "@/components/crm/LeadModal";
 import { TaskCreateModal } from "@/components/crm/TaskCreateModal";
 import { TaskDetailModal } from "@/components/crm/TaskDetailModal";
-import { api } from "@/lib/api";
+import { api, resolveApiBaseUrl } from "@/lib/api";
 import { linkifyMessageText } from "@/lib/linkify";
 import { useMutation } from "@/lib/useApi";
 import { useToast } from "@/components/ui/Toast";
@@ -141,6 +141,7 @@ type Message = {
   created_at: string;
   media_type?: string;
   media_url?: string;
+  media_token?: string;
   media_name?: string;
   transcription?: string;
   delivery_status?: string;
@@ -350,6 +351,16 @@ function isMediaLog(mediaType?: string) {
   return !!mt && mt !== "text";
 }
 
+// The poll list strips data: URLs and hands a signed token instead: one fetch per media,
+// then the browser cache holds it. An inline data:/http URL still works for a cold open
+// or a message the operator just sent.
+function mediaSrc(m: Message): string {
+  const raw = m.media_url || "";
+  if (raw.startsWith("data:") || raw.startsWith("http")) return raw;
+  if (m.media_token) return `${resolveApiBaseUrl()}${m.media_token}`;
+  return raw;
+}
+
 function isPlaceholderBody(body: string, mediaType?: string) {
   if (isMediaLog(mediaType)) return true;
   const raw = (body || "").trim();
@@ -536,6 +547,8 @@ function InboxPageInner() {
   const lastTypingSent = useRef(0);
   const openedFromQuery = useRef(false);
   const linePinned = useRef(false);
+  // Delta-poll cursor for the open thread: the id (and time) of the newest row we hold.
+  const inboxCursor = useRef<{ id: string; at: string }>({ id: "", at: "" });
 
   async function load(opts?: { quiet?: boolean }) {
     if (!opts?.quiet) setLoading(true);
@@ -741,6 +754,8 @@ function InboxPageInner() {
     try {
       const msgs = await api<Message[]>(`/messages/inbox?lead_id=${t.lead.id}`);
       setMessages(msgs);
+      const lastOpen = msgs[msgs.length - 1];
+      inboxCursor.current = lastOpen ? { id: lastOpen.id, at: lastOpen.created_at } : { id: "", at: "" };
       const accountId = pickAccountId(t, msgs);
       setActiveAccountId(accountId);
       // Subscribe so we receive their composing / online updates
@@ -848,29 +863,51 @@ function InboxPageInner() {
     const leadId = active.lead.id;
     const thread = active;
     const tick = async () => {
+      const cur = inboxCursor.current;
       try {
         const [msgs, presence] = await Promise.all([
-          api<Message[]>(`/messages/inbox?lead_id=${leadId}`),
+          cur.id
+            ? api<Message[]>(
+                `/messages/inbox?lead_id=${leadId}&after=${encodeURIComponent(cur.id)}&changed_since=${encodeURIComponent(cur.at)}`
+              )
+            : api<Message[]>(`/messages/inbox?lead_id=${leadId}`),
           api<{ typing?: boolean; state?: string }>(
             `/messages/presence?lead_id=${encodeURIComponent(leadId)}`
           ).catch(() => ({ typing: false, state: "paused" }))
         ]);
         if (cancelled) return;
         setMessages((prev) => {
-          // Avoid scroll jump if only delivery_status changed
-          if (
-            prev.length === msgs.length &&
-            prev.every(
-              (m, i) =>
-                m.id === msgs[i]?.id &&
-                m.body === msgs[i]?.body &&
-                m.delivery_status === msgs[i]?.delivery_status
-            )
-          ) {
-            return prev;
+          if (cur.id) {
+            // Delta merge: replace known rows (ack moves), append new ones oldest→newest.
+            if (!msgs.length) return prev;
+            const byId = new Map(prev.map((m) => [m.id, m]));
+            for (const m of msgs) byId.set(m.id, m);
+            const merged = [...byId.values()].sort((a, b) =>
+              a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0
+            );
+            // Avoid scroll jump if only delivery_status changed
+            if (
+              merged.length === prev.length &&
+              merged.every(
+                (m, i) =>
+                  m.id === prev[i]?.id &&
+                  m.body === prev[i]?.body &&
+                  m.delivery_status === prev[i]?.delivery_status
+              )
+            ) {
+              return prev;
+            }
+            return merged;
           }
           return msgs;
         });
+        const lastMsg = msgs[msgs.length - 1];
+        if (lastMsg) inboxCursor.current = { id: lastMsg.id, at: lastMsg.created_at };
+        if (cur.id && msgs.length >= 100) {
+          // A full delta page means rows were cut off; reopen the thread cold once.
+          inboxCursor.current = { id: "", at: "" };
+          void openThread(thread, { quiet: true });
+        }
         // The buyer may have moved to another line while this thread stayed open.
         if (!linePinned.current) {
           const next = pickAccountId(thread, msgs);
@@ -886,7 +923,8 @@ function InboxPageInner() {
               : ""
         );
       } catch {
-        /* ignore poll errors */
+        // The anchor row may have vanished (a merge, a cleanup). Next poll opens cold.
+        inboxCursor.current = { id: "", at: "" };
       }
     };
     void tick();
@@ -1543,6 +1581,7 @@ function InboxPageInner() {
                     onClick={() => {
                       setActive(null);
                       setMessages([]);
+                      inboxCursor.current = { id: "", at: "" };
                       setDraft(null);
                       setHeadPopOpen(false);
                     }}
@@ -1715,10 +1754,11 @@ function InboxPageInner() {
                       const outbound = m.direction === "outbound";
                       const prev = chronological[i - 1];
                       const showDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
-                      const mediaUrl = m.media_url || "";
-                      const inlineImage = mediaUrl.startsWith("data:image/");
-                      const inlineVideo = mediaUrl.startsWith("data:video/");
-                      const inlineAudio = mediaUrl.startsWith("data:audio/");
+                      const mediaUrl = mediaSrc(m);
+                      const mMime = (m.media_type || "").toLowerCase();
+                      const inlineImage = !!mediaUrl && (mediaUrl.startsWith("data:image/") || mMime === "image");
+                      const inlineVideo = !!mediaUrl && (mediaUrl.startsWith("data:video/") || mMime === "video");
+                      const inlineAudio = !!mediaUrl && (mediaUrl.startsWith("data:audio/") || mMime === "audio");
                       const inlineMedia = inlineImage || inlineVideo || inlineAudio;
                       const caption =
                         m.body && !isPlaceholderBody(m.body, m.media_type)
@@ -1762,7 +1802,7 @@ function InboxPageInner() {
                                 <video className="bubble-media-img" src={mediaUrl} controls preload="metadata" />
                               ) : inlineAudio ? (
                                 <audio className="bubble-media-audio" src={mediaUrl} controls preload="metadata" />
-                              ) : isMediaLog(m.media_type) && mediaUrl.startsWith("data:") ? (
+                              ) : isMediaLog(m.media_type) && mediaUrl ? (
                                 <a
                                   className="bubble-media-download"
                                   href={mediaUrl}

@@ -30,6 +30,8 @@ POLL_ADS_SEC = float(os.environ.get("DIVAR_POLL_ADS") or "20")
 # sees it arrive without us metering their traffic against a rate limit.
 POLL_WALLET_SEC = float(os.environ.get("DIVAR_POLL_WALLET") or "900")
 FORCE_ACCOUNT_ID = (os.environ.get("DIVAR_FORCE_ACCOUNT_ID") or "").strip()
+# How far back one sync walk pages when a cursor is older than the first message page.
+MSG_PAGE_LIMIT = int(os.environ.get("DIVAR_MSG_PAGE_LIMIT") or "3")
 # On first sync of a conversation, only ingest messages newer than this (seconds).
 # Avoids flooding CRM with full history.
 FIRST_SYNC_LOOKBACK_SEC = int(os.environ.get("DIVAR_FIRST_SYNC_LOOKBACK") or "3600")
