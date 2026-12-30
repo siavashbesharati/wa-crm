@@ -7033,6 +7033,77 @@ button.chat-assign-chip.assigned { cursor: pointer; }
   font-weight: 600;
 }
 
+/* ── auth busy overlay: the form is disabled while a request runs, so say so ── */
+.auth-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--scrim);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+}
+.auth-busy-card {
+  display: grid;
+  justify-items: center;
+  gap: 11px;
+  min-width: 244px;
+  padding: 26px 28px 20px;
+  text-align: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--separator);
+  border-radius: 22px;
+  box-shadow: 0 20px 54px rgba(23, 19, 38, 0.22);
+  animation: authBusyIn 240ms var(--ease);
+}
+.auth-busy-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: authBusySpin 900ms linear infinite;
+}
+.auth-busy-title {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.auth-busy-quip {
+  margin: 0;
+  min-height: 21px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+  animation: authBusyCycle 2600ms var(--ease);
+}
+.auth-busy-clock {
+  min-height: 16px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--accent);
+}
+@keyframes authBusySpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes authBusyIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+@keyframes authBusyCycle {
+  0% { opacity: 0; transform: translateY(7px); }
+  18%, 70% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-7px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-busy-card,
+  .auth-busy-quip { animation: none; }
+  .auth-busy-quip { opacity: 1; }
+}
+
 @media (max-width: 560px) {
   .auth-screen { padding: 20px 12px; }
   .auth-panel-card { padding: 22px 18px; }

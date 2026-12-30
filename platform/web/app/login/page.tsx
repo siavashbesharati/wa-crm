@@ -8,6 +8,7 @@ import { clearReferral, readReferral } from "@/lib/referral";
 import { loadOrgMe } from "@/lib/me-cache";
 import { AuthLayout, AuthEntering, type AuthLayoutHandle } from "@/components/auth/AuthLayout";
 import { OtpBoxes, ResendCountdown } from "@/components/auth/OtpBoxes";
+import { AuthBusy } from "@/components/auth/AuthBusy";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { IS_DESKTOP } from "@/lib/build-target";
@@ -237,6 +238,12 @@ export default function BusinessLoginPage() {
     }
   }
 
+  const busyTitle = demoBusy
+    ? "در حال باز کردن حساب دمو…"
+    : step === "otp"
+      ? "در حال بررسی کد…"
+      : "در حال فرستادن کد…";
+
   return (
     <AuthLayout
       ref={layoutRef}
@@ -349,6 +356,8 @@ export default function BusinessLoginPage() {
           </>
         )}
       </div>
+
+      {(busy || demoBusy) && !entering && <AuthBusy title={busyTitle} />}
     </AuthLayout>
   );
 }
