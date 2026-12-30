@@ -19,12 +19,19 @@ import QRCode from "qrcode";
 import pino from "pino";
 import { api, type CatalogProduct, type OutboundButton } from "./api-client.js";
 import { loadAuthState } from "./auth-state.js";
-import { mapBaileysMessage, mapBaileysProtocolMessage } from "./inbound-mapper.js";
+import { mapBaileysMessage, mapBaileysProtocolMessage, messageAgeSec } from "./inbound-mapper.js";
 import { maybeTranscribeAudio } from "./media.js";
 import { phoneFromConnectedUser, phoneFromJid, preferPnJid, resolveChatIdentity, isLidJid, isPnJid, stripDevice } from "./jid.js";
 import { getPollCreation, unwrapMessage } from "./inbound-mapper.js";
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
+
+/**
+ * A message from the offline catch-up older than this is history the operator has long
+ * since handled; younger than this, it is a live reply our socket simply missed.
+ * Matches EDGE_LIVE_MAX_AGE_SEC on the server.
+ */
+const LIVE_CATCHUP_MAX_AGE_SEC = 900;
 
 export type SessionHandle = {
   accountId: string;
@@ -584,7 +591,12 @@ export async function startSession(accountId: string): Promise<SessionHandle> {
       if (type !== "notify" && type !== "append") return;
       for (const msg of messages) {
         rememberPoll(msg);
-        await processInbound(msg, type === "append");
+        // "append" is how Baileys delivers the queue that built up while we were offline.
+        // Suppressing all of it kept the bot from ever answering a customer who replied
+        // during a reconnect — so only the genuinely old part of that queue stays silent.
+        const stale = type === "append" && messageAgeSec(msg) > LIVE_CATCHUP_MAX_AGE_SEC;
+        if (stale) log.debug({ accountId, age: messageAgeSec(msg) }, "catch-up too old to answer");
+        await processInbound(msg, stale);
       }
     });
 

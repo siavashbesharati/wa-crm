@@ -565,6 +565,33 @@ def handle_auto_reply(payload: dict) -> dict:
                 payload={"message_id": msg.id, "confidence": conf},
             )
             trace_event(trace_id, "payment_guidance_offered", lead_id=lead.id)
+
+        # The model spent seconds on this answer. If a person took the chat in that time —
+        # from the phone or the panel — ours would land after theirs and talk over them.
+        answered = (
+            db.query(Message)
+            .filter(
+                Message.org_id == org.id,
+                Message.lead_id == lead.id,
+                Message.direction == MessageDirection.outbound,
+                Message.sender_type != SenderType.ai,
+                Message.created_at > msg.created_at,
+            )
+            .first()
+        )
+        if answered:
+            record_ai_event(
+                db,
+                org_id=org.id,
+                event_type="auto_reply_skip",
+                lead_id=lead.id,
+                payload={"reason": "answered_by_human", "message_id": answered.id},
+            )
+            db.commit()
+            trace_event(trace_id, "auto_reply_skip", reason="answered_by_human")
+            safe_print(f"[worker] auto_reply skip: a human answered first lead={lead.id}")
+            return _auto_reply_result("skipped", "answered_by_human")
+
         job = OutboundJob(
             org_id=org.id,
             account_id=account_id,

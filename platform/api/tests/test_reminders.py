@@ -20,7 +20,7 @@ from app.models import (
     TaskStatus,
     User,
 )
-from app.services import pashmak_agent, reminders
+from app.services import agent_tools as at, pashmak_agent, reminders
 
 # Tuesday 1405-04-23, 08:00 in Tehran (stored naive UTC, as everywhere else).
 NOW = datetime(2026, 7, 14, 4, 30)
@@ -108,10 +108,16 @@ class TestReminders(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].due_at, datetime(2026, 7, 15, 4, 30))
         self.assertEqual(rows[0].source, "ai")
-        # the runner branch itself, not just the helper
+        # the runner branch itself, not just the helper — and it proposes before it writes
         self.db.query(Task).delete()
         self.db.commit()
-        self.assertIn("یادآوری: ثبت شد", pashmak_agent.run_agent_for_message(self.db, org_id="org-1", message=message))
+        turn = at.plan_turn(self.db, org_id="org-1", message=message, now=NOW, allow_llm=False)
+        self.assertEqual(self.db.query(Task).count(), 0)
+        self.assertIn(
+            "یادآوری: ثبت شد",
+            at.execute_pending(self.db, "org-1", turn["pending"], None, text="انجام بده"),
+        )
+        self.assertEqual(self.db.query(Task).count(), 1)
 
     def test_a_reminder_with_no_time_asks_for_one_instead_of_guessing(self):
         report = pashmak_agent.create_reminder_from_message(

@@ -29,7 +29,7 @@ class TestHistoryAutoReply(unittest.TestCase):
                 body=body,
                 body_text="/start",
                 bot_cmd="start",
-                ack_text="ack",
+                ack_texts=["ack"],
                 trace_id="",
                 background_tasks=None,
             )

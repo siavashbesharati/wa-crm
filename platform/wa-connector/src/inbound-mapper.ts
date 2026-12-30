@@ -136,6 +136,28 @@ export type IngestPayload = {
   suppress_auto_reply?: boolean;
 };
 
+/**
+ * When WhatsApp says the message was sent, in unix seconds. 0 when it carries no usable
+ * time. Baileys hands this over as a number or a Long depending on the protobuf path.
+ */
+export function messageTimestampSec(waMsg: WAMessage): number {
+  const raw = waMsg.messageTimestamp as unknown;
+  let v = 0;
+  if (typeof raw === "number") v = raw;
+  else if (raw && typeof (raw as { toNumber?: () => number }).toNumber === "function") {
+    v = (raw as { toNumber: () => number }).toNumber();
+  }
+  if (v > 1e11) v = Math.floor(v / 1000);
+  return v > 1e9 ? v : 0;
+}
+
+/** Seconds since WhatsApp sent the message; Infinity when it carries no time to judge. */
+export function messageAgeSec(waMsg: WAMessage): number {
+  const secs = messageTimestampSec(waMsg);
+  if (!secs) return Number.POSITIVE_INFINITY;
+  return Math.max(0, (Date.now() - secs * 1000) / 1000);
+}
+
 export function mapBaileysMessage(
   accountId: string,
   waMsg: WAMessage,
