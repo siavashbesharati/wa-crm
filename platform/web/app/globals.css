@@ -439,6 +439,38 @@ button, input, select, textarea {
 .collapsed .nav a span.label { display: none; }
 .collapsed .nav a { justify-content: center; padding: 10px; }
 
+.nav-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  min-height: 44px;
+  border-radius: 14px;
+  font-family: inherit;
+  font-weight: 650;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.nav-more .nav-ico {
+  width: 20px;
+  text-align: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.nav-more:hover { background: rgba(29, 29, 31, 0.05); color: var(--text); }
+.nav-more:active { transform: scale(0.98); }
+.collapsed .nav-more span.label { display: none; }
+.collapsed .nav-more { justify-content: center; padding: 10px; }
+.nav-subgroup { display: grid; gap: 2px; padding-top: 8px; }
+
+
 .sidebar-foot { margin-top: auto; display: grid; gap: 8px; }
 
 .ext-download-btn {

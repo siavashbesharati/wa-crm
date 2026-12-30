@@ -32,6 +32,7 @@ import {
   IconGroups,
   IconHome,
   IconInbox,
+  IconMore,
   IconPeople,
   IconSettings,
   IconSpark,
@@ -56,16 +57,38 @@ const CENTERED_CONTENT_PATHS = new Set([
   "/preferences"
 ]);
 
-const NAV_GROUPS: {
+type NavItem = {
+  href: string;
   label: string;
-  items: { href: string; label: string; Icon: typeof IconHome }[];
-}[] = [
+  Icon: typeof IconHome;
+  adminOnly?: boolean;
+};
+
+/** The surfaces a customer opens every day. Nothing else competes with them. */
+const PRIMARY_GROUPS: { label: string; items: NavItem[] }[] = [
   {
-    label: "CRM",
+    label: "کار روز",
     items: [
       { href: "/home", label: "میز کار", Icon: IconHome },
       { href: "/inbox", label: "صندوق ورودی", Icon: IconInbox },
       { href: "/leads", label: "مخاطبین", Icon: IconPeople },
+      { href: "/tasks", label: "وظایف", Icon: IconTasks }
+    ]
+  },
+  {
+    label: "دانش",
+    items: [
+      { href: "/ai-coach", label: "ایجنت هوش مصنوعی", Icon: IconSpark },
+      { href: "/knowledge", label: "ویکی", Icon: IconWiki }
+    ]
+  }
+];
+
+/** Secondary destinations: one tap away, not eighteen at once. */
+const MORE_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: "اتصال",
+    items: [
       { href: "/channels", label: "کانال‌ها", Icon: IconChannels },
       { href: "/groups", label: "گروه‌ها", Icon: IconGroups },
       { href: "/campaigns", label: "کمپین‌ها", Icon: IconCampaigns },
@@ -73,45 +96,63 @@ const NAV_GROUPS: {
     ]
   },
   {
-    label: "مدیریت پروژه",
-    items: [
-      { href: "/tasks", label: "وظایف", Icon: IconTasks },
-      { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks }
-    ]
-  },
-  {
-    label: "هوش مصنوعی",
+    label: "تنظیمات",
     items: [
       { href: "/workspaces", label: "فضاهای کاری", Icon: IconGroups },
-      { href: "/ai-coach", label: "ایجنت هوش مصنوعی", Icon: IconSpark },
-      { href: "/knowledge", label: "ویکی", Icon: IconWiki },
-      { href: "/ai-playground", label: "پلی‌گراند AI", Icon: IconSpark },
-      { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings }
+      { href: "/ai-settings", label: "تنظیمات AI", Icon: IconSettings },
+      { href: "/team", label: "تیم", Icon: IconTeam, adminOnly: true },
+      { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
+      { href: "/support", label: "پشتیبانی", Icon: IconSupport }
     ]
   },
   {
-    label: "سازمان",
+    label: "ابزار داخلی",
     items: [
-      { href: "/team", label: "تیم", Icon: IconTeam },
-      { href: "/preferences", label: "ترجیحات حساب", Icon: IconSettings },
-      { href: "/referral", label: "همکاری در فروش", Icon: IconPeople },
-      { href: "/blog", label: "وبلاگ", Icon: IconWiki },
-      { href: "/support", label: "پشتیبانی", Icon: IconSupport }
+      { href: "/sprints", label: "اسپرینت‌ها", Icon: IconTasks, adminOnly: true },
+      { href: "/ai-playground", label: "پلی‌گراند AI", Icon: IconSpark, adminOnly: true },
+      { href: "/referral", label: "همکاری در فروش", Icon: IconPeople, adminOnly: true },
+      { href: "/blog", label: "وبلاگ", Icon: IconWiki, adminOnly: true }
     ]
   }
 ];
 
 /** desktop-build.mjs excludes app/blog from the export, so the entry would only 404. */
-const VISIBLE_NAV_GROUPS = IS_DESKTOP
-  ? NAV_GROUPS.map((group) => ({
+const VISIBLE_MORE_GROUPS = IS_DESKTOP
+  ? MORE_GROUPS.map((group) => ({
       ...group,
       items: group.items.filter((item) => item.href !== "/blog")
     }))
-  : NAV_GROUPS;
+  : MORE_GROUPS;
+
 
 function isNavActive(pathname: string, href: string) {
   if (href === "/home") return pathname === "/home" || pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function NavRow({
+  item,
+  pathname,
+  onOpen
+}: {
+  item: NavItem;
+  pathname: string;
+  onOpen: (href: string) => void;
+}) {
+  return (
+    <Link
+      href={item.href}
+      prefetch
+      className={isNavActive(pathname, item.href) ? "active" : ""}
+      title={item.label}
+      onClick={() => onOpen(item.href)}
+    >
+      <span className="nav-ico" aria-hidden>
+        <item.Icon size={18} />
+      </span>
+      <span className="label">{item.label}</span>
+    </Link>
+  );
 }
 
 function profileFromMe(me: Awaited<ReturnType<typeof loadOrgMe>> | null) {
@@ -213,6 +254,8 @@ export default function ShellChrome({
     initial.daysRemaining
   );
   const [demoBannerDismissed, setDemoBannerDismissed] = useState(false);
+  const [role, setRole] = useState(cached?.role || "");
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -232,6 +275,7 @@ export default function ShellChrome({
     loadOrgMe(true)
       .then((me) => {
         if (cancelled) return;
+        setRole(me.role || "");
         const needsSetup =
           me.needs_onboarding || (me.onboarding_step && me.onboarding_step !== "done");
         // Onboarding runs on its own page; never bounce away from the page we send the user to.
@@ -287,6 +331,7 @@ export default function ShellChrome({
     function onProfileUpdated() {
       loadOrgMe(true)
         .then((me) => {
+          setRole(me.role || "");
           const next = profileFromMe(me);
           setOrgName(next.orgName);
           setUserLabel(next.userLabel);
@@ -310,6 +355,17 @@ export default function ShellChrome({
       </div>
     );
   }
+
+  const isAdmin = role === "owner" || role === "admin";
+  const moreGroups = VISIBLE_MORE_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.adminOnly || isAdmin)
+  })).filter((group) => group.items.length > 0);
+  // An item the customer is already looking at must never hide inside a closed group.
+  const moreActive = moreGroups.some((group) =>
+    group.items.some((item) => isNavActive(pathname, item.href))
+  );
+  const showMore = moreOpen || moreActive;
 
   const initials = (userLabel || "ک").trim().slice(0, 1);
   const billingSub =
@@ -403,26 +459,40 @@ export default function ShellChrome({
         </Link>
 
         <nav className="nav">
-          {VISIBLE_NAV_GROUPS.map((group) => (
+          {PRIMARY_GROUPS.map((group) => (
             <div key={group.label} className="nav-group">
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  prefetch
-                  className={isNavActive(pathname, item.href) ? "active" : ""}
-                  title={item.label}
-                  onClick={() => navTo(item.href)}
-                >
-                  <span className="nav-ico" aria-hidden>
-                    <item.Icon size={18} />
-                  </span>
-                  <span className="label">{item.label}</span>
-                </Link>
+                <NavRow key={item.href} item={item} pathname={pathname} onOpen={navTo} />
               ))}
             </div>
           ))}
+
+          {moreGroups.length > 0 && (
+            <div className="nav-group">
+              <button
+                type="button"
+                className="nav-more"
+                aria-expanded={showMore}
+                title="بخش‌های بیشتر"
+                onClick={() => setMoreOpen((open) => !open)}
+              >
+                <span className="nav-ico" aria-hidden>
+                  <IconMore size={18} />
+                </span>
+                <span className="label">{showMore ? "بستن" : "بیشتر"}</span>
+              </button>
+              {showMore &&
+                moreGroups.map((group) => (
+                  <div key={group.label} className="nav-subgroup">
+                    <div className="nav-group-label">{group.label}</div>
+                    {group.items.map((item) => (
+                      <NavRow key={item.href} item={item} pathname={pathname} onOpen={navTo} />
+                    ))}
+                  </div>
+                ))}
+            </div>
+          )}
         </nav>
 
         <div className="sidebar-foot">
