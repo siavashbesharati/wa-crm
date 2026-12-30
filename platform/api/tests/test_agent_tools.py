@@ -72,6 +72,14 @@ class TestAgentTools(unittest.TestCase):
     def run_turn(self, message, **kwargs):
         return at.run(self.db, org_id="org-1", message=message, user_id=kwargs.pop("user_id", "u-1"), **kwargs)
 
+    def plan(self, message, **kwargs):
+        return at.plan_turn(
+            self.db, org_id="org-1", message=message, user_id=kwargs.pop("user_id", "u-1"), **kwargs
+        )
+
+    def confirm(self, turn, user_id="u-1"):
+        return at.execute_pending(self.db, "org-1", turn["pending"], user_id, text="انجام بده")
+
     # ── registry shape ───────────────────────────────────────────────────────
 
     def test_the_registry_lists_the_capabilities_a_screen_already_has(self):
@@ -166,68 +174,102 @@ class TestAgentTools(unittest.TestCase):
         )
         self.assertEqual(args.due, NOW + timedelta(hours=2))
 
-    def test_a_reminder_is_written_without_an_extra_confirm_step(self):
-        out = self.run_turn("یادم بیار فردا ساعت ۸ صبح به علی زنگ بزنم", now=NOW)
-        self.assertIn("یادآوری: ثبت شد", out)
+    def test_a_reminder_waits_for_one_tap_then_writes(self):
+        turn = self.plan("یادم بیار فردا ساعت ۸ صبح به علی زنگ بزنم", now=NOW)
+        self.assertIn("پیشنهاد", turn["report"])
+        self.assertEqual(self.db.query(Task).count(), 0)  # nothing dictated yet is filed
+        self.assertIn("یادآوری: ثبت شد", self.confirm(turn))
         task = self.db.query(Task).one()
         self.assertEqual(task.due_at, datetime(2026, 7, 15, 4, 30))  # ۰۸:۰۰ تهران فردا
         self.assertEqual(task.lead_id, "lead-1")
 
-    def test_a_write_without_a_commit_verb_only_proposes(self):
-        with patch.object(at, "wants_mutation", return_value=False):
-            out = self.run_turn("ربات «علی رضایی» رو قطع کن")
-        self.assertIn("پیشنهاد", out)
+    def test_a_write_proposes_even_when_the_verb_is_right_there(self):
+        # The old rule was «imperative in this sentence ⇒ write now». Every write asks
+        # instead, because the sentence that names the action is not the same as a tap.
+        turn = self.plan("ربات «علی رضایی» رو قطع کن")
+        self.assertIn("پیشنهاد", turn["report"])
+        self.assertEqual(turn["widget"]["kind"], "chips")
         self.assertFalse(self.db.get(Lead, "lead-1").bot_paused)
-        self.db.rollback()
 
-    def test_pausing_the_bot_for_a_named_lead_writes_the_row(self):
-        out = self.run_turn("ربات «علی رضایی» رو قطع کن")
-        self.assertIn("ربات: متوقف شد", out)
+    def test_a_task_named_in_the_sentence_is_proposed_with_its_people(self):
+        # The demo command: a lead that does not exist yet must be offered, not invented.
+        turn = self.plan("فردا بازدید آقای حسن نیرو ساعت ۲ بعدازظهر برای سارا محمدی ثبت بشه", now=NOW)
+        self.assertEqual(turn["pending"]["tool"], "create_task")
+        self.assertEqual(turn["pending"]["args"]["lead_query"], "حسن نیرو")
+        self.assertEqual(turn["pending"]["pre"]["args"]["name"], "حسن نیرو")
+        self.assertIn("انجام بده", turn["widget"]["options"][0]["value"])
+
+    def test_a_message_shaped_request_stays_a_draft(self):
+        turn = self.plan("برای علی رضایی متن پیام بنویس که فردا بیاد بازدید")
+        self.assertIsNone(turn["pending"])
+
+    def test_an_ambiguous_order_asks_instead_of_choosing(self):
+        turn = self.plan("برای علی رضایی پیام بنویس و فردا ساعت ۱۰ ثبتش کن")
+        self.assertIsNone(turn["pending"])
+        self.assertIn("ثبت وظیفه", turn["widget"]["options"][0]["label"])
+
+    def test_executing_a_pending_for_another_org_writes_nothing(self):
+        turn = self.plan("ربات «علی رضایی» رو قطع کن")
+        # org-1's lead id replayed against org-2 must resolve to nothing
+        stolen = {**turn["pending"], "tool": "pause_bot"}
+        self.assertIn("اقدام انجام نشد", at.execute_pending(self.db, "org-2", stolen, "u-1", text="انجام بده"))
+        self.assertFalse(self.db.get(Lead, "lead-1").bot_paused)
+
+    def test_pausing_the_bot_writes_after_the_user_confirms(self):
+        turn = self.plan("ربات «علی رضایی» رو قطع کن")
+        self.assertIn("ربات: متوقف شد", self.confirm(turn))
         self.assertTrue(self.db.get(Lead, "lead-1").bot_paused)
 
-    def test_resuming_the_bot_clears_the_flag(self):
+    def test_resuming_the_bot_clears_the_flag_after_confirming(self):
         lead = self.db.get(Lead, "lead-1")
         lead.bot_paused = True
         self.db.add(lead)
         self.db.commit()
-        self.assertIn("ربات: فعال شد", self.run_turn("ربات «علی رضایی» رو وصل کن"))
+        self.assertIn("ربات: فعال شد", self.confirm(self.plan("ربات «علی رضایی» رو وصل کن")))
         self.assertFalse(self.db.get(Lead, "lead-1").bot_paused)
 
     def test_assignment_refuses_a_name_that_is_not_on_this_team(self):
-        out = self.run_turn("لید «علی رضایی» رو اختصاص بده به مراد")
-        self.assertIn("پیدا نشد", out)
+        turn = self.plan("لید «علی رضایی» رو اختصاص بده به مراد")
+        self.assertIn("عضو تیم این سازمان نیست", turn["ask"])
+        self.assertIsNone(turn["pending"])
         self.assertIsNone(self.db.get(Lead, "lead-1").assignee_id)
 
     def test_assignment_to_a_teammate_writes_both_sides(self):
-        out = self.run_turn("لید «علی رضایی» رو واگذار کن به سارا")
+        out = self.confirm(self.plan("لید «علی رضایی» رو واگذار کن به سارا"))
         self.assertIn("اختصاص: انجام شد", out)
         self.assertEqual(self.db.get(Lead, "lead-1").assignee_id, "u-1")
 
     def test_a_stage_change_uses_the_funnel_vocabulary(self):
-        out = self.run_turn("مرحله «علی رضایی» رو ببر روی پیشنهاد")
+        out = self.confirm(self.plan("مرحله «علی رضایی» رو ببر روی پیشنهاد"))
         self.assertIn("مرحله: به‌روز شد", out)
         self.assertIn("پیشنهاد", out)
-        self.assertIn("نامشخص", self.run_turn("مرحله «علی رضایی» رو عوض کن"))
+        self.assertIn("نامشخص", self.confirm(self.plan("مرحله «علی رضایی» رو عوض کن")))
 
     def test_a_new_lead_is_registered_once_even_when_the_phone_is_written_differently(self):
-        self.assertIn("لید جدید: ثبت شد", self.run_turn("لید جدید ثبت کن برای مریم ۰۹۱۲ ۲۲۲ ۳۳۳۳"))
+        self.assertIn(
+            "لید جدید: ثبت شد",
+            self.confirm(self.plan("لید جدید ثبت کن برای مریم ۰۹۱۲ ۲۲۲ ۳۳۳۳")),
+        )
         first = self.db.query(Lead).filter(Lead.org_id == "org-1").count()
-        self.assertIn("از قبل در سیستم است", self.run_turn("لید جدید ثبت کن برای مریم صادقی +989122223333"))
+        self.assertIn(
+            "از قبل در سیستم است",
+            self.confirm(self.plan("لید جدید ثبت کن برای مریم صادقی +989122223333")),
+        )
         self.assertEqual(self.db.query(Lead).filter(Lead.org_id == "org-1").count(), first)
 
     def test_a_note_is_stamped_and_a_tag_is_appended(self):
-        self.run_turn("برای «علی رضایی» یادداشت بذار: قرارداد امضا شد")
-        self.run_turn("برچسب بزن به «علی رضایی» امضا")
+        self.confirm(self.plan("برای «علی رضایی» یادداشت بذار: قرارداد امضا شد"))
+        self.confirm(self.plan("برچسب بزن به «علی رضایی» امضا"))
         lead = self.db.get(Lead, "lead-1")
         self.assertIn("قرارداد امضا شد", lead.notes)
         self.assertIn("۱۴", lead.notes)  # Jalali stamp, not a Gregorian one
         self.assertEqual(lead.tags, ["امضا"])
 
-    def test_completing_a_task_needs_no_second_confirmation(self):
+    def test_completing_a_task_writes_on_the_tap(self):
         self.db.add(Task(id="t-1", org_id="org-1", title="تماس با علی", status=TaskStatus.open))
         self.db.add(Task(id="t-2", org_id="org-1", title="ارسال فایل", status=TaskStatus.open))
         self.db.commit()
-        out = self.run_turn("تماس با علی انجام شد")
+        out = self.confirm(self.plan("تماس با علی انجام شد"))
         self.assertIn("وظیفه: انجام شد", out)
         self.assertEqual(self.db.get(Task, "t-1").status, TaskStatus.done)
         self.assertEqual(self.db.get(Task, "t-2").status, TaskStatus.open)
@@ -236,7 +278,7 @@ class TestAgentTools(unittest.TestCase):
         self.db.add(Task(id="t-1", org_id="org-1", title="پیگیری علی", status=TaskStatus.open))
         self.db.add(Task(id="t-2", org_id="org-1", title="پیگیری علی", status=TaskStatus.open))
         self.db.commit()
-        out = self.run_turn("پیگیری علی انجام شد")
+        out = self.confirm(self.plan("پیگیری علی انجام شد"))
         self.assertIn("یکسان نامزدند", out)
         self.assertEqual(self.db.query(Task).filter(Task.status == TaskStatus.done).count(), 0)
 
@@ -257,8 +299,9 @@ class TestAgentTools(unittest.TestCase):
         self.assertIn("سارا محمدی", out)
 
     def test_a_tool_that_writes_then_fails_leaves_no_half_commit(self):
+        turn = self.plan("برچسب بزن به «علی رضایی» ویژه")
         with patch.object(at, "add_lead_tag", side_effect=RuntimeError("boom")):
-            out = self.run_turn("برچسب بزن به «علی رضایی» ویژه")
+            out = self.confirm(turn)
         self.assertIn("اجرا نشد", out)
         self.assertEqual(self.db.get(Lead, "lead-1").tags, [])
 

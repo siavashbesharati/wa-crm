@@ -282,6 +282,7 @@ def create_followup_task(
     message: str = "",
     created_by_id: str | None = None,
     due_at: datetime | None = None,
+    assignee_id: str | None = None,
 ) -> dict[str, Any]:
     oid = _require_org_id(org_id)
     lead = get_org_lead(db, oid, lead_id)
@@ -297,6 +298,7 @@ def create_followup_task(
         message=(message or "").strip(),
         created_by_id=created_by_id,
         due_at=due_at,
+        assignee_id=assignee_id,
         source="ai",
         commit=False,
     )
@@ -308,6 +310,7 @@ def create_followup_task(
         "lead_name": lead.name,
         "title": task.title,
         "due_at": task.due_at,
+        "assignee_id": task.assignee_id,
     }
 
 

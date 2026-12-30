@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
+
+logger = logging.getLogger("pir_kharabat")
 
 from sqlalchemy.orm import Session
 
@@ -57,7 +61,9 @@ def coach_system_prompt() -> str:
         "اگر «### گزارش عامل» یا «### گزارش تحلیلی» یا «### لیدهای واقعی» هست، "
         "نام‌ها و نتایج را از همان‌جا بگو؛ جعل نکن. "
         "هرگز نگو کانبان — بگو بورد لیدها یا صفحه وظایف. "
-        "اگر اقدامی انجام شده (وظیفه/اختصاص/مرحله)، تأیید کوتاه بده و قدم بعدی پیشنهاد کن. "
+        "اگر اقدامی انجام شده (وظیفه/اختصاص/مرحله)، فقط در یک خط تأییدش کن و قدم بعدی را بگو. "
+        "اگر سیستم نوشته «هنوز انجام نشده»، هیچ چیز را انجام‌شده گزارش نکن و متن پیام واتساپ نساز. "
+        "برای لید یا همکارِ پیدا‌نشده حدس نزن؛ همان سؤالی را بپرس که سیستم نوشته است."
         "اطلاعات تماس، آدرس، ساعت کاری یا لینک کسب‌وکار را جعل نکن — فقط از داده‌های واقعی همین پرامپت استفاده کن."
     )
 
@@ -436,18 +442,76 @@ def run_coach_turn(
     except Exception:  # noqa: BLE001
         pass
 
-    agent_bits = ""
-    try:
-        from app.services.pashmak_agent import run_agent_for_message
+    # ── the agent: a confirmation tap first, otherwise plan the turn ──────────
+    from app.services import agent_tools as at
 
-        # org.id from auth session only — never from client body
-        agent_report = run_agent_for_message(
-            db, org_id=org.id, message=text, user_id=user_id
+    adjacent, recent = _thread_pending(db, org.id, tid, after_id=user_msg.id)
+    pending_row, pending = (adjacent, None)
+    for row, block in recent:
+        if row is adjacent:
+            pending = block
+            break
+    squashed = text.replace(" ", "")
+    for _row, block in recent:
+        # The chips on an older bubble stay clickable until the page reloads. Answer the tap
+        # from the state we already wrote rather than spending a model call on it.
+        token = str(block.get("token") or "")
+        if token and token in squashed and block.get("status") in ("done", "cancelled"):
+            said = "انجام شد" if block.get("status") == "done" else "لغو شد"
+            return _answer(
+                db, org_id=org.id, tid=tid, title=title,
+                body=f"این اقدام **{said}** و دوباره تکرار نمی‌شود: {block.get('summary') or ''}",
+            )
+    live = bool(pending) and pending.get("status") == "pending" and not at.pending_age(pending, datetime.utcnow())
+    if live and at.is_confirmation(text, pending):
+        line = ""
+        try:
+            # Flipped before the write: a second tap, or a second tab, then finds nothing
+            # pending and cannot create the same follow-up twice.
+            _set_pending_status(db, pending_row, pending, "done")
+            line = at.execute_pending(db, org.id, pending, user_id, text=text)
+        except Exception:  # noqa: BLE001
+            logger.exception("agent confirmation failed org=%s", org.id)
+            line = "- اقدام انجام نشد. دوباره بگو یا از صفحه مربوط انجامش بده."
+        return _answer(
+            db, org_id=org.id, tid=tid, title=title,
+            body=_agent_reply_row(pending, line, done=True),
         )
-        if agent_report:
-            agent_bits = "\n\n" + agent_report
+    if live and at.is_decline(text):
+        _set_pending_status(db, pending_row, pending, "cancelled")
+        return _answer(
+            db, org_id=org.id, tid=tid, title=title,
+            body=_agent_reply_row(pending, "انجام نشد.", done=False),
+        )
+
+    agent_bits = ""
+    agent_meta: dict[str, Any] = {}
+    agent_ask = ""
+    try:
+        # org.id from the auth session only — never from the client body
+        turn = at.plan_turn(db, org_id=org.id, message=text, user_id=user_id)
+        agent_bits = ("\n\n" + turn["report"]) if turn.get("report") else ""
+        if turn.get("pending"):
+            agent_meta["pending"] = turn["pending"]
+        if turn.get("widget"):
+            agent_meta["widget"] = turn["widget"]
+        agent_ask = str(turn.get("ask") or "")
     except Exception:  # noqa: BLE001
+        logger.debug("agent turn failed", exc_info=True)
         agent_bits = ""
+
+    if agent_meta.get("pending"):
+        agent_bits += (
+            "\n\n### وضعیت: این اقدام هنوز انجام نشده\n"
+            + str(agent_meta["pending"].get("summary") or "")
+            + "\nبرای کاربر کارت تأیید فرستاده شد. انجام‌شده گزارش نکن، پیام واتساپ پیش‌نویس نکن، "
+            "و در یک خط بپرس تأیید می‌کند یا نه."
+        )
+    elif agent_ask:
+        agent_bits += (
+            "\n\n### سؤالی که باید بپرسی\n" + agent_ask
+            + "\nاین سؤال را در یک جمله بپرس و صبر کن. تا جواب کاربر چیزی ثبت نکن."
+        )
 
     system = coach_system_prompt()
     user_prompt = (
@@ -485,23 +549,97 @@ def run_coach_turn(
     if not reply:
         reply = "پاسخی تولید نشد. لطفاً دوباره بپرسید یا پروفایل کسب‌وکار را کامل‌تر کنید."
 
+    return _answer(
+        db, org_id=org.id, tid=tid, title=title,
+        body=reply, meta=agent_meta, provider=provider, model=model,
+    )
+
+
+# ── agent confirmation ───────────────────────────────────────────────────────
+
+
+def _thread_pending(db: Session, org_id: str, tid: str, *, after_id: str = ""):
+    """(adjacent, recent) for this thread: the assistant row right before this turn, and the
+    proposed actions on the last few assistant rows, newest first.
+
+    Only the adjacent one may execute — if the user moved on and got another answer, the old
+    chips are history, not a queue. The older ones are still read so a re-tapped chip gets a
+    direct answer instead of a model call.
+    """
+    rows = (
+        db.query(CoachMessage)
+        .filter(CoachMessage.org_id == org_id, CoachMessage.thread_id == tid)
+        .order_by(CoachMessage.created_at.desc(), CoachMessage.id.desc())
+        .limit(8)
+        .all()
+    )
+    adjacent: CoachMessage | None = None
+    recent: list[tuple[CoachMessage, dict]] = []
+    for row in rows:
+        if row.id == after_id or row.role != "assistant":
+            continue
+        if adjacent is None:
+            adjacent = row
+        meta = row.meta if isinstance(row.meta, dict) else {}
+        pend = meta.get("pending")
+        if isinstance(pend, dict):
+            recent.append((row, pend))
+    return adjacent, recent
+
+
+def _set_pending_status(db: Session, row: CoachMessage, pending: dict, status: str) -> None:
+    from sqlalchemy.orm.attributes import flag_modified
+
+    meta = dict(row.meta or {})
+    meta["pending"] = {**pending, "status": status}
+    meta.pop("widget", None)
+    row.meta = meta
+    flag_modified(row, "meta")
+    db.flush()
+
+
+def _agent_reply_row(pending: dict, line: str, *, done: bool) -> str:
+    """The answer for a confirmed/declined chip, written without a model call.
+
+    A confirmation turn has one job: say what happened. Round-tripping the LLM here adds
+    seconds and gives it a chance to invent the very message we just stopped it from sending.
+    """
+    summary = str(pending.get("summary") or "اقدام").strip()
+    if done:
+        return f"### انجام شد\n\n{line.strip()}\n\n**{summary}** در همین سازمان ثبت شد."
+    return f"باشه، **{summary}** را انجام ندادم. هر وقت خواستی دوباره بگو."
+
+
+def _answer(
+    db: Session,
+    *,
+    org_id: str,
+    tid: str,
+    title: str,
+    body: str,
+    meta: dict | None = None,
+    provider: str = "agent",
+    model: str = "",
+) -> dict[str, Any]:
     assistant = CoachMessage(
-        org_id=org.id,
+        org_id=org_id,
         thread_id=tid,
         title=title,
         user_id=None,
         role="assistant",
-        body=reply,
+        body=body,
+        meta=meta or None,
     )
     db.add(assistant)
-    _trim_history(db, org.id, tid)
+    _trim_history(db, org_id, tid)
     db.flush()
     return {
-        "reply": reply,
+        "reply": body,
         "message": assistant,
         "thread_id": tid,
         "provider": provider,
         "model": model,
+        "widget": (meta or {}).get("widget"),
     }
 
 
